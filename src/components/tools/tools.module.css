@@ -334,6 +334,7 @@
   align-items: center;
   gap: 8px;
   padding-bottom: 8px;
+  border-bottom: 1px solid var(--hairline);
 }
 .panelTitle { display: flex; align-items: center; height: 32px; margin: 0; font-size: 13px; font-weight: 500; }
 .toolbar [data-save] { margin: 0 4px 0 0; }
@@ -343,10 +344,13 @@
   --fade-bottom: 0px;
   flex: 1;
   min-height: 0;
+  /* A scroll box clips at its edges, so a 6px gutter on each side (cancelled by the margin, so nothing
+     moves) leaves room for the selected-tile and focus rings, which sit 4px outside what they mark. */
+  margin-inline: -6px;
+  padding-inline: 6px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  border-top: 1px solid var(--hairline);
   scrollbar-width: none;
   mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
 }
@@ -432,7 +436,7 @@
 .wideButton > span:last-child { color: var(--muted); font-weight: 400; }
 
 .subhead { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; color: var(--muted); font-size: 12px; }
-.subhead .textButton { margin: 0 -8px 0 0; }
+.subhead .textButton { margin: 0 -6px 0 0; }
 .note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .note a { color: var(--ink); }
 .inline { display: inline-flex; align-items: center; gap: 6px; }
@@ -722,7 +726,7 @@
   .primary { height: 44px; padding: 0 16px; font-size: 15px; }
   .work { height: 40dvh; }
   .caption { min-height: 44px; font-size: 13px; }
-  .panel { padding-top: 0; }
+  .panel { padding-top: 0; border-top: 1px solid var(--hairline); }
   .panelHead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .sections { padding-top: 12px; }
   .sectionHeading { display: none; }

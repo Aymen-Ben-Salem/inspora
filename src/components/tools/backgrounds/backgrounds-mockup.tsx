@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { Route } from "next";
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { ChevronDown, ChevronRight, Ellipsis, ImageUp, Pause, Play, Plus, Redo2, Shuffle, Sparkles, Undo2, X, ArrowLeftRight } from "lucide-react";
+import { type LucideIcon, ArrowLeftRight, ChevronDown, ChevronRight, Ellipsis, ImageUp, LayoutGrid, Palette, PanelLeftClose, Pause, Play, Plus, Redo2, Shapes, Shuffle, Sparkles, Undo2, WandSparkles, X } from "lucide-react";
 import { EFFECT_GROUPS, EFFECTS, HOUSE_PRESETS, LOOKS, REMIX_PALETTES, WORK_PRESETS } from "@/features/tools/backgrounds/mockup-data";
 import {
   type Design,
@@ -23,15 +23,20 @@ import { Option, OptionGroup, Picker, usePhone } from "../picker";
 import { ColourEditor } from "./colour-editor";
 import { ExportSheet } from "./export-sheet";
 import type { Original } from "@/features/tools/backgrounds/originals";
-import { SUGGESTED_EFFECTS } from "@/features/tools/backgrounds/mockup-renderer";
 import { Stage, Still, paletteThumb } from "./stage";
 import styles from "../tools.module.css";
 
 type Section = "presets" | "shape" | "colours" | "effects";
-const SECTIONS: [Section, string][] = [["presets", "Presets"], ["shape", "Shape"], ["colours", "Colours"], ["effects", "Effects"]];
-// A few presets always in view, across the groups; the current one joins them when it isn't one.
-const QUICK_PRESETS = ["folio", "cherry-soda", "shader-dial", "voltage", "lookaway-ios", "petal-haze"];
-type PickerKind = "preset" | "shape" | "effect" | "frame" | null;
+// The rail: one tab per part of the design; the panel beside it shows the chosen one.
+const SECTIONS: { id: Section; label: string; icon: LucideIcon }[] = [
+  { id: "presets", label: "Presets", icon: LayoutGrid },
+  { id: "shape", label: "Shape", icon: Shapes },
+  { id: "colours", label: "Colours", icon: Palette },
+  { id: "effects", label: "Effects", icon: WandSparkles },
+];
+type PickerKind = "shape" | "effect" | "frame" | null;
+// Effect previews all use one full-range, colourful sample so they're easy to compare (and drawn once).
+const EFFECT_SAMPLE = { ...presetDesign("night-drive"), effects: [] };
 
 const FRAMES: [Frame, string, string][] = [
   ["fill", "Fill", "Any size"], ["16:9", "16:9", "Video, slides"], ["4:3", "4:3", "Slides"], ["1:1", "1:1", "Square post"], ["4:5", "4:5", "Portrait post"], ["9:16", "9:16", "Story, phone"],
@@ -135,8 +140,8 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const [history, dispatch] = useReducer(historyReducer, undefined, initialHistory);
   const design = history.present;
   const phone = usePhone();
-  const [section, setSection] = useState<Section>("presets"); // the phone's one open tab
-  const [closed, setClosed] = useState<Section[]>([]); // desktop: every section starts open
+  const [section, setSection] = useState<Section>("presets");
+  const [panelOpen, setPanelOpen] = useState(true); // desktop: the active tab, clicked again, hides the panel
   const [picker, setPicker] = useState<PickerKind>(null);
   const reducedMotion = useSyncExternalStore(subscribeReducedMotion, () => window.matchMedia(REDUCED).matches, () => false);
   const [playChoice, setPlaying] = useState<boolean | null>(null);
@@ -150,7 +155,6 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const [custom, setCustom] = useState({ w: "1600", h: "900" });
   const imageInput = useRef<HTMLInputElement>(null);
   const sectionsRef = useRef<HTMLDivElement>(null);
-  const presetTrigger = useRef<HTMLButtonElement>(null);
   const shapeTrigger = useRef<HTMLButtonElement>(null);
   const effectTrigger = useRef<HTMLButtonElement>(null);
   const frameTrigger = useRef<HTMLButtonElement>(null);
@@ -229,7 +233,6 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     edit({ ...presetDesign(slug, design) });
     setViewOriginal(false);
     setActiveColour(null);
-    if (phone) setPicker(null);
   };
   const chooseLook = (id: string) => {
     const next = LOOKS.find((l) => l.id === id)!;
@@ -244,43 +247,58 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const setEffect = (id: string, patch: Partial<Design["effects"][number]>, live?: boolean) =>
     edit({ effects: design.effects.map((e) => (e.id === id ? { ...e, ...patch } : e)) }, live);
 
-  const isOpen = (id: Section) => (phone ? section === id : !closed.includes(id));
-  const toggle = (id: Section) => setClosed((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
-
-  const summary: Record<Section, ReactNode> = {
-    presets: edited ? `Edited from ${presetLabel(design.presetSlug)}` : presetLabel(design.presetSlug),
-    shape: look.name,
-    colours: <Swatches cols={design.cols} small />,
-    effects: design.effects.length ? design.effects.map((e) => effectById(e.id).name).join(", ") : "None",
+  const panelShown = phone || panelOpen;
+  const hidePanel = () => {
+    setPanelOpen(false);
+    setPicker(null);
+  };
+  const chooseSection = (id: Section) => {
+    if (!phone && id === section && panelOpen) return hidePanel();
+    setSection(id);
+    setPanelOpen(true);
+  };
+  // Arrow keys move along the rail and show that part, as tabs do; Home and End jump to the ends.
+  const moveTab = (event: ReactKeyboardEvent<HTMLElement>) => {
+    const index = SECTIONS.findIndex((s) => s.id === section);
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -SECTIONS.length, End: SECTIONS.length }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const next = SECTIONS[Math.max(0, Math.min(SECTIONS.length - 1, index + step))].id;
+    setSection(next);
+    setPanelOpen(true);
+    event.currentTarget.querySelector<HTMLElement>(`#tab-${next}`)?.focus();
   };
 
-  const quick = QUICK_PRESETS.includes(design.presetSlug) ? QUICK_PRESETS : [design.presetSlug, ...QUICK_PRESETS.slice(0, 5)];
-  const presetCount = HOUSE_PRESETS.filter((p) => p.shown).length + WORK_PRESETS.length;
   const lookDesign = { ...design, effects: [] };
+  const presetGroups: { label: string; items: { slug: string; title: string; cols: string[]; by?: string }[] }[] = [
+    ...(["Studio", "Grain", "Bold"] as const).map((group) => ({ label: `Inspora · ${group}`, items: HOUSE_PRESETS.filter((p) => p.shown && p.group === group) })),
+    { label: "After works on Inspora", items: WORK_PRESETS.map((p) => ({ ...p, by: p.creator })) },
+  ];
+  const firstFocusable = <T,>(items: T[], selected: (item: T) => boolean) => {
+    const i = items.findIndex(selected);
+    return i < 0 ? 0 : i;
+  };
 
   const body: Record<Section, ReactNode> = {
     presets: (
       <>
-        <div className={styles.quickGrid} role="group" aria-label="Presets">
-          {quick.map((slug) => {
-            const w = WORK_PRESETS.find((p) => p.slug === slug);
-            return (
-              <button key={slug} type="button" className={styles.quickTile} aria-pressed={design.presetSlug === slug} aria-label={w ? `${w.title}, after ${w.creator}` : presetLabel(slug)} onClick={() => choosePreset(slug)}>
-                <Still design={presetDesign(slug)} className={styles.tileThumb} />
-                <span className={styles.tileName}>{presetLabel(slug)}</span>
-              </button>
-            );
-          })}
-        </div>
-        <button ref={presetTrigger} type="button" className={styles.wideButton} aria-haspopup="dialog" aria-expanded={picker === "preset"} onClick={() => setPicker(picker === "preset" ? null : "preset")}>
-          All presets <span className={styles.inline}>{presetCount}<ChevronRight size={14} aria-hidden="true" /></span>
-        </button>
         {phone ? (
           <div className={styles.subhead}>
             <span>Your designs</span>
             <button type="button" className={styles.textButton} onClick={() => say("Mockup: saving to your Inspora account comes later.")}>Save this design</button>
           </div>
         ) : null}
+        {presetGroups.map((group) => (
+          <OptionGroup key={group.label} label={group.label} count={group.items.length}>
+            {group.items.map((p, i) => (
+              <Option key={p.slug} label={p.by ? `${p.title}, after ${p.by}` : p.title} selected={design.presetSlug === p.slug} focusable={i === firstFocusable(group.items, (x) => x.slug === design.presetSlug)} onSelect={() => choosePreset(p.slug)}>
+                <Still design={presetDesign(p.slug)} className={styles.tileThumb} />
+                <span className={styles.tileName}>{p.title}</span>
+                {p.by ? <span className={styles.tileMeta}>{p.by}</span> : null}
+              </Option>
+            ))}
+          </OptionGroup>
+        ))}
       </>
     ),
     shape: (
@@ -392,7 +410,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
                 <li key={stacked.id}>
                   <div className={styles.effectHead}>
                     <b>{effect.name}</b>
-                    <span>{effect.group}{SUGGESTED_EFFECTS.has(effect.id) ? "" : " · not drawn in the mockup"}</span>
+                    <span>{effect.group}</span>
                     {effect.b || effect.modes.length ? (
                       <button type="button" className={styles.iconButton} aria-expanded={expanded} aria-label={`${effect.name} settings`} onClick={() => setOpenEffect(expanded ? null : stacked.id)}><Ellipsis size={16} aria-hidden="true" /></button>
                     ) : null}
@@ -426,14 +444,6 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     ),
   };
 
-  const firstFocusable = <T,>(items: T[], selected: (item: T) => boolean) => {
-    const i = items.findIndex(selected);
-    return i < 0 ? 0 : i;
-  };
-  const presetGroups: { label: string; items: { slug: string; title: string; cols: string[]; by?: string }[] }[] = [
-    ...(["Studio", "Grain", "Bold"] as const).map((group) => ({ label: `Inspora · ${group}`, items: HOUSE_PRESETS.filter((p) => p.shown && p.group === group) })),
-    { label: "After works on Inspora", items: WORK_PRESETS.map((p) => ({ ...p, by: p.creator })) },
-  ];
   const pickFrame = (frame: Frame) => {
     edit({ frame });
     setPicker(null);
@@ -447,7 +457,8 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   );
 
   return (
-    <div className={styles.editor} data-phone={phone || undefined}>
+    <div className={styles.editor} data-phone={phone || undefined} data-panel-hidden={!panelShown || undefined}>
+      <h1 className={styles.srOnly}>Moving Backgrounds</h1>
       <div className={styles.toolbar} role="toolbar" aria-label="Design">
         <div className={styles.anchor}>
           <button ref={frameTrigger} type="button" className={styles.toolButton} aria-haspopup="dialog" aria-expanded={picker === "frame"} aria-label={`Frame: ${frameName(design.frame)}`} onClick={() => setPicker(picker === "frame" ? null : "frame")}>
@@ -525,44 +536,38 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
         </div>
       </div>
 
-      <aside className={styles.panel} aria-label="Edit the background">
+      <div className={styles.rail} role="tablist" aria-label="Edit the background" aria-orientation={phone ? "horizontal" : "vertical"} onKeyDown={moveTab}>
+        {SECTIONS.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            id={`tab-${id}`}
+            type="button"
+            role="tab"
+            aria-selected={section === id}
+            aria-expanded={phone ? undefined : section === id && panelShown}
+            aria-controls="edit-panel"
+            tabIndex={section === id ? 0 : -1}
+            onClick={() => chooseSection(id)}
+          >
+            <Icon size={20} strokeWidth={1.6} aria-hidden="true" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+
+      <section id="edit-panel" className={styles.panel} role="tabpanel" aria-labelledby={`tab-${section}`} hidden={!panelShown}>
         <div className={styles.panelHead}>
-          <h1 className={styles.panelTitle}>Moving Backgrounds</h1>
+          <h2 className={styles.panelTitle}>{SECTIONS.find((s) => s.id === section)?.label}</h2>
+          {!phone ? (
+            <button type="button" className={styles.iconButton} aria-label="Hide panel" title="Hide panel" onClick={() => { hidePanel(); document.getElementById(`tab-${section}`)?.focus(); }}>
+              <PanelLeftClose size={16} aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
         <div ref={sectionsRef} className={styles.sections}>
-          {SECTIONS.map(([id, label]) => (
-            <section key={id} className={styles.section} data-open={isOpen(id) || undefined} aria-labelledby={`section-${id}`}>
-              <h2 className={styles.sectionHeading}>
-                <button type="button" id={`section-${id}`} aria-expanded={isOpen(id)} aria-controls={`section-${id}-body`} onClick={() => toggle(id)}>
-                  <span>{label}</span>
-                  {!isOpen(id) ? <span className={styles.sectionValue}>{summary[id]}</span> : null}
-                  <ChevronDown size={14} aria-hidden="true" />
-                </button>
-              </h2>
-              {isOpen(id) ? <div id={`section-${id}-body`} className={styles.sectionBody}>{body[id]}</div> : null}
-            </section>
-          ))}
+          <div key={section} className={styles.sectionBody}>{body[section]}</div>
         </div>
-        <nav className={styles.tabBar} aria-label="Edit sections">
-          {SECTIONS.map(([id, label]) => (
-            <button key={id} type="button" aria-current={section === id || undefined} onClick={() => setSection(id)}>{label}</button>
-          ))}
-        </nav>
-      </aside>
-
-      <Picker open={picker === "preset"} onClose={closePicker} title="Presets" description="Inspora’s own, and ones made after works on Inspora." className={styles.popBeside} returnFocus={presetTrigger}>
-        {presetGroups.map((group) => (
-          <OptionGroup key={group.label} label={group.label}>
-            {group.items.map((p, i) => (
-              <Option key={p.slug} label={p.by ? `${p.title}, after ${p.by}` : p.title} selected={design.presetSlug === p.slug} focusable={i === firstFocusable(group.items, (x) => x.slug === design.presetSlug)} onSelect={() => choosePreset(p.slug)}>
-                <Still design={presetDesign(p.slug)} className={styles.tileThumb} />
-                <span className={styles.tileName}>{p.title}</span>
-                {p.by ? <span className={styles.tileMeta}>{p.by}</span> : null}
-              </Option>
-            ))}
-          </OptionGroup>
-        ))}
-      </Picker>
+      </section>
 
       <Picker open={picker === "shape"} onClose={closePicker} title="Shape" description="The moving form under your colours. Each shape has its own setting." className={styles.popBeside} returnFocus={shapeTrigger}>
         {(["Light", "Glow"] as const).map((group) => {
@@ -581,15 +586,16 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
         })}
       </Picker>
 
-      <Picker open={picker === "effect"} onClose={closePicker} title="Effects" description="Pick to add, pick again to remove. They stack in a fixed order. In this mockup only Bloom, Prism, Vignette, Pixels, Halftone, Dither, Scan and Grain are drawn." className={styles.popBeside} returnFocus={effectTrigger}>
+      <Picker open={picker === "effect"} onClose={closePicker} title="Effects" description="Pick to add, pick again to remove; they stack in a fixed order. Previews use one sample so they're easy to compare. The mockup draws simple stand-ins." className={styles.popBeside} returnFocus={effectTrigger}>
         {EFFECT_GROUPS.map((group) => {
           const items = EFFECTS.filter((e) => e.group === group);
           return (
-            <OptionGroup key={group} label={group} multiple columns="names">
+            <OptionGroup key={group} label={group} multiple>
               {items.map((e, i) => {
                 const on = design.effects.some((s) => s.id === e.id);
                 return (
-                  <Option key={e.id} selected={on} focusable={i === 0} onSelect={() => toggleEffect(e.id)}>
+                  <Option key={e.id} label={e.name} selected={on} focusable={i === 0} onSelect={() => toggleEffect(e.id)}>
+                    <Still design={{ ...EFFECT_SAMPLE, effects: [stackEffect(e.id)] }} className={styles.tileThumb} />
                     <span className={styles.tileName}>{e.name}</span>
                     <span className={styles.tileMeta}>{e.modes[0] ? e.modes[0].options.slice(0, 3).join(" · ") : e.b ? `${e.a.label}, ${e.b.label}` : e.a.label}</span>
                   </Option>

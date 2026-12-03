@@ -1,7 +1,7 @@
 "use client";
 
-import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useSyncExternalStore } from "react";
-import { X } from "lucide-react";
+import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { ChevronDown, X } from "lucide-react";
 import { BottomSheet } from "@/components/bottom-sheet";
 import styles from "./tools.module.css";
 
@@ -132,14 +132,29 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
   next.focus();
 }
 
-export function OptionGroup({ label, multiple, columns = "tiles", children }: { label: string; multiple?: boolean; columns?: "tiles" | "names" | "list"; children: ReactNode }) {
+/** A named grid of options. With `count`, the name becomes a button that folds the group away. */
+export function OptionGroup({ label, multiple, columns = "tiles", count, children }: { label: string; multiple?: boolean; columns?: "tiles" | "names" | "list"; count?: number; children: ReactNode }) {
   const id = useId();
+  const [open, setOpen] = useState(true);
+  const foldable = count !== undefined;
   return (
-    <section className={styles.optionGroup}>
-      <h3 id={id}>{label}</h3>
-      <div role="listbox" aria-labelledby={id} aria-multiselectable={multiple || undefined} aria-orientation="horizontal" className={styles.optionGrid} data-columns={columns} onKeyDown={moveFocus}>
-        {children}
-      </div>
+    <section className={styles.optionGroup} data-foldable={foldable || undefined}>
+      {foldable ? (
+        <h3>
+          <button type="button" id={id} aria-expanded={open} aria-controls={`${id}-options`} onClick={() => setOpen(!open)}>
+            <ChevronDown size={14} aria-hidden="true" />
+            <span>{label}</span>
+            <span className={styles.count}>{count}</span>
+          </button>
+        </h3>
+      ) : (
+        <h3 id={id}>{label}</h3>
+      )}
+      {open ? (
+        <div id={`${id}-options`} role="listbox" aria-labelledby={id} aria-multiselectable={multiple || undefined} aria-orientation="horizontal" className={styles.optionGrid} data-columns={columns} onKeyDown={moveFocus}>
+          {children}
+        </div>
+      ) : null}
     </section>
   );
 }

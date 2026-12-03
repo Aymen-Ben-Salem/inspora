@@ -4,7 +4,7 @@ import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Design, Frame } from "@/features/tools/backgrounds/mockup-state";
 import { isLightPalette, luminance } from "@/features/tools/backgrounds/mockup-state";
-import { MockupRenderer, queueStill } from "@/features/tools/backgrounds/mockup-renderer";
+import { MockupRenderer, hasWebGL2, queueStill } from "@/features/tools/backgrounds/mockup-renderer";
 import styles from "../tools.module.css";
 
 const PLACEMENT_RATIO: Partial<Record<Frame, number>> = { hero: 16 / 9, card: 1.586, phone: 9 / 19.5, xhead: 3, signin: 1.6, desktop: 1.6 };
@@ -64,12 +64,7 @@ export function StandInBackground({ design, playing }: { design: Design; playing
   );
 }
 
-let webgl2: boolean | undefined;
 const noop = () => () => {};
-function hasWebGL2() {
-  webgl2 ??= Boolean(document.createElement("canvas").getContext("webgl2"));
-  return webgl2;
-}
 /** True when the browser can draw the live stand-in; the server assumes it can. */
 export const useWebGL2 = () => useSyncExternalStore(noop, hasWebGL2, () => true);
 

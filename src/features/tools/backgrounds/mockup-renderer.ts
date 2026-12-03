@@ -1,7 +1,8 @@
 // Stand-in WebGL2 renderer for the ticket 01 mockup. Our own shader written from general techniques
 // (value noise, domain warping, palette ramps); it does NOT reproduce the 27 real looks. Each look maps to
 // the nearest of six families so the mockup reads like real backgrounds. Ticket 03 replaces this file with
-// the real renderer and one module per look; only a handful of effects are suggested here.
+// the real renderer and one module per look; the effects are stand-ins too (mockup-effects.ts).
+import { EFFECT_DEFINES, EFFECT_GLSL, effectUniforms } from "./mockup-effects";
 import type { Design } from "./mockup-state";
 
 type Family = [mode: number, variant: number];
@@ -21,14 +22,13 @@ void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
 
 const FRAGMENT = `#version 300 es
 precision highp float;
+${EFFECT_DEFINES}
 uniform vec2 uRes;
 uniform float uTime, uDpr;
 uniform vec3 uCols[6];
 uniform int uN, uMode, uVar;
 uniform float uSize, uWarp, uExtra, uSeed;
 uniform vec2 uCentre, uMirror;
-uniform float uGrain, uGrainSize, uVignette, uPixel, uHalftone, uDither, uScan, uBloom, uPrism;
-uniform int uHalftoneMode, uDitherMode;
 out vec4 outColor;
 
 const float TAU = 6.2831853;
@@ -257,47 +257,22 @@ float dots(vec2 frag, float cell, float angle, float coverage) {
   return smoothstep(radius + 0.06, radius - 0.06, d);
 }
 
+${EFFECT_GLSL}
+
 void main() {
-  vec2 frag = gl_FragCoord.xy;
-  if (uPixel > 0.0) { float ps = mix(4.0, 28.0, uPixel) * uDpr; frag = (floor(frag / ps) + 0.5) * ps; }
-  vec3 col = scene(frag);
-  if (uPrism > 0.0) {
-    vec2 off = (frag - 0.5 * uRes) * uPrism * 0.03;
-    col = vec3(scene(frag + off).r, col.g, scene(frag - off).b);
-  }
-  if (uBloom > 0.0) col += col * smoothstep(0.55, 1.0, luma(col)) * uBloom * 0.6;
-  if (uHalftone > 0.0) {
-    float cell = mix(5.0, 18.0, uHalftone) * uDpr;
-    vec3 s = clamp(pow(col, vec3(1.0 / 2.2)), 0.0, 1.0);
-    if (uHalftoneMode == 0) {
-      vec3 ink = vec3(dots(frag, cell, 0.26, 1.0 - s.r), dots(frag, cell, 1.31, 1.0 - s.g), dots(frag, cell, 0.0, 1.0 - s.b));
-      col = pow(vec3(1.0) - ink * 0.92, vec3(2.2)) * pow(vec3(0.98, 0.97, 0.94), vec3(2.2));
-    } else if (uHalftoneMode == 1) {
-      col = mix(vec3(0.94, 0.93, 0.9), vec3(0.01), dots(frag, cell, 0.785, 1.0 - luma(s)));
-    } else {
-      col = mix(vec3(0.94, 0.93, 0.9), col, dots(frag, cell, 0.785, 0.25 + 0.75 * (1.0 - luma(s))));
-    }
-  }
-  if (uDither > 0.0) {
-    float cell = mix(1.0, 5.0, uDither) * uDpr;
-    float b = bayer(floor(frag / cell));
-    float l = clamp(pow(luma(col), 1.0 / 2.2), 0.0, 1.0);
-    if (uDitherMode == 0) col = pow(floor(pow(col, vec3(1.0 / 2.2)) * 3.0 + b) / 3.0, vec3(2.2));
-    else if (uDitherMode == 1) col = mix(uCols[0], uCols[uN - 1], step(b, l));
-    else col = vec3(step(b, l));
-  }
-  if (uScan > 0.0) col *= 1.0 - uScan * 0.45 * (0.5 + 0.5 * sin(frag.y * 3.14159 / (1.5 * uDpr)));
-  if (uVignette > 0.0) {
-    vec2 v = (gl_FragCoord.xy / uRes - 0.5) * 2.0;
-    col *= 1.0 - uVignette * smoothstep(0.35, 1.5, length(v));
-  }
-  vec3 srgb = pow(max(col, 0.0), vec3(1.0 / 2.2));
-  if (uGrain > 0.0) srgb += (hash(floor(gl_FragCoord.xy / (uDpr * mix(1.0, 3.0, uGrainSize))) + fract(uTime * 7.0)) - 0.5) * uGrain * 0.28;
-  outColor = vec4(srgb, 1.0);
+  vec3 col = finish(readScene(pixelate(gl_FragCoord.xy)));
+  outColor = vec4(grain(pow(max(col, 0.0), vec3(1.0 / 2.2))), 1.0);
 }`;
 
-/** Effects the stand-in suggests; every other effect only shows with the real renderer (ticket 04). */
-export const SUGGESTED_EFFECTS = new Set(["bloom", "prism", "vignette", "pixel", "halftone", "dither", "scan", "grain"]);
+let webgl2: boolean | undefined;
+/** Asked once per page. Some browsers hand out a context that is already lost (no GPU); that counts as none. */
+export function hasWebGL2() {
+  if (webgl2 === undefined) {
+    const gl = document.createElement("canvas").getContext("webgl2");
+    webgl2 = Boolean(gl && !gl.isContextLost());
+  }
+  return webgl2;
+}
 
 const toLinear = (hex: string) => {
   const n = parseInt(hex.slice(1), 16);
@@ -317,12 +292,15 @@ export class MockupRenderer {
   /** Null when WebGL2 or the shader is unavailable; callers fall back to the CSS stand-in. */
   static create(canvas: HTMLCanvasElement | OffscreenCanvas, preserve = false): MockupRenderer | null {
     const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: preserve, powerPreference: "high-performance" }) as WebGL2RenderingContext | null;
-    if (!gl) return null;
+    if (!gl || gl.isContextLost()) return null;
     const shader = (type: number, source: string) => {
       const s = gl.createShader(type)!;
       gl.shaderSource(s, source);
       gl.compileShader(s);
-      return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : (console.error(gl.getShaderInfoLog(s)), null);
+      if (gl.getShaderParameter(s, gl.COMPILE_STATUS)) return s;
+      const log = gl.getShaderInfoLog(s);
+      if (log) console.error(log);
+      return null;
     };
     const vs = shader(gl.VERTEX_SHADER, VERTEX), fs = shader(gl.FRAGMENT_SHADER, FRAGMENT);
     if (!vs || !fs) return null;
@@ -369,19 +347,7 @@ export class MockupRenderer {
     gl.uniform1f(this.u("uSeed"), design.seed * 1.37 + 0.5);
     gl.uniform2f(this.u("uCentre"), design.centre[0], design.centre[1]);
     gl.uniform2f(this.u("uMirror"), design.mirrorX ? 1 : 0, design.mirrorY ? 1 : 0);
-    const fx = (id: string) => design.effects.find((e) => e.id === id);
-    const amount = (id: string) => fx(id)?.a ?? 0;
-    gl.uniform1f(this.u("uGrain"), amount("grain"));
-    gl.uniform1f(this.u("uGrainSize"), fx("grain")?.b ?? 0.5);
-    gl.uniform1f(this.u("uVignette"), amount("vignette"));
-    gl.uniform1f(this.u("uPixel"), fx("pixel") ? Math.max(amount("pixel"), 0.01) : 0);
-    gl.uniform1f(this.u("uHalftone"), fx("halftone") ? Math.max(amount("halftone"), 0.01) : 0);
-    gl.uniform1i(this.u("uHalftoneMode"), fx("halftone")?.modes[0] ?? 0);
-    gl.uniform1f(this.u("uDither"), fx("dither") ? Math.max(amount("dither"), 0.01) : 0);
-    gl.uniform1i(this.u("uDitherMode"), fx("dither")?.modes[0] ?? 0);
-    gl.uniform1f(this.u("uScan"), fx("scan") ? Math.max(amount("scan"), 0.1) : 0);
-    gl.uniform1f(this.u("uBloom"), amount("bloom"));
-    gl.uniform1f(this.u("uPrism"), amount("prism"));
+    gl.uniform4fv(this.u("uFx"), effectUniforms(design.effects));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -417,6 +383,7 @@ function schedule() {
 
 /** Draws a still of `design` into `target` (soon, not now). Returns false when WebGL2 is unavailable. */
 export function queueStill(design: Design, target: HTMLCanvasElement, time = 6): boolean {
+  if (!hasWebGL2()) return false;
   if (!still) {
     const canvas = document.createElement("canvas");
     still = { canvas, renderer: MockupRenderer.create(canvas, true) };

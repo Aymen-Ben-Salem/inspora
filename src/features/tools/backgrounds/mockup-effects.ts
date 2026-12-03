@@ -11,6 +11,18 @@ export const EFFECT_DEFINES = [
   ...EFFECTS.map((effect, i) => `#define FX_${effect.id.toUpperCase()} ${i}`),
 ].join("\n");
 
+/**
+ * `on(i)` for the effects pass, fixed when it compiles, so the GPU compiler only sees the code of effects
+ * that are on. One program per set: with all 29 in one program, Windows' D3D compiler took minutes and froze
+ * the browser. Sorted, so the same set gives the same program.
+ */
+export function effectSwitches(effects: StackedEffect[]): string {
+  const on = [...new Set(effects.map((stacked) => EFFECTS.findIndex((effect) => effect.id === stacked.id)))]
+    .filter((i) => i >= 0)
+    .sort((a, b) => a - b);
+  return on.length ? `#define on(i) (${on.map((i) => `(i) == ${i}`).join(" || ")})` : "#define on(i) false";
+}
+
 /** Per effect: on, its two settings, and its modes packed as first + 8 × second. */
 export function effectUniforms(effects: StackedEffect[]): Float32Array {
   const out = new Float32Array(EFFECTS.length * 4);
@@ -32,13 +44,15 @@ const RAMP = [
 ].map(glyph);
 const BINARY = ["01110/10011/10101/11001/01110", "00100/01100/00100/00100/01110"].map(glyph);
 
-/** Needs the scene, palette and helpers above it: scene, ramp, luma, hash, noise, fbm, roundedBox, bayer, dots. */
+/**
+ * Needs `on(i)` from effectSwitches and the helpers above it: scene (reads the scene pass), ramp, luma, hash,
+ * noise, fbm, roundedBox, bayer, dots.
+ */
 export const EFFECT_GLSL = `
 uniform vec4 uFx[NFX];
 const int RAMP[10] = int[10](${RAMP.join(", ")});
 const int BINARY[2] = int[2](${BINARY.join(", ")});
 
-bool on(int i) { return uFx[i].x > 0.5; }
 float fa(int i) { return uFx[i].y; }
 float fb(int i) { return uFx[i].z; }
 int m0(int i) { return int(mod(uFx[i].w, 8.0)); }

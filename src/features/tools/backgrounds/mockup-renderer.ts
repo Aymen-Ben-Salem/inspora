@@ -2,7 +2,11 @@
 // (value noise, domain warping, palette ramps); it does NOT reproduce the 27 real looks. Each look maps to
 // the nearest of six families so the mockup reads like real backgrounds. Ticket 03 replaces this file with
 // the real renderer and one module per look; the effects are stand-ins too (mockup-effects.ts).
-import { EFFECT_DEFINES, EFFECT_GLSL, effectUniforms } from "./mockup-effects";
+//
+// Two passes, each a small program: the look's family draws the scene once into a texture, then the effects
+// that are on read it. One program holding every family and effect took minutes to compile with Windows' D3D
+// compiler (it inlines every scene read) and froze the browser; these take well under a second.
+import { EFFECT_DEFINES, EFFECT_GLSL, effectSwitches, effectUniforms } from "./mockup-effects";
 import type { Design } from "./mockup-state";
 
 type Family = [mode: number, variant: number];
@@ -20,15 +24,18 @@ const VERTEX = `#version 300 es
 in vec2 aPos;
 void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
 
-const FRAGMENT = `#version 300 es
+const FAMILIES = ["mesh", "silk", "curtains", "radial", "paper", "contours"];
+
+const HEADER = `#version 300 es
 precision highp float;
-${EFFECT_DEFINES}
+precision highp sampler2D;`;
+
+// Both passes: palette, time, size and the noise helpers.
+const COMMON = `
 uniform vec2 uRes;
 uniform float uTime, uDpr;
 uniform vec3 uCols[6];
-uniform int uN, uMode, uVar;
-uniform float uSize, uWarp, uExtra, uSeed;
-uniform vec2 uCentre, uMirror;
+uniform int uN;
 out vec4 outColor;
 
 const float TAU = 6.2831853;
@@ -59,6 +66,14 @@ vec3 ramp(float t) {
   return mix(uCols[min(i, uN - 1)], uCols[min(i + 1, uN - 1)], f);
 }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+float roundedBox(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
+`;
+
+// The families; a scene program is compiled with one of them as FAMILY.
+const LOOKS = `
+uniform int uVar;
+uniform float uSize, uWarp, uExtra, uSeed;
+uniform vec2 uCentre, uMirror;
 
 vec3 mesh(vec2 p, float T) {
   vec2 w = vec2(fbm(p * 1.3 + vec2(T * 0.07, uSeed)), fbm(p * 1.3 + vec2(5.2 - T * 0.06, uSeed + 3.1))) - 0.5;
@@ -141,8 +156,6 @@ vec3 curtains(vec2 p, float T) {
   float mask = smoothstep(-0.9, 0.3, p.y) * (1.0 - smoothstep(0.5, 1.3, p.y + 0.3 * sin(x * 2.0 + T * 0.2)));
   return ramp(clamp(pow(rays, 1.6) * mask * 2.2, 0.0, 1.0));
 }
-
-float roundedBox(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
 
 vec3 radial(vec2 p, float T) {
   float r = length(p), a = atan(p.y, p.x);
@@ -234,15 +247,12 @@ vec3 scene(vec2 frag) {
   if (uMirror.x > 0.5) p.x = abs(p.x);
   if (uMirror.y > 0.5) p.y = abs(p.y);
   p /= uSize;
-  float T = uTime;
-  if (uMode == 0) return mesh(p, T);
-  if (uMode == 1) return silk(p, T);
-  if (uMode == 2) return curtains(p, T);
-  if (uMode == 3) return radial(p, T);
-  if (uMode == 4) return paper(p, T);
-  return contours(p, T);
+  return FAMILY(p, uTime);
 }
+`;
 
+// Print screens for the effects pass.
+const SCREENS = `
 float bayer(vec2 f) {
   ivec2 i = ivec2(mod(f, 4.0));
   int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
@@ -256,13 +266,30 @@ float dots(vec2 frag, float cell, float angle, float coverage) {
   float radius = sqrt(clamp(coverage, 0.0, 1.0)) * 0.62;
   return smoothstep(radius + 0.06, radius - 0.06, d);
 }
+`;
 
-${EFFECT_GLSL}
+/** Pass 1 for one family (LOOK_FAMILY's mode): the scene, gamma-encoded so 8-bit targets keep dark shades. */
+export function sceneSource(mode: number) {
+  return `${HEADER}
+#define FAMILY ${FAMILIES[mode] ?? FAMILIES[0]}
+${COMMON}${LOOKS}
+void main() { outColor = vec4(pow(max(scene(gl_FragCoord.xy), 0.0), vec3(1.0 / 2.2)), 1.0); }`;
+}
 
+/** Pass 2 for a set of effects (effectSwitches): reads the scene pass as often as those effects need. */
+export function effectsSource(switches: string) {
+  return `${HEADER}
+${EFFECT_DEFINES}
+${switches}
+${COMMON}
+uniform sampler2D uScene;
+vec3 scene(vec2 frag) { return pow(texture(uScene, frag / uRes).rgb, vec3(2.2)); }
+${SCREENS}${EFFECT_GLSL}
 void main() {
   vec3 col = finish(readScene(pixelate(gl_FragCoord.xy)));
   outColor = vec4(grain(pow(max(col, 0.0), vec3(1.0 / 2.2))), 1.0);
 }`;
+}
 
 let webgl2: boolean | undefined;
 /** Asked once per page. Some browsers hand out a context that is already lost (no GPU); that counts as none. */
@@ -279,76 +306,155 @@ const toLinear = (hex: string) => {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => Math.pow(c / 255, 2.2));
 };
 
+type Program = {
+  program: WebGLProgram;
+  fragment: WebGLShader;
+  state: "linking" | "ready" | "failed";
+  loc: Map<string, WebGLUniformLocation | null>;
+};
+
+/** What a render did: drew, is still waiting for its programs to link, or can't (they failed). */
+export type Drawn = "drawn" | "waiting" | "failed";
+
 export class MockupRenderer {
   private gl: WebGL2RenderingContext;
-  private program: WebGLProgram;
-  private loc = new Map<string, WebGLUniformLocation | null>();
+  private vertex: WebGLShader;
+  private parallel: KHR_parallel_shader_compile | null;
+  private programs = new Map<string, Program>();
+  private target: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; width: number; height: number; float: boolean } | null = null;
 
-  private constructor(gl: WebGL2RenderingContext, program: WebGLProgram) {
+  private constructor(gl: WebGL2RenderingContext, vertex: WebGLShader) {
     this.gl = gl;
-    this.program = program;
+    this.vertex = vertex;
+    this.parallel = gl.getExtension("KHR_parallel_shader_compile");
   }
 
-  /** Null when WebGL2 or the shader is unavailable; callers fall back to the CSS stand-in. */
+  /**
+   * Null when WebGL2 is unavailable; callers fall back to the CSS stand-in. The canvas stays transparent until
+   * the first frame is drawn, so whatever is behind it shows while the programs link.
+   */
   static create(canvas: HTMLCanvasElement | OffscreenCanvas, preserve = false): MockupRenderer | null {
-    const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: preserve, powerPreference: "high-performance" }) as WebGL2RenderingContext | null;
+    const gl = canvas.getContext("webgl2", { antialias: false, depth: false, preserveDrawingBuffer: preserve, powerPreference: "high-performance" }) as WebGL2RenderingContext | null;
     if (!gl || gl.isContextLost()) return null;
-    const shader = (type: number, source: string) => {
-      const s = gl.createShader(type)!;
-      gl.shaderSource(s, source);
-      gl.compileShader(s);
-      if (gl.getShaderParameter(s, gl.COMPILE_STATUS)) return s;
-      const log = gl.getShaderInfoLog(s);
-      if (log) console.error(log);
-      return null;
-    };
-    const vs = shader(gl.VERTEX_SHADER, VERTEX), fs = shader(gl.FRAGMENT_SHADER, FRAGMENT);
-    if (!vs || !fs) return null;
-    const program = gl.createProgram()!;
-    gl.attachShader(program, vs);
-    gl.attachShader(program, fs);
-    gl.bindAttribLocation(program, 0, "aPos");
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
-    gl.useProgram(program);
+    const vertex = gl.createShader(gl.VERTEX_SHADER)!;
+    gl.shaderSource(vertex, VERTEX);
+    gl.compileShader(vertex);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    return new MockupRenderer(gl, program);
+    return new MockupRenderer(gl, vertex);
   }
 
-  private u(name: string) {
-    if (!this.loc.has(name)) this.loc.set(name, this.gl.getUniformLocation(this.program, name));
-    return this.loc.get(name)!;
-  }
-
-  render(design: Design, time: number, width: number, height: number, dpr: number) {
+  /** Starts linking the program the first time it is asked for; never waits for the link to finish. */
+  private program(key: string, source: () => string): Program {
     const { gl } = this;
+    let entry = this.programs.get(key);
+    if (!entry) {
+      const fragment = gl.createShader(gl.FRAGMENT_SHADER)!;
+      gl.shaderSource(fragment, source());
+      gl.compileShader(fragment);
+      const program = gl.createProgram()!;
+      gl.attachShader(program, this.vertex);
+      gl.attachShader(program, fragment);
+      gl.bindAttribLocation(program, 0, "aPos");
+      gl.linkProgram(program);
+      entry = { program, fragment, state: "linking", loc: new Map() };
+      this.programs.set(key, entry);
+    }
+    if (entry.state === "linking") {
+      // Asking for LINK_STATUS before the driver is done would block the page until it is.
+      if (this.parallel && !gl.getProgramParameter(entry.program, this.parallel.COMPLETION_STATUS_KHR)) return entry;
+      entry.state = gl.getProgramParameter(entry.program, gl.LINK_STATUS) ? "ready" : "failed";
+      if (entry.state === "failed" && !gl.isContextLost()) {
+        const log = gl.getShaderInfoLog(entry.fragment) || gl.getProgramInfoLog(entry.program);
+        if (log) console.error(log);
+      }
+    }
+    return entry;
+  }
+
+  private u(program: Program, name: string) {
+    if (!program.loc.has(name)) program.loc.set(name, this.gl.getUniformLocation(program.program, name));
+    return program.loc.get(name)!;
+  }
+
+  /** The scene pass's texture at this size: half-float where it can be drawn to, so highlights keep above 1. */
+  private sceneTarget(width: number, height: number) {
+    const { gl } = this;
+    if (!this.target) {
+      const texture = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      // Glass and lens effects read past the edges; mirroring keeps those reads in the picture.
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
+      const float = Boolean(gl.getExtension("EXT_color_buffer_float"));
+      this.target = { texture, framebuffer: gl.createFramebuffer()!, width: 0, height: 0, float };
+    }
+    const target = this.target;
+    if (target.width !== width || target.height !== height) {
+      gl.bindTexture(gl.TEXTURE_2D, target.texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, target.float ? gl.RGBA16F : gl.RGBA8, width, height, 0, gl.RGBA, target.float ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.texture, 0);
+      target.width = width;
+      target.height = height;
+    }
+    return target;
+  }
+
+  private shared(program: Program, design: Design, time: number, width: number, height: number, dpr: number) {
+    const { gl } = this;
+    const cols = design.cols.slice(0, 6);
+    const flat = new Float32Array(18);
+    cols.forEach((c, i) => flat.set(toLinear(c), i * 3));
+    gl.uniform3fv(this.u(program, "uCols"), flat);
+    gl.uniform1i(this.u(program, "uN"), Math.max(cols.length, 2));
+    gl.uniform2f(this.u(program, "uRes"), width, height);
+    gl.uniform1f(this.u(program, "uTime"), time);
+    gl.uniform1f(this.u(program, "uDpr"), dpr);
+  }
+
+  render(design: Design, time: number, width: number, height: number, dpr: number): Drawn {
+    const { gl } = this;
+    const [mode, variant] = LOOK_FAMILY[design.look] ?? [0, 0];
+    const switches = effectSwitches(design.effects);
+    // Both are asked for before either is checked, so they link side by side.
+    const scene = this.program(`scene ${mode}`, () => sceneSource(mode));
+    const effects = this.program(switches, () => effectsSource(switches));
+    if (scene.state === "failed" || effects.state === "failed") return "failed";
+    if (scene.state !== "ready" || effects.state !== "ready") return "waiting";
     if (gl.canvas.width !== width || gl.canvas.height !== height) {
       gl.canvas.width = width;
       gl.canvas.height = height;
     }
+    const target = this.sceneTarget(width, height);
     gl.viewport(0, 0, width, height);
-    const [mode, variant] = LOOK_FAMILY[design.look] ?? [0, 0];
-    const cols = design.cols.slice(0, 6);
-    const flat = new Float32Array(18);
-    cols.forEach((c, i) => flat.set(toLinear(c), i * 3));
-    gl.uniform3fv(this.u("uCols"), flat);
-    gl.uniform1i(this.u("uN"), Math.max(cols.length, 2));
-    gl.uniform1i(this.u("uMode"), mode);
-    gl.uniform1i(this.u("uVar"), variant);
-    gl.uniform2f(this.u("uRes"), width, height);
-    gl.uniform1f(this.u("uTime"), time);
-    gl.uniform1f(this.u("uDpr"), dpr);
-    gl.uniform1f(this.u("uSize"), design.size);
-    gl.uniform1f(this.u("uWarp"), design.warp);
-    gl.uniform1f(this.u("uExtra"), design.extra);
-    gl.uniform1f(this.u("uSeed"), design.seed * 1.37 + 0.5);
-    gl.uniform2f(this.u("uCentre"), design.centre[0], design.centre[1]);
-    gl.uniform2f(this.u("uMirror"), design.mirrorX ? 1 : 0, design.mirrorY ? 1 : 0);
-    gl.uniform4fv(this.u("uFx"), effectUniforms(design.effects));
+
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+    gl.useProgram(scene.program);
+    this.shared(scene, design, time, width, height, dpr);
+    gl.uniform1i(this.u(scene, "uVar"), variant);
+    gl.uniform1f(this.u(scene, "uSize"), design.size);
+    gl.uniform1f(this.u(scene, "uWarp"), design.warp);
+    gl.uniform1f(this.u(scene, "uExtra"), design.extra);
+    gl.uniform1f(this.u(scene, "uSeed"), design.seed * 1.37 + 0.5);
+    gl.uniform2f(this.u(scene, "uCentre"), design.centre[0], design.centre[1]);
+    gl.uniform2f(this.u(scene, "uMirror"), design.mirrorX ? 1 : 0, design.mirrorY ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.useProgram(effects.program);
+    this.shared(effects, design, time, width, height, dpr);
+    gl.uniform4fv(this.u(effects, "uFx"), effectUniforms(design.effects));
+    gl.uniform1i(this.u(effects, "uScene"), 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, target.texture);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return "drawn";
   }
 
   destroy() {
@@ -357,7 +463,8 @@ export class MockupRenderer {
 }
 
 // Stills for thumbnails: one shared hidden renderer draws each still, then it is copied into the
-// thumbnail's own 2D canvas. A small queue keeps a picker full of stills from blocking a frame.
+// thumbnail's own 2D canvas. A small queue keeps a picker full of stills from blocking a frame; a still whose
+// programs are still linking waits its turn while the others draw.
 let still: { canvas: HTMLCanvasElement; renderer: MockupRenderer | null } | null = null;
 const queue: { design: Design; target: HTMLCanvasElement; time: number }[] = [];
 let scheduled = false;
@@ -365,12 +472,16 @@ let scheduled = false;
 function drain() {
   scheduled = false;
   const started = performance.now();
-  while (queue.length && performance.now() - started < 8) {
-    const job = queue.shift()!;
+  for (const job of queue.splice(0)) {
     if (!job.target.isConnected) continue;
+    if (performance.now() - started > 8) {
+      queue.push(job);
+      continue;
+    }
     const { width, height } = job.target;
-    still!.renderer!.render(job.design, job.time, width, height, Math.max(1, width / 160));
-    job.target.getContext("2d")?.drawImage(still!.canvas, 0, 0);
+    const drawn = still!.renderer!.render(job.design, job.time, width, height, Math.max(1, width / 160));
+    if (drawn === "drawn") job.target.getContext("2d")?.drawImage(still!.canvas, 0, 0);
+    else if (drawn === "waiting") queue.push(job);
   }
   if (queue.length) schedule();
 }

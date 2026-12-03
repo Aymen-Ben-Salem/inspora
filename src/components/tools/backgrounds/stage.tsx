@@ -108,7 +108,8 @@ export function LiveBackground({ design, playing }: { design: Design; playing: b
       let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const pixels = size.w * size.h * dpr * dpr;
       if (pixels > MAX_PIXELS) dpr *= Math.sqrt(MAX_PIXELS / pixels);
-      renderer.render(state.design, time, Math.round(size.w * dpr), Math.round(size.h * dpr), dpr);
+      // While its programs link, the last frame (or the palette behind the canvas) stays; try again next frame.
+      if (renderer.render(state.design, time, Math.round(size.w * dpr), Math.round(size.h * dpr), dpr) === "waiting") state.dirty = true;
     };
     raf = requestAnimationFrame(frame);
     return () => {

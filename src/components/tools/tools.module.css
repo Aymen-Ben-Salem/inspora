@@ -58,6 +58,7 @@
 /* The page's own white, from the navbar to the bottom of the screen (past the editor's bottom padding), with
    a hairline before the panel. */
 .rail {
+  position: relative;
   grid-area: rail;
   display: flex;
   flex-direction: column;
@@ -66,7 +67,23 @@
   padding: 8px 6px;
   border-right: 1px solid var(--hairline);
 }
+/* The chosen tab's chip glides to the next tab (each tab is 58px, plus the 4px gap). */
+.rail::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 6px;
+  right: 6px;
+  height: 58px;
+  background: #f2f2f2;
+  border-radius: 8px;
+  transform: translateY(calc(var(--tab, 0) * 62px));
+  transition: transform 380ms cubic-bezier(0.32, 0.72, 0, 1), opacity 160ms ease;
+}
+.editor[data-panel-hidden] .rail::before { opacity: 0; }
 .rail button {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -81,11 +98,11 @@
   background: transparent;
   border-radius: 8px;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .rail button:hover { color: var(--ink); background: var(--surface); }
-.rail button[aria-selected="true"] { color: var(--ink); background: #f2f2f2; }
-.editor[data-panel-hidden] .rail button[aria-selected="true"] { background: transparent; }
+.rail button[aria-selected="true"], .rail button[aria-selected="true"]:hover { color: var(--ink); background: transparent; }
+.rail button:active { transform: scale(0.94); }
 .rail button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 /* ---------- top row ---------- */
@@ -119,7 +136,8 @@
 .toolButton:disabled { color: #c4c4c4; cursor: default; }
 .toolButton:focus-visible, .iconButton:focus-visible, .textButton:focus-visible, .primary:focus-visible,
 .option:focus-visible, .swatch:focus-visible, .segmented button:focus-visible,
-.tabs button:focus-visible, .centreHandle:focus-visible, .optionGroup h3 button:focus-visible {
+.tabs button:focus-visible, .centreHandle:focus-visible, .optionGroup h3 button:focus-visible,
+.shapeSelect:focus-visible, .stageControls button:focus-visible, .headAction:focus-visible, .switch input:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
@@ -220,18 +238,100 @@
   background: var(--surface);
 }
 
+/* Width and height are both set (not an aspect ratio) so a new frame can animate the picture's size. */
 .stageBox {
   position: relative;
-  aspect-ratio: var(--ratio);
   width: min(100cqw, calc(100cqh * var(--ratio)));
+  height: min(100cqh, calc(100cqw / var(--ratio)));
   overflow: hidden;
   border-radius: var(--radius-surface);
   touch-action: none;
   cursor: crosshair;
+  transition: width 460ms cubic-bezier(0.32, 0.72, 0, 1), height 460ms cubic-bezier(0.32, 0.72, 0, 1);
 }
-.stageBox[data-fill="true"] { width: 100%; height: 100%; aspect-ratio: auto; }
+.stageBox[data-fill="true"] { width: 100cqw; height: 100cqh; }
+.stageArea[data-resizing] .stageBox { transition: none; }
 
 .liveCanvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+/* The last picture, held over a new one while it fades away. */
+.fadeCover { position: absolute; inset: 0; display: block; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+
+/* Play and full screen, on the stage's corner as a small frosted group. */
+.stageControls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: rgb(255 255 255 / 0.74);
+  border: 1px solid rgb(0 0 0 / 0.06);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.06);
+  backdrop-filter: blur(16px) saturate(1.8);
+  -webkit-backdrop-filter: blur(16px) saturate(1.8);
+  transition: opacity 260ms ease, transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.stageControls button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--ink);
+  background: transparent;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.stageControls button:hover { background: rgb(0 0 0 / 0.06); }
+/* Two icons share a spot; the one in use grows in as the other shrinks away. */
+.morph { display: grid; }
+.morph > svg { grid-area: 1 / 1; transition: opacity 160ms ease, transform 280ms cubic-bezier(0.34, 1.4, 0.5, 1); }
+.morph[data-on="true"] > svg:last-child, .morph[data-on="false"] > svg:first-child { opacity: 0; transform: scale(0.4); }
+
+/* Shown while a hovered choice is being tried on the stage. */
+.trying {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  margin: 0;
+  padding: 6px 12px;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12px;
+  white-space: nowrap;
+  background: rgb(255 255 255 / 0.8);
+  border: 1px solid rgb(0 0 0 / 0.06);
+  border-radius: 999px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.08);
+  backdrop-filter: blur(16px) saturate(1.8);
+  -webkit-backdrop-filter: blur(16px) saturate(1.8);
+  transform: translateX(-50%);
+  pointer-events: none;
+  animation: trying-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.trying b { font-weight: 500; }
+.trying span { color: var(--muted); }
+.trying span::before { content: "·"; margin-right: 6px; }
+@keyframes trying-in { from { opacity: 0; transform: translate(-50%, -4px); } }
+
+/* Full screen: the picture alone on black; the controls rest out of sight until the mouse moves. */
+.stageWrap:fullscreen { background: #000; }
+.stageWrap:fullscreen .stageArea, .stageWrap:fullscreen .stageBox { border-radius: 0; background: #000; }
+.stageWrap:fullscreen .stageBox { cursor: default; pointer-events: none; }
+.stageWrap:fullscreen .centreHandle { display: none; }
+.stageWrap:fullscreen .stageControls { right: 20px; bottom: 20px; background: rgb(24 24 24 / 0.56); border-color: rgb(255 255 255 / 0.12); box-shadow: 0 8px 28px rgb(0 0 0 / 0.3); }
+.stageWrap:fullscreen .stageControls button { color: #fff; }
+.stageWrap:fullscreen .stageControls button:hover { background: rgb(255 255 255 / 0.14); }
+.stageWrap[data-idle] { cursor: none; }
+.stageWrap[data-idle] .stageControls { opacity: 0; transform: translateY(8px); pointer-events: none; }
 .standIn { position: absolute; inset: 0; overflow: hidden; }
 .blobs { position: absolute; inset: -20%; transition: transform 160ms ease-out; }
 .blobs span {
@@ -337,8 +437,6 @@
 }
 .captionTitle { flex: none; font-weight: 500; }
 .captionCredit { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
-.caption [data-play] { margin-left: auto; margin-right: -6px; }
-.caption .originalButton + [data-play] { margin-left: 0; }
 
 /* ---------- placements (neutral mock text) ---------- */
 .mockHero, .mockCard, .mockPhone, .mockDesk, .mockSignin, .mockX { position: absolute; inset: 0; pointer-events: none; }
@@ -403,13 +501,56 @@
 .sections[data-more-above] { --fade-top: 28px; }
 .sections[data-more-below] { --fade-bottom: 48px; }
 
-.sectionBody { display: flex; flex-direction: column; gap: 12px; padding: 14px 2px 20px; }
+.sectionBody { display: flex; flex-direction: column; gap: 12px; padding: 14px 2px 20px; animation: section-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes section-in { from { opacity: 0; transform: translateY(6px); } }
 
 /* Each part's panel: what the design has now on top, then everything to choose from. */
 .rule { width: 100%; height: 0; margin: 2px 0; border: 0; border-top: 1px solid var(--hairline); }
-.lookNow { display: flex; flex-direction: column; gap: 2px; margin: 0; }
-.lookNow b { font-weight: 500; }
-.lookNow span { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.sectionHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
+.sectionHead h3 { margin: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
+.headAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin-right: -8px;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  background: transparent;
+  border-radius: var(--radius-surface);
+  cursor: pointer;
+}
+.headAction:hover:not(:disabled) { color: var(--ink); background: var(--surface); }
+.headAction:disabled { color: #c4c4c4; cursor: default; }
+
+/* The shape menu's button: the shape now (a still of your design), its name and what it is. It stays at the
+   top of the Shape tab while the settings under it scroll. */
+.pinned { position: relative; z-index: 6; padding-top: 12px; }
+.shapeSelect {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 60px;
+  padding: 0 12px 0 6px;
+  color: var(--ink);
+  text-align: left;
+  background: #fff;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.shapeSelect:hover { background: var(--surface); border-color: #e0e0e0; }
+.shapeSelect[aria-expanded="true"] { border-color: var(--ink); }
+.shapeSelect > svg { color: var(--muted); transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.shapeSelect[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.shapeSelectThumb { display: block; width: 48px; height: 36px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
+.shapeSelectText { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.shapeSelectText b { font-size: 13px; font-weight: 500; }
+.shapeSelectText span { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 
 .subhead { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; color: var(--muted); font-size: 12px; }
 .subhead .textButton { margin: 0 -6px 0 0; }
@@ -476,22 +617,43 @@
 .hexField:focus, .numberField:focus, .customSize input:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
 .numberField { width: 64px; }
 
-/* sliders */
+/* sliders: the track fills in ink up to a white thumb that lifts while it's held */
 .slider { display: grid; grid-template-columns: 64px minmax(0, 1fr) 34px; align-items: center; gap: 10px; }
 .sliderLabel { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .slider output { color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 .slider input {
+  --fill: 50%;
   width: 100%;
-  height: 20px;
+  height: 24px;
   margin: 0;
   appearance: none;
   background: transparent;
   cursor: pointer;
 }
-.slider input::-webkit-slider-runnable-track { height: 2px; border-radius: 1px; background: #e3e3e3; }
-.slider input::-moz-range-track { height: 2px; border-radius: 1px; background: #e3e3e3; }
-.slider input::-webkit-slider-thumb { width: 14px; height: 14px; margin-top: -6px; appearance: none; border-radius: 50%; background: var(--ink); }
-.slider input::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--ink); }
+.slider input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--ink) var(--fill), #e8e8e8 var(--fill)); }
+.slider input::-moz-range-track { height: 4px; border-radius: 2px; background: #e8e8e8; }
+.slider input::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--ink); }
+.slider input::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+  margin-top: -7px;
+  appearance: none;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.16), 0 1px 2px rgb(0 0 0 / 0.14), 0 3px 8px rgb(0 0 0 / 0.1);
+  transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 200ms ease;
+}
+.slider input::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.16), 0 1px 2px rgb(0 0 0 / 0.14), 0 3px 8px rgb(0 0 0 / 0.1);
+  transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 200ms ease;
+}
+.slider input:active::-webkit-slider-thumb { transform: scale(1.12); box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.18), 0 2px 10px rgb(0 0 0 / 0.16), 0 0 0 7px rgb(0 0 0 / 0.04); }
+.slider input:active::-moz-range-thumb { transform: scale(1.12); box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.18), 0 2px 10px rgb(0 0 0 / 0.16), 0 0 0 7px rgb(0 0 0 / 0.04); }
 .slider input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 .field { display: flex; flex-direction: column; gap: 6px; }
@@ -499,6 +661,9 @@
 
 .segmented { display: flex; flex-wrap: wrap; gap: 4px; }
 .segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 28px;
   padding: 0 10px;
   color: var(--muted);
@@ -510,14 +675,37 @@
 .segmented button:hover { color: var(--ink); }
 .segmented button[aria-pressed="true"], .segmented button[aria-checked="true"] { color: #fff; background: var(--ink); }
 
-.more summary { display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; cursor: pointer; list-style: none; }
-.more summary::-webkit-details-marker { display: none; }
-.more[open] summary svg { transform: rotate(180deg); }
-.more[open] { display: flex; flex-direction: column; gap: 10px; }
-.switchRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.switchRow span { display: flex; flex-direction: column; gap: 2px; }
+.switchRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
+.switchRow > span:first-child { display: flex; flex-direction: column; gap: 2px; }
 .switchRow small { color: var(--muted); font-size: 12px; }
-.switchRow input { width: 16px; height: 16px; accent-color: var(--ink); }
+/* An on/off switch: the knob slides across and the track fills in ink. */
+.switch { position: relative; flex: none; width: 40px; height: 24px; }
+.switch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  background: #e5e5e5;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background-color 220ms ease;
+}
+.switch input:checked { background: var(--ink); }
+.switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 2px 5px rgb(0 0 0 / 0.18);
+  transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1);
+  pointer-events: none;
+}
+.switch input:checked + i { transform: translateX(16px); }
 
 .effectList { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .effectList li { display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--surface); border-radius: var(--radius-surface); }
@@ -539,12 +727,36 @@
   border: 1px solid var(--hairline);
   border-radius: 10px;
   box-shadow: 0 18px 48px rgb(0 0 0 / 0.1), 0 2px 6px rgb(0 0 0 / 0.04);
-  animation: pop-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: top center;
+  animation: pop-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-@keyframes pop-in { from { opacity: 0; transform: translateY(4px); } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
 @media (prefers-reduced-motion: reduce) { .popover { animation: none; } .blobs { transition: none; } }
 
 .popFrame { top: calc(100% + 6px); left: 0; width: 452px; max-height: calc(100dvh - 140px); overflow-y: auto; }
+/* The shape menu drops over the panel (never the stage) and scrolls inside itself. */
+.popShapes { top: calc(100% + 6px); left: 0; right: 0; max-height: min(640px, calc(100dvh - 236px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.popShapes .optionGroup h3 { margin: 0; padding: 6px 8px 8px; font-weight: 400; }
+.optionGrid[data-columns="menu"] { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.optionGrid[data-columns="menu"] .option {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px 6px 6px;
+  border-radius: 8px;
+  outline-offset: -2px;
+  transition: background-color 100ms ease;
+}
+.optionGrid[data-columns="menu"] .option:hover { background: var(--surface); }
+.optionGrid[data-columns="menu"] .option[aria-selected="true"] { background: #f4f4f4; }
+.menuThumb { display: block; width: 56px; height: 40px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
+.menuText { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.menuText b { font-size: 13px; font-weight: 500; }
+.menuText span { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.menuText small { color: var(--muted); font-size: 11px; }
+.menuCheck { color: var(--ink); opacity: 0; }
+.option[aria-selected="true"] .menuCheck { opacity: 1; }
 
 .frameMenu { display: flex; flex-direction: column; }
 .frameCols { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px; }
@@ -722,17 +934,63 @@
   bottom: 24px;
   z-index: 120;
   max-width: calc(100vw - 32px);
-  padding: 9px 14px;
+  padding: 9px 16px;
   color: #fff;
   font-size: 13px;
   background: var(--ink);
-  border-radius: 8px;
+  border-radius: 999px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.18), 0 1px 3px rgb(0 0 0 / 0.1);
   opacity: 0;
-  transform: translate(-50%, 8px);
-  transition: opacity 160ms ease, transform 160ms ease;
+  transform: translate(-50%, 12px) scale(0.96);
+  transition: opacity 200ms ease, transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
 }
-.toast[data-show] { opacity: 1; transform: translate(-50%, 0); }
+.toast[data-show] { opacity: 1; transform: translate(-50%, 0) scale(1); }
+
+/* ---------- feel: presses, tooltips, reduced motion ---------- */
+/* Everything you press gives a little under your finger, then springs back. */
+.toolButton, .primary, .textButton, .iconButton, .segmented button, .originalButton, .swatch, .shapeSelect,
+.stageControls button, .headAction, .frameCol button, .optionGroup h3 button {
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.toolButton:active:not(:disabled), .primary:active, .textButton:active:not(:disabled), .iconButton:active:not(:disabled),
+.segmented button:active, .originalButton:active, .swatch:active, .stageControls button:active, .headAction:active:not(:disabled),
+.frameCol button:active { transform: scale(0.95); }
+.shapeSelect:active { transform: scale(0.985); }
+.option .tileThumb, .option .paletteStrip { transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 120ms ease; }
+.option:active .tileThumb, .option:active .paletteStrip { transform: scale(0.96); }
+
+/* Icon buttons say what they do (and their shortcut) after a short rest, in place of the slow system tooltip. */
+.editor [data-tip] { position: relative; }
+.editor [data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  z-index: 40;
+  padding: 5px 8px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0;
+  white-space: nowrap;
+  background: var(--ink);
+  border-radius: 6px;
+  opacity: 0;
+  transform: translate(-50%, -3px);
+  transition: opacity 120ms ease, transform 160ms ease;
+  pointer-events: none;
+}
+.editor [data-tip][data-tip-side="top"]::after { top: auto; bottom: calc(100% + 10px); transform: translate(-50%, 3px); }
+.editor [data-tip][data-tip-side="top-end"]::after { top: auto; right: -4px; bottom: calc(100% + 10px); left: auto; transform: translateY(3px); }
+.editor [data-tip]:hover::after, .editor [data-tip]:focus-visible::after { opacity: 1; transform: translate(-50%, 0); transition-delay: 450ms; }
+.editor [data-tip][data-tip-side="top-end"]:hover::after, .editor [data-tip][data-tip-side="top-end"]:focus-visible::after { transform: translateY(0); }
+.editor [data-tip]:active::after { opacity: 0; transition-delay: 0ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .editor *, .editor *::before, .editor *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}
 
 /* ---------- phone: stage on top, section tabs, Export pinned ---------- */
 @media (max-width: 767px) {
@@ -763,7 +1021,15 @@
   .slider { grid-template-columns: 72px minmax(0, 1fr) 40px; }
   .segmented button { height: 44px; padding: 0 14px; font-size: 14px; }
   .hexField, .numberField, .customSize input { height: 44px; font-size: 16px; }
-  .switchRow input { width: 22px; height: 22px; }
+  .switch { width: 50px; height: 30px; }
+  .switch input { border-radius: 15px; }
+  .switch i { width: 26px; height: 26px; }
+  .switch input:checked + i { transform: translateX(20px); }
+  .shapeSelect { height: 64px; }
+  .sectionHead h3 { font-size: 13px; }
+  .headAction { height: 44px; font-size: 14px; }
+  .stageControls { right: 8px; bottom: 8px; }
+  .stageControls button { width: 40px; height: 40px; }
   .rail {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -774,6 +1040,7 @@
     border-top: 1px solid var(--hairline);
     border-right: 0;
   }
+  .rail::before { display: none; }
   .rail button { height: 54px; font-size: 12px; }
   .rail button:hover, .rail button[aria-selected="true"] { background: transparent; }
   .optionGrid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }

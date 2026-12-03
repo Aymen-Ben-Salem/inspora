@@ -2,8 +2,46 @@
 
 import Link from "next/link";
 import type { Route } from "next";
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { type LucideIcon, ArrowLeftRight, ChevronDown, Ellipsis, ImageUp, LayoutGrid, Palette, PanelLeftClose, Pause, Play, Plus, Redo2, Shapes, Shuffle, Sparkles, Undo2, WandSparkles, X } from "lucide-react";
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  type LucideIcon,
+  ArrowLeftRight,
+  Check,
+  ChevronDown,
+  Dices,
+  Ellipsis,
+  FlipHorizontal2,
+  FlipVertical2,
+  ImageUp,
+  LayoutGrid,
+  LocateFixed,
+  Maximize,
+  Minimize,
+  Palette,
+  PanelLeftClose,
+  Pause,
+  Play,
+  Plus,
+  Redo2,
+  Shapes,
+  Shuffle,
+  Sparkles,
+  Undo2,
+  WandSparkles,
+  X,
+} from "lucide-react";
 import { EFFECT_GROUPS, EFFECTS, HOUSE_PRESETS, LOOKS, REMIX_PALETTES, WORK_PRESETS } from "@/features/tools/backgrounds/mockup-data";
 import {
   type Design,
@@ -97,10 +135,12 @@ function presetLabel(slug: string) {
 }
 
 function Slider({ label, value, min = 0, max = 1, step = 0.01, onLive, onCommit }: { label: string; value: number; min?: number; max?: number; step?: number; onLive: (v: number) => void; onCommit: () => void }) {
+  // The track fills up to the thumb.
+  const fill = { ["--fill" as string]: `${(((value - min) / (max - min)) * 100).toFixed(1)}%` } as CSSProperties;
   return (
     <label className={styles.slider}>
       <span className={styles.sliderLabel}>{label}</span>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onLive(Number(e.target.value))} onPointerUp={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+      <input type="range" min={min} max={max} step={step} value={value} style={fill} onChange={(e) => onLive(Number(e.target.value))} onPointerUp={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
       <output>{value.toFixed(2)}</output>
     </label>
   );
@@ -135,16 +175,41 @@ function subscribeReducedMotion(notify: () => void) {
   return () => query.removeEventListener("change", notify);
 }
 
+const unchanging = () => () => {};
+// Shortcut hints name the keys of the keyboard in use.
+const isApple = () => /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+
+// Full screen: Safari on iPad still uses the prefixed names; iPhone has none for a page element, so the button hides.
+type FullscreenDocument = Document & { webkitFullscreenEnabled?: boolean; webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void };
+type FullscreenTarget = HTMLElement & { webkitRequestFullscreen?: () => void };
+const fullscreenNode = () => document.fullscreenElement ?? (document as FullscreenDocument).webkitFullscreenElement ?? null;
+const canGoFullscreen = () => Boolean(document.fullscreenEnabled || (document as FullscreenDocument).webkitFullscreenEnabled);
+
+/** A one-off turn of a button's icon, so a press feels answered (skipped with reduced motion). */
+function turnIcon(event: ReactMouseEvent<HTMLElement>, degrees: number) {
+  if (window.matchMedia(REDUCED).matches) return;
+  event.currentTarget.querySelector("svg")?.animate([{ transform: "rotate(0deg)" }, { transform: `rotate(${degrees}deg)` }], { duration: 620, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+}
+
+/** A design being tried by hovering over a choice; clicking keeps it. */
+type Trial = { name: string; design: Design };
+
 export function BackgroundsMockup({ originals }: { originals: Record<string, Original> }) {
   const [history, dispatch] = useReducer(historyReducer, undefined, initialHistory);
   const design = history.present;
   const phone = usePhone();
+  const apple = useSyncExternalStore(unchanging, isApple, () => true);
+  const fullscreenable = useSyncExternalStore(unchanging, canGoFullscreen, () => false);
   const [section, setSection] = useState<Section>("presets");
   const [panelOpen, setPanelOpen] = useState(true); // desktop: the active tab, clicked again, hides the panel
   const [frameOpen, setFrameOpen] = useState(false);
+  const [shapeOpen, setShapeOpen] = useState(false);
   const reducedMotion = useSyncExternalStore(subscribeReducedMotion, () => window.matchMedia(REDUCED).matches, () => false);
   const [playChoice, setPlaying] = useState<boolean | null>(null);
   const playing = playChoice ?? !reducedMotion; // reduced motion starts paused
+  const [fullscreen, setFullscreen] = useState(false);
+  const [idle, setIdle] = useState(false); // full screen: the controls and pointer hide when the mouse rests
+  const [trial, setTrial] = useState<Trial | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [viewOriginal, setViewOriginal] = useState(false);
   const [activeColour, setActiveColour] = useState<number | null>(null);
@@ -155,12 +220,37 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const imageInput = useRef<HTMLInputElement>(null);
   const sectionsRef = useRef<HTMLDivElement>(null);
   const frameTrigger = useRef<HTMLButtonElement>(null);
+  const shapeTrigger = useRef<HTMLButtonElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const trialTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const edit = useCallback((patch: Partial<Design>, live?: boolean) => dispatch({ type: "edit", patch, live }), []);
+  // Hovering a choice tries it on the stage after a beat (so sweeping across tiles doesn't flicker).
+  const tryOn = useCallback((name: string, next: Design) => {
+    clearTimeout(trialTimer.current);
+    trialTimer.current = setTimeout(() => setTrial({ name, design: next }), 60);
+  }, []);
+  const endTrial = useCallback(() => {
+    clearTimeout(trialTimer.current);
+    setTrial(null);
+  }, []);
+  const edit = useCallback((patch: Partial<Design>, live?: boolean) => {
+    endTrial();
+    dispatch({ type: "edit", patch, live });
+  }, [endTrial]);
   const commit = useCallback(() => dispatch({ type: "commit" }), []);
+  const step = useCallback((type: "undo" | "redo") => {
+    endTrial();
+    dispatch({ type });
+  }, [endTrial]);
   const say = useCallback((message: string) => setToast(message), []);
   const inert = useCallback((what: string) => say(`Mockup: ${what} isn't wired up yet.`), [say]);
   const closeFrame = useCallback(() => setFrameOpen(false), []);
+  const closeShape = useCallback(() => {
+    setShapeOpen(false);
+    endTrial();
+  }, [endTrial]);
+  const togglePlay = useCallback(() => setPlaying((choice) => !(choice ?? !window.matchMedia(REDUCED).matches)), []);
 
   useEffect(() => {
     if (!toast) return;
@@ -193,6 +283,39 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     };
   }, []);
 
+  // Full screen shows the stage alone; its controls fade when the mouse rests and come back when it moves.
+  const wake = useCallback(() => {
+    setIdle(false);
+    clearTimeout(idleTimer.current);
+    idleTimer.current = setTimeout(() => setIdle(true), 2400);
+  }, []);
+  useEffect(() => {
+    const onChange = () => {
+      const on = stageRef.current !== null && fullscreenNode() === stageRef.current;
+      setFullscreen(on);
+      if (on) wake();
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    document.addEventListener("webkitfullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      document.removeEventListener("webkitfullscreenchange", onChange);
+      clearTimeout(idleTimer.current);
+    };
+  }, [wake]);
+  const toggleFullscreen = useCallback(() => {
+    const node = stageRef.current as FullscreenTarget | null;
+    if (!node) return;
+    if (fullscreenNode()) {
+      if (document.exitFullscreen) void document.exitFullscreen();
+      else (document as FullscreenDocument).webkitExitFullscreen?.();
+    } else if (node.requestFullscreen) {
+      node.requestFullscreen().catch(() => say("Full screen isn't available here."));
+    } else {
+      node.webkitRequestFullscreen?.();
+    }
+  }, [say]);
+
   const shuffle = useCallback(() => {
     edit({ cols: shufflePalette(design), palette: null });
     setActiveColour(null);
@@ -200,22 +323,32 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented) return;
       const target = event.target as HTMLElement;
       if (target.closest("input:not([type=range]), textarea, [contenteditable=true]")) return;
       const mod = event.metaKey || event.ctrlKey;
-      if (mod && event.key.toLowerCase() === "z") {
+      const key = event.key.toLowerCase();
+      if (mod && key === "z") {
         event.preventDefault();
-        dispatch({ type: event.shiftKey ? "redo" : "undo" });
-      } else if (mod && event.key.toLowerCase() === "y") {
+        step(event.shiftKey ? "redo" : "undo");
+      } else if (mod && key === "y") {
         event.preventDefault();
-        dispatch({ type: "redo" });
-      } else if (!mod && !event.altKey && event.key.toLowerCase() === "r" && !exportOpen) {
-        shuffle();
+        step("redo");
+      } else if (!mod && !event.altKey && !exportOpen) {
+        if (key === "r") shuffle();
+        else if (key === "f" && canGoFullscreen()) {
+          event.preventDefault();
+          toggleFullscreen();
+        } else if (key === " " && (target === document.body || target.closest("[data-stage]"))) {
+          // Space plays and pauses when nothing else has the focus (on a button or a tile, Space presses it).
+          event.preventDefault();
+          togglePlay();
+        }
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [shuffle, exportOpen]);
+  }, [shuffle, exportOpen, step, toggleFullscreen, togglePlay]);
 
   const credits = useMemo(() => creditsFor(design), [design]);
   const look = LOOKS.find((l) => l.id === design.look) ?? LOOKS[0];
@@ -225,25 +358,30 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const creditLine = credits.map((c) => `${c.kind} ${c.title} by ${c.creator}`).join(" · ");
   const originalCredit = work && credits.find((c) => c.slug === work.slug);
   const original = work ? originals[work.slug] : undefined;
+  const shapeWork = look.after ? WORK_PRESETS.find((p) => p.slug === look.after) : undefined;
 
   const choosePreset = (slug: string) => {
     edit({ ...presetDesign(slug, design) });
     setViewOriginal(false);
     setActiveColour(null);
   };
-  const chooseLook = (id: string) => {
-    const next = LOOKS.find((l) => l.id === id)!;
-    edit({ look: id, extra: next.extra?.value ?? 0.5 });
-  };
+  const lookPatch = (id: string): Partial<Design> => ({ look: id, extra: LOOKS.find((l) => l.id === id)?.extra?.value ?? 0.5 });
   // A palette from an Inspora work replaces the colours (and their locks); its work is credited while they stay.
-  const applyPalette = (slug: string) => {
+  const palettePatch = (slug: string): Partial<Design> => {
     const palette = REMIX_PALETTES.find((p) => p.slug === slug)!;
-    edit({ cols: [...palette.cols], locks: palette.cols.map(() => false), palette: slug });
+    return { cols: [...palette.cols], locks: palette.cols.map(() => false), palette: slug };
+  };
+  const applyPalette = (slug: string) => {
+    edit(palettePatch(slug));
     setActiveColour(null);
+  };
+  const effectsWith = (id: string) => {
+    const has = design.effects.some((e) => e.id === id);
+    return has ? design.effects.filter((e) => e.id !== id) : sortEffects([...design.effects, stackEffect(id)]);
   };
   const toggleEffect = (id: string) => {
     const has = design.effects.some((e) => e.id === id);
-    edit({ effects: has ? design.effects.filter((e) => e.id !== id) : sortEffects([...design.effects, stackEffect(id)]) });
+    edit({ effects: effectsWith(id) });
     if (!has) setOpenEffect(null);
   };
   const setEffect = (id: string, patch: Partial<Design["effects"][number]>, live?: boolean) =>
@@ -252,6 +390,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const panelShown = phone || panelOpen;
   const hidePanel = () => setPanelOpen(false);
   const chooseSection = (id: Section) => {
+    endTrial();
     if (!phone && id === section && panelOpen) return hidePanel();
     setSection(id);
     setPanelOpen(true);
@@ -259,16 +398,16 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   // Arrow keys move along the rail and show that part, as tabs do; Home and End jump to the ends.
   const moveTab = (event: ReactKeyboardEvent<HTMLElement>) => {
     const index = SECTIONS.findIndex((s) => s.id === section);
-    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -SECTIONS.length, End: SECTIONS.length }[event.key];
-    if (!step) return;
+    const offset = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -SECTIONS.length, End: SECTIONS.length }[event.key];
+    if (!offset) return;
     event.preventDefault();
-    const next = SECTIONS[Math.max(0, Math.min(SECTIONS.length - 1, index + step))].id;
+    const next = SECTIONS[Math.max(0, Math.min(SECTIONS.length - 1, index + offset))].id;
     setSection(next);
     setPanelOpen(true);
     event.currentTarget.querySelector<HTMLElement>(`#tab-${next}`)?.focus();
   };
 
-  // Shape tiles show each shape in your colours at its defaults, so moving a slider doesn't redraw them all.
+  // Shape previews show each shape at its defaults in its own colours (hovering tries it in yours).
   const shapeSample: Design = { ...design, effects: [], size: 1, warp: 0.4, seed: 0, centre: [0, 0], mirrorX: false, mirrorY: false };
   const presetGroups: { label: string; items: { slug: string; title: string; cols: string[]; by?: string }[] }[] = [
     ...(["Studio", "Grain", "Bold"] as const).map((group) => ({ label: `Inspora · ${group}`, items: HOUSE_PRESETS.filter((p) => p.shown && p.group === group) })),
@@ -278,6 +417,58 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     const i = items.findIndex(selected);
     return i < 0 ? 0 : i;
   };
+  const moved = design.centre[0] !== 0 || design.centre[1] !== 0;
+
+  // The Shape tab starts with this menu of every shape; it stays put while the settings below it scroll.
+  const shapeMenu = (
+    <div className={styles.pinned}>
+      <button
+        ref={shapeTrigger}
+        type="button"
+        className={styles.shapeSelect}
+        aria-haspopup="dialog"
+        aria-expanded={shapeOpen}
+        aria-label={`Shape: ${look.name}. Choose another shape`}
+        onClick={() => (shapeOpen ? closeShape() : setShapeOpen(true))}
+      >
+        <Still design={{ ...design, effects: [] }} className={styles.shapeSelectThumb} width={96} height={72} />
+        <span className={styles.shapeSelectText}>
+          <b>{look.name}</b>
+          <span>{look.about}</span>
+        </span>
+        <ChevronDown size={16} aria-hidden="true" />
+      </button>
+      <Picker open={shapeOpen} onClose={closeShape} title="Shapes" description="Every shape keeps your colours and settings." className={styles.popShapes} returnFocus={shapeTrigger} bare>
+        <OptionGroup label={phone ? `${LOOKS.length} shapes` : `${LOOKS.length} shapes · hover to try one in your colours`} columns="menu" onPreviewEnd={endTrial}>
+          {LOOKS.map((l, i) => {
+            const after = l.after ? WORK_PRESETS.find((p) => p.slug === l.after)?.creator : undefined;
+            return (
+              <Option
+                key={l.id}
+                label={`${l.name}${after ? `, after ${after}` : ""}: ${l.about}`}
+                selected={design.look === l.id}
+                focusable={i === firstFocusable(LOOKS, (x) => x.id === design.look)}
+                onPreview={() => tryOn(l.name, { ...design, ...lookPatch(l.id) })}
+                onSelect={() => {
+                  edit(lookPatch(l.id));
+                  setShapeOpen(false);
+                  shapeTrigger.current?.focus();
+                }}
+              >
+                <Still design={{ ...shapeSample, look: l.id, cols: l.cols ?? design.cols, extra: l.extra?.value ?? 0.5 }} className={styles.menuThumb} width={112} height={80} />
+                <span className={styles.menuText}>
+                  <b>{l.name}</b>
+                  <span>{l.about}</span>
+                  {after ? <small>Shape after {after}</small> : null}
+                </span>
+                <Check size={16} className={styles.menuCheck} aria-hidden="true" />
+              </Option>
+            );
+          })}
+        </OptionGroup>
+      </Picker>
+    </div>
+  );
 
   const body: Record<Section, ReactNode> = {
     presets: (
@@ -289,9 +480,16 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
           </div>
         ) : null}
         {presetGroups.map((group) => (
-          <OptionGroup key={group.label} label={group.label} count={group.items.length} columns="compact">
+          <OptionGroup key={group.label} label={group.label} count={group.items.length} columns="compact" onPreviewEnd={endTrial}>
             {group.items.map((p, i) => (
-              <Option key={p.slug} label={p.by ? `${p.title}, after ${p.by}` : p.title} selected={design.presetSlug === p.slug} focusable={i === firstFocusable(group.items, (x) => x.slug === design.presetSlug)} onSelect={() => choosePreset(p.slug)}>
+              <Option
+                key={p.slug}
+                label={p.by ? `${p.title}, after ${p.by}` : p.title}
+                selected={design.presetSlug === p.slug}
+                focusable={i === firstFocusable(group.items, (x) => x.slug === design.presetSlug)}
+                onPreview={() => tryOn(p.title, presetDesign(p.slug, design))}
+                onSelect={() => choosePreset(p.slug)}
+              >
                 <Still design={presetDesign(p.slug)} className={styles.tileThumb} width={160} height={112} />
                 <span className={styles.tileCaption} aria-hidden="true">
                   <span className={styles.tileName}>{p.title}</span>
@@ -305,7 +503,6 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     ),
     shape: (
       <>
-        <p className={styles.lookNow}><b>{look.name}</b><span>{look.about}</span></p>
         {look.cols && look.cols.join() !== design.cols.join() ? (
           <div className={styles.offer}>
             <Swatches cols={look.cols} small />
@@ -313,49 +510,40 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
             <button type="button" className={styles.textButton} onClick={() => edit({ cols: [...look.cols!], locks: look.cols!.map(() => false), palette: null })}>Use</button>
           </div>
         ) : null}
+        <div className={styles.sectionHead}>
+          <h3>Adjust</h3>
+          <button type="button" className={styles.headAction} aria-label="Rearrange: the same shape, moved around" onClick={(e) => { turnIcon(e, 360); edit({ seed: (design.seed + 1) % 32 }); }}>
+            <Dices size={14} aria-hidden="true" />Rearrange
+          </button>
+        </div>
         <Slider label="Size" value={design.size} min={0.5} max={2} onLive={(v) => edit({ size: v }, true)} onCommit={commit} />
         <Slider label="Warp" value={design.warp} onLive={(v) => edit({ warp: v }, true)} onCommit={commit} />
         <Slider label="Speed" value={design.speed} max={2} onLive={(v) => edit({ speed: v }, true)} onCommit={commit} />
         {look.extra ? <Slider label={look.extra.label} value={design.extra} onLive={(v) => edit({ extra: v }, true)} onCommit={commit} /> : null}
-        <details className={styles.more}>
-          <summary>Mirror, centre and more <ChevronDown size={14} aria-hidden="true" /></summary>
-          <div className={styles.field}>
-            <span className={styles.fieldLabel}>Mirror</span>
-            <div className={styles.segmented}>
-              <button type="button" aria-pressed={design.mirrorX} onClick={() => edit({ mirrorX: !design.mirrorX })}>Left–right</button>
-              <button type="button" aria-pressed={design.mirrorY} onClick={() => edit({ mirrorY: !design.mirrorY })}>Top–bottom</button>
-            </div>
-          </div>
-          <label className={styles.switchRow}>
-            <span>Follow the pointer<small>Kept on this device, not in the design.</small></span>
-            <input type="checkbox" role="switch" checked={followPointer} onChange={(e) => { setFollowPointer(e.target.checked); localStorage.setItem("inspora.tools.followPointer", e.target.checked ? "1" : "0"); }} />
-          </label>
-          <div className={styles.actionRow}>
-            <button type="button" className={styles.textButton} onClick={() => edit({ seed: (design.seed + 1) % 32 })}>Rearrange</button>
-            <button type="button" className={styles.textButton} disabled={!design.centre[0] && !design.centre[1]} onClick={() => edit({ centre: [0, 0] })}>Reset centre</button>
-          </div>
-          {look.after ? (() => {
-            const w = WORK_PRESETS.find((p) => p.slug === look.after);
-            return w ? <p className={styles.note}>Shape after <Link href={`/posts/${w.slug}` as Route}>{w.title}</Link> by {w.creator}</p> : null;
-          })() : null}
-        </details>
         <hr className={styles.rule} />
-        {(["Light", "Glow"] as const).map((group) => {
-          const items = LOOKS.filter((l) => l.group === group);
-          return (
-            <OptionGroup key={group} label={group} count={items.length} columns="small">
-              {items.map((l, i) => {
-                const after = l.after ? WORK_PRESETS.find((p) => p.slug === l.after)?.creator : undefined;
-                return (
-                  <Option key={l.id} label={`${l.name}${after ? `, after ${after}` : ""}: ${l.about}`} selected={design.look === l.id} focusable={i === firstFocusable(items, (x) => x.id === design.look)} onSelect={() => chooseLook(l.id)}>
-                    <Still design={{ ...shapeSample, look: l.id, cols: l.cols ?? design.cols, extra: l.extra?.value ?? 0.5 }} className={styles.tileThumb} width={160} height={112} />
-                    <span className={styles.tileName}>{l.name}</span>
-                  </Option>
-                );
-              })}
-            </OptionGroup>
-          );
-        })}
+        <div className={styles.sectionHead}>
+          <h3>Position</h3>
+          <button type="button" className={styles.headAction} disabled={!moved} onClick={() => edit({ centre: [0, 0] })}>
+            <LocateFixed size={14} aria-hidden="true" />Reset centre
+          </button>
+        </div>
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>Mirror</span>
+          <div className={styles.segmented}>
+            {/* Lucide names these icons after the axis they flip across: the left–right mirror is its "vertical" one. */}
+            <button type="button" aria-pressed={design.mirrorX} onClick={() => edit({ mirrorX: !design.mirrorX })}><FlipVertical2 size={14} aria-hidden="true" />Left–right</button>
+            <button type="button" aria-pressed={design.mirrorY} onClick={() => edit({ mirrorY: !design.mirrorY })}><FlipHorizontal2 size={14} aria-hidden="true" />Top–bottom</button>
+          </div>
+        </div>
+        <label className={styles.switchRow}>
+          <span>Follow the pointer<small>Kept on this device, not in the design.</small></span>
+          <span className={styles.switch}>
+            <input type="checkbox" role="switch" checked={followPointer} onChange={(e) => { setFollowPointer(e.target.checked); localStorage.setItem("inspora.tools.followPointer", e.target.checked ? "1" : "0"); }} />
+            <i aria-hidden="true" />
+          </span>
+        </label>
+        <p className={styles.note}>Drag the picture to move its centre, or focus the centre and use the arrow keys.</p>
+        {shapeWork ? <p className={styles.note}>Shape after <Link href={`/posts/${shapeWork.slug}` as Route}>{shapeWork.title}</Link> by {shapeWork.creator}</p> : null}
       </>
     ),
     colours: (
@@ -392,7 +580,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
           />
         ) : null}
         <div className={styles.actionRow}>
-          <button type="button" className={styles.textButton} onClick={shuffle}><Shuffle size={14} aria-hidden="true" />Shuffle <kbd>R</kbd></button>
+          <button type="button" className={styles.textButton} onClick={(e) => { turnIcon(e, 180); shuffle(); }}><Shuffle size={14} aria-hidden="true" />Shuffle <kbd>R</kbd></button>
           <button type="button" className={styles.textButton} onClick={() => edit({ cols: [...design.cols].reverse(), locks: [...design.locks].reverse() })}><ArrowLeftRight size={14} aria-hidden="true" />Reverse</button>
           <button type="button" className={styles.textButton} onClick={() => imageInput.current?.click()}><ImageUp size={14} aria-hidden="true" />From image</button>
           <input
@@ -413,9 +601,16 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
           />
         </div>
         <hr className={styles.rule} />
-        <OptionGroup label="From works on Inspora" count={REMIX_PALETTES.length} columns="palettes">
+        <OptionGroup label="From works on Inspora" count={REMIX_PALETTES.length} columns="palettes" onPreviewEnd={endTrial}>
           {REMIX_PALETTES.map((p, i) => (
-            <Option key={p.slug} label={`${p.title}, colours by @${p.handle}`} selected={design.palette === p.slug} focusable={i === firstFocusable(REMIX_PALETTES, (x) => x.slug === design.palette)} onSelect={() => applyPalette(p.slug)}>
+            <Option
+              key={p.slug}
+              label={`${p.title}, colours by @${p.handle}`}
+              selected={design.palette === p.slug}
+              focusable={i === firstFocusable(REMIX_PALETTES, (x) => x.slug === design.palette)}
+              onPreview={() => tryOn(`${p.title}’s colours`, { ...design, ...palettePatch(p.slug) })}
+              onSelect={() => applyPalette(p.slug)}
+            >
               <span className={styles.paletteStrip}>{p.cols.map((c, k) => <i key={k} style={{ background: c }} />)}</span>
               <span className={styles.tileName}>{p.title}</span>
               <span className={styles.tileMeta}>@{p.handle}</span>
@@ -468,9 +663,16 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
         {EFFECT_GROUPS.map((group) => {
           const items = EFFECTS.filter((e) => e.group === group);
           return (
-            <OptionGroup key={group} label={group} count={items.length} columns="small" multiple>
+            <OptionGroup key={group} label={group} count={items.length} columns="small" multiple onPreviewEnd={endTrial}>
               {items.map((e, i) => (
-                <Option key={e.id} label={e.name} selected={design.effects.some((s) => s.id === e.id)} focusable={i === 0} onSelect={() => toggleEffect(e.id)}>
+                <Option
+                  key={e.id}
+                  label={e.name}
+                  selected={design.effects.some((s) => s.id === e.id)}
+                  focusable={i === 0}
+                  onPreview={() => tryOn(design.effects.some((s) => s.id === e.id) ? `without ${e.name}` : e.name, { ...design, effects: effectsWith(e.id) })}
+                  onSelect={() => toggleEffect(e.id)}
+                >
                   <Still design={{ ...EFFECT_SAMPLE, effects: [stackEffect(e.id)] }} className={styles.tileThumb} width={160} height={112} />
                   <span className={styles.tileName}>{e.name}</span>
                 </Option>
@@ -494,6 +696,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
       <span className={styles.frameText}>{name}<small>{use}</small></span>
     </button>
   );
+  const keys = apple ? { undo: "⌘Z", redo: "⇧⌘Z" } : { undo: "Ctrl+Z", redo: "Ctrl+Shift+Z" };
 
   return (
     <div className={styles.editor} data-phone={phone || undefined} data-panel-hidden={!panelShown || undefined}>
@@ -524,24 +727,28 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
           </Picker>
         </div>
         <span className={styles.divider} aria-hidden="true" />
-        <button type="button" className={styles.toolButton} data-icon aria-label="Undo" title="Undo (⌘Z)" disabled={!history.past.length && !history.draftBase} onClick={() => dispatch({ type: "undo" })}><Undo2 size={16} aria-hidden="true" /></button>
-        <button type="button" className={styles.toolButton} data-icon aria-label="Redo" title="Redo (⇧⌘Z)" disabled={!history.future.length} onClick={() => dispatch({ type: "redo" })}><Redo2 size={16} aria-hidden="true" /></button>
+        <button type="button" className={styles.toolButton} data-icon aria-label="Undo" data-tip={`Undo · ${keys.undo}`} disabled={!history.past.length && !history.draftBase} onClick={() => step("undo")}><Undo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+        <button type="button" className={styles.toolButton} data-icon aria-label="Redo" data-tip={`Redo · ${keys.redo}`} disabled={!history.future.length} onClick={() => step("redo")}><Redo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
         <span className={styles.divider} aria-hidden="true" />
-        <button type="button" className={styles.toolButton} data-label-on-desktop aria-label="Remix: a new shape, colours and effects" onClick={() => { edit(remixDesign(design)); setActiveColour(null); }}><Sparkles size={16} aria-hidden="true" /><span>Remix</span></button>
-        <button type="button" className={styles.toolButton} data-label-on-desktop aria-label="Shuffle colours (R)" onClick={shuffle}><Shuffle size={16} aria-hidden="true" /><span>Shuffle</span></button>
+        <button type="button" className={styles.toolButton} data-label-on-desktop aria-label="Remix: a new shape, colours and effects" data-tip="New shape, colours and effects" onClick={(e) => { turnIcon(e, 144); edit(remixDesign(design)); setActiveColour(null); }}><Sparkles size={16} strokeWidth={1.75} aria-hidden="true" /><span>Remix</span></button>
+        <button type="button" className={styles.toolButton} data-label-on-desktop aria-label="Shuffle colours (R)" data-tip="New colours · R" onClick={(e) => { turnIcon(e, 180); shuffle(); }}><Shuffle size={16} strokeWidth={1.75} aria-hidden="true" /><span>Shuffle</span></button>
         <span className={styles.spacer} />
         {!phone ? <button type="button" className={styles.textButton} data-save onClick={() => say("Mockup: saving to your Inspora account comes later.")}>Save</button> : null}
         <button type="button" className={styles.primary} onClick={() => setExportOpen(true)}>Export</button>
       </div>
 
       <div className={styles.work}>
-        <div className={styles.stageWrap}>
+        <div ref={stageRef} className={styles.stageWrap} data-idle={(fullscreen && idle) || undefined} onPointerMove={fullscreen ? wake : undefined}>
           <Stage
-            design={design}
+            design={trial?.design ?? design}
             playing={playing}
+            live={history.draftBase !== null}
             onCentre={(centre) => edit({ centre }, true)}
             onCentreCommit={commit}
           />
+          {trial && !fullscreen ? (
+            <p className={styles.trying} aria-hidden="true">Trying <b>{trial.name}</b><span>Click to keep it</span></p>
+          ) : null}
           {viewOriginal && work ? (
             <div className={styles.original} style={paletteThumb(work.cols)}>
               {original?.type === "video" ? (
@@ -555,7 +762,24 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
                 <Link href={`/posts/${work.slug}` as Route}>Open on Inspora</Link>
               </p>
             </div>
-          ) : null}
+          ) : (
+            <div className={styles.stageControls} role="group" aria-label="Playback">
+              <button type="button" aria-label={playing ? "Pause" : "Play"} data-tip={`${playing ? "Pause" : "Play"} · Space`} data-tip-side="top" onClick={togglePlay}>
+                <span className={styles.morph} data-on={playing}>
+                  <Pause size={15} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
+                  <Play size={15} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
+                </span>
+              </button>
+              {fullscreenable ? (
+                <button type="button" aria-label={fullscreen ? "Exit full screen" : "Full screen"} data-tip={`${fullscreen ? "Exit full screen" : "Full screen"} · F`} data-tip-side="top-end" onClick={toggleFullscreen}>
+                  <span className={styles.morph} data-on={!fullscreen}>
+                    <Maximize size={15} strokeWidth={1.75} aria-hidden="true" />
+                    <Minimize size={15} strokeWidth={1.75} aria-hidden="true" />
+                  </span>
+                </button>
+              ) : null}
+            </div>
+          )}
         </div>
         <div className={styles.caption} aria-live="polite">
           <span className={styles.captionTitle}>
@@ -571,11 +795,17 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
               {viewOriginal ? "Back to yours" : "View original"}
             </button>
           ) : null}
-          <button type="button" className={styles.iconButton} data-play aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying(!playing)}>{playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}</button>
         </div>
       </div>
 
-      <div className={styles.rail} role="tablist" aria-label="Edit the background" aria-orientation={phone ? "horizontal" : "vertical"} onKeyDown={moveTab}>
+      <div
+        className={styles.rail}
+        role="tablist"
+        aria-label="Edit the background"
+        aria-orientation={phone ? "horizontal" : "vertical"}
+        style={{ ["--tab" as string]: SECTIONS.findIndex((s) => s.id === section) } as CSSProperties}
+        onKeyDown={moveTab}
+      >
         {SECTIONS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
@@ -598,11 +828,12 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
         <div className={styles.panelHead}>
           <h2 className={styles.panelTitle}>{SECTIONS.find((s) => s.id === section)?.label}</h2>
           {!phone ? (
-            <button type="button" className={styles.iconButton} aria-label="Hide panel" title="Hide panel" onClick={() => { hidePanel(); document.getElementById(`tab-${section}`)?.focus(); }}>
-              <PanelLeftClose size={16} aria-hidden="true" />
+            <button type="button" className={styles.iconButton} aria-label="Hide panel" data-tip="Hide panel" onClick={() => { hidePanel(); document.getElementById(`tab-${section}`)?.focus(); }}>
+              <PanelLeftClose size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
           ) : null}
         </div>
+        {section === "shape" ? shapeMenu : null}
         <div ref={sectionsRef} className={styles.sections}>
           <div key={section} className={styles.sectionBody}>{body[section]}</div>
         </div>

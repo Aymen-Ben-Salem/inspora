@@ -53,6 +53,8 @@ export function Picker({
     const node = ref.current;
     const target = node?.querySelector<HTMLElement>('[role="option"][tabindex="0"], [role="radio"][tabindex="0"], input, button:not([data-picker-close])');
     target?.focus({ preventScroll: true });
+    // A long menu opens with the chosen row in its middle.
+    if (node && target && node.scrollHeight > node.clientHeight) node.scrollTop = target.offsetTop - (node.clientHeight - target.offsetHeight) / 2;
     const opener = returnFocus?.current;
     function onKey(event: globalThis.KeyboardEvent) {
       if (event.key !== "Escape") return;
@@ -132,8 +134,25 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
   next.focus();
 }
 
-/** A named grid of options. With `count`, the name becomes a button that folds the group away. */
-export function OptionGroup({ label, multiple, columns = "tiles", count, children }: { label: string; multiple?: boolean; columns?: "tiles" | "compact" | "small" | "palettes" | "names" | "list"; count?: number; children: ReactNode }) {
+/**
+ * A named grid of options. With `count`, the name becomes a button that folds the group away. With
+ * `onPreviewEnd`, options can be tried by hovering (see `Option`), and leaving the grid ends the try.
+ */
+export function OptionGroup({
+  label,
+  multiple,
+  columns = "tiles",
+  count,
+  onPreviewEnd,
+  children,
+}: {
+  label: string;
+  multiple?: boolean;
+  columns?: "tiles" | "compact" | "small" | "palettes" | "names" | "list" | "menu";
+  count?: number;
+  onPreviewEnd?: () => void;
+  children: ReactNode;
+}) {
   const id = useId();
   const [open, setOpen] = useState(true);
   const foldable = count !== undefined;
@@ -151,7 +170,7 @@ export function OptionGroup({ label, multiple, columns = "tiles", count, childre
         <h3 id={id}>{label}</h3>
       )}
       {open ? (
-        <div id={`${id}-options`} role="listbox" aria-labelledby={id} aria-multiselectable={multiple || undefined} aria-orientation="horizontal" className={styles.optionGrid} data-columns={columns} onKeyDown={moveFocus}>
+        <div id={`${id}-options`} role="listbox" aria-labelledby={id} aria-multiselectable={multiple || undefined} aria-orientation="horizontal" className={styles.optionGrid} data-columns={columns} onKeyDown={moveFocus} onPointerLeave={onPreviewEnd}>
           {children}
         </div>
       ) : null}
@@ -159,9 +178,18 @@ export function OptionGroup({ label, multiple, columns = "tiles", count, childre
   );
 }
 
-export function Option({ selected, focusable, onSelect, children, label }: { selected: boolean; focusable: boolean; onSelect: () => void; children: ReactNode; label?: string }) {
+/** One choice in an `OptionGroup`. `onPreview` runs when a mouse comes over it (never on touch), to try it before choosing. */
+export function Option({ selected, focusable, onSelect, onPreview, children, label }: { selected: boolean; focusable: boolean; onSelect: () => void; onPreview?: () => void; children: ReactNode; label?: string }) {
   return (
-    <div role="option" aria-selected={selected} aria-label={label} tabIndex={focusable ? 0 : -1} className={styles.option} onClick={onSelect}>
+    <div
+      role="option"
+      aria-selected={selected}
+      aria-label={label}
+      tabIndex={focusable ? 0 : -1}
+      className={styles.option}
+      onClick={onSelect}
+      onPointerEnter={onPreview ? (event) => event.pointerType === "mouse" && onPreview() : undefined}
+    >
       {children}
     </div>
   );

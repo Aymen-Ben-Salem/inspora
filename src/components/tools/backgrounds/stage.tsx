@@ -70,20 +70,32 @@ export const useWebGL2 = () => useSyncExternalStore(noop, hasWebGL2, () => true)
 
 const MAX_PIXELS = 1_600_000;
 
-/** The live stand-in background: our mockup shader, animated, paused off-screen and in hidden tabs. */
-export function LiveBackground({ design, playing }: { design: Design; playing: boolean }) {
+// What the picture shows; a change to anything else (the frame, the speed) never crossfades.
+const pictureKey = (d: Design) => JSON.stringify([d.look, d.cols, d.extra, d.size, d.warp, d.seed, d.mirrorX, d.mirrorY, d.centre, d.effects]);
+
+/**
+ * The live stand-in background: our mockup shader, animated, paused off-screen and in hidden tabs. A new
+ * design (a preset, shape, palette or effect, picked or tried) crossfades in; `live` edits such as a slider
+ * drag change the picture at once.
+ */
+export function LiveBackground({ design, playing, live = false }: { design: Design; playing: boolean; live?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const latest = useRef({ design, playing, dirty: true });
+  const cover = useRef<HTMLCanvasElement>(null);
+  const latest = useRef({ design, playing, live, dirty: true });
   const webgl = useWebGL2();
 
   useEffect(() => {
-    latest.current = { design, playing, dirty: true };
+    latest.current = { design, playing, live, dirty: true };
   });
 
   useEffect(() => {
     const node = canvas.current;
+    const fade = cover.current;
     const renderer = node && MockupRenderer.create(node);
-    if (!node || !renderer) return;
+    if (!node || !fade || !renderer) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let shown: Design | null = null; // the design on screen now
+    let holding = false; // the cover holds the last picture until the new design has drawn
     let raf = 0;
     let visible = true;
     let time = 4 + design.seed;
@@ -108,8 +120,31 @@ export function LiveBackground({ design, playing }: { design: Design; playing: b
       let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const pixels = size.w * size.h * dpr * dpr;
       if (pixels > MAX_PIXELS) dpr *= Math.sqrt(MAX_PIXELS / pixels);
+      const width = Math.round(size.w * dpr), height = Math.round(size.h * dpr);
+      // A new design: draw the last one once more and copy it onto the cover (the drawing is still readable
+      // in this same task), so it can fade away once the new one is on screen.
+      if (shown && state.design !== shown && !state.live && !holding && !reduce.matches && pictureKey(shown) !== pictureKey(state.design)) {
+        if (renderer.render(shown, time, width, height, dpr) === "drawn") {
+          fade.width = width;
+          fade.height = height;
+          fade.getContext("2d")?.drawImage(node, 0, 0);
+          fade.getAnimations().forEach((animation) => animation.cancel());
+          fade.style.opacity = "1";
+          holding = true;
+        }
+      }
       // While its programs link, the last frame (or the palette behind the canvas) stays; try again next frame.
-      if (renderer.render(state.design, time, Math.round(size.w * dpr), Math.round(size.h * dpr), dpr) === "waiting") state.dirty = true;
+      const drawn = renderer.render(state.design, time, width, height, dpr);
+      if (drawn === "waiting") {
+        state.dirty = true;
+        return;
+      }
+      if (drawn === "drawn") shown = state.design;
+      if (holding) {
+        holding = false;
+        fade.style.opacity = "0";
+        if (drawn === "drawn") fade.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+      }
     };
     raf = requestAnimationFrame(frame);
     return () => {
@@ -123,7 +158,12 @@ export function LiveBackground({ design, playing }: { design: Design; playing: b
   }, []);
 
   if (!webgl) return <StandInBackground design={design} playing={playing} />;
-  return <canvas ref={canvas} className={styles.liveCanvas} style={paletteThumb(design.cols)} aria-hidden="true" />;
+  return (
+    <>
+      <canvas ref={canvas} className={styles.liveCanvas} style={paletteThumb(design.cols)} aria-hidden="true" />
+      <canvas ref={cover} className={styles.fadeCover} aria-hidden="true" />
+    </>
+  );
 }
 
 const stillKey = (d: Design) => JSON.stringify([d.look, d.cols, d.size, d.warp, d.extra, d.seed, d.effects]);
@@ -174,16 +214,37 @@ function Placement({ frame, ink }: { frame: Frame; ink: string }) {
 export function Stage({
   design,
   playing,
+  live,
   onCentre,
   onCentreCommit,
 }: {
   design: Design;
   playing: boolean;
+  /** The design is mid-edit (a slider or colour drag): show each change at once, without a crossfade. */
+  live?: boolean;
   onCentre: (centre: [number, number]) => void;
   onCentreCommit: () => void;
 }) {
+  const area = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
+
+  // A new frame animates the picture's size; a window or panel resize follows the pointer at once.
+  useEffect(() => {
+    const node = area.current;
+    if (!node) return;
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const resize = new ResizeObserver(() => {
+      node.setAttribute("data-resizing", "");
+      clearTimeout(settle);
+      settle = setTimeout(() => node.removeAttribute("data-resizing"), 160);
+    });
+    resize.observe(node);
+    return () => {
+      resize.disconnect();
+      clearTimeout(settle);
+    };
+  }, []);
   const ratio = frameRatio(design.frame);
   const ink = isLightPalette(design.cols) || luminance(design.cols[0]) > 0.6 ? "#161616" : "#ffffff";
 
@@ -203,10 +264,11 @@ export function Stage({
   };
 
   return (
-    <div className={styles.stageArea}>
+    <div ref={area} className={styles.stageArea}>
       <div
         ref={box}
         className={styles.stageBox}
+        data-stage
         data-fill={ratio === null}
         style={ratio ? ({ ["--ratio" as string]: ratio } as CSSProperties) : undefined}
         onPointerDown={(event) => {
@@ -224,7 +286,7 @@ export function Stage({
         aria-label="Live background preview. Drag or tap to move the centre."
         role="group"
       >
-        <LiveBackground design={design} playing={playing} />
+        <LiveBackground design={design} playing={playing} live={live} />
         <Placement frame={design.frame} ink={ink} />
         <button
           type="button"

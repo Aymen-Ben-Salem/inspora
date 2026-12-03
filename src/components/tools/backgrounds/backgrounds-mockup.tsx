@@ -149,6 +149,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const [toast, setToast] = useState<string | null>(null);
   const [custom, setCustom] = useState({ w: "1600", h: "900" });
   const imageInput = useRef<HTMLInputElement>(null);
+  const sectionsRef = useRef<HTMLDivElement>(null);
   const presetTrigger = useRef<HTMLButtonElement>(null);
   const shapeTrigger = useRef<HTMLButtonElement>(null);
   const effectTrigger = useRef<HTMLButtonElement>(null);
@@ -165,6 +166,31 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     const t = setTimeout(() => setToast(null), 2600);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // No visible scrollbar on the panel: a soft fade at the top or bottom says there is more to scroll to.
+  useEffect(() => {
+    const node = sectionsRef.current;
+    if (!node) return;
+    const update = () => {
+      node.toggleAttribute("data-more-above", node.scrollTop > 2);
+      node.toggleAttribute("data-more-below", node.scrollTop + node.clientHeight < node.scrollHeight - 2);
+    };
+    update();
+    const resize = new ResizeObserver(update);
+    resize.observe(node);
+    for (const child of node.children) resize.observe(child);
+    const mutations = new MutationObserver(() => {
+      for (const child of node.children) resize.observe(child);
+      update();
+    });
+    mutations.observe(node, { childList: true, subtree: true });
+    node.addEventListener("scroll", update, { passive: true });
+    return () => {
+      resize.disconnect();
+      mutations.disconnect();
+      node.removeEventListener("scroll", update);
+    };
+  }, []);
 
   const shuffle = useCallback(() => {
     edit({ cols: shufflePalette(design), palette: null });
@@ -422,7 +448,6 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
 
   return (
     <div className={styles.editor} data-phone={phone || undefined}>
-      <h1 className={styles.srOnly}>Moving Backgrounds</h1>
       <div className={styles.toolbar} role="toolbar" aria-label="Design">
         <div className={styles.anchor}>
           <button ref={frameTrigger} type="button" className={styles.toolButton} aria-haspopup="dialog" aria-expanded={picker === "frame"} aria-label={`Frame: ${frameName(design.frame)}`} onClick={() => setPicker(picker === "frame" ? null : "frame")}>
@@ -455,7 +480,8 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
         <button type="button" className={styles.toolButton} data-label-on-desktop aria-label="Remix: a new shape, colours and effects" onClick={() => { edit(remixDesign(design)); setActiveColour(null); }}><Sparkles size={16} aria-hidden="true" /><span>Remix</span></button>
         <button type="button" className={styles.toolButton} data-label-on-desktop aria-label="Shuffle colours (R)" onClick={shuffle}><Shuffle size={16} aria-hidden="true" /><span>Shuffle</span></button>
         <span className={styles.spacer} />
-        {phone ? <button type="button" className={styles.primary} onClick={() => setExportOpen(true)}>Export</button> : null}
+        {!phone ? <button type="button" className={styles.textButton} data-save onClick={() => say("Mockup: saving to your Inspora account comes later.")}>Save</button> : null}
+        <button type="button" className={styles.primary} onClick={() => setExportOpen(true)}>Export</button>
       </div>
 
       <div className={styles.work}>
@@ -501,15 +527,9 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
 
       <aside className={styles.panel} aria-label="Edit the background">
         <div className={styles.panelHead}>
-          <span className={styles.panelTitle}>Moving Backgrounds</span>
-          {!phone ? (
-            <>
-              <button type="button" className={styles.textButton} onClick={() => say("Mockup: saving to your Inspora account comes later.")}>Save</button>
-              <button type="button" className={styles.primary} onClick={() => setExportOpen(true)}>Export</button>
-            </>
-          ) : null}
+          <h1 className={styles.panelTitle}>Moving Backgrounds</h1>
         </div>
-        <div className={styles.sections}>
+        <div ref={sectionsRef} className={styles.sections}>
           {SECTIONS.map(([id, label]) => (
             <section key={id} className={styles.section} data-open={isOpen(id) || undefined} aria-labelledby={`section-${id}`}>
               <h2 className={styles.sectionHeading}>

@@ -4,6 +4,9 @@
   --tools-pad: clamp(16px, min(3.125vw, 4.394531dvh), 45px);
 }
 
+/* The site keeps a lane for the page scrollbar; this page never scrolls, so give the lane back. */
+:global(html):has(.page) { scrollbar-gutter: auto; }
+
 .page {
   display: flex;
   flex-direction: column;
@@ -28,10 +31,10 @@
   display: grid;
   flex: 1;
   min-height: 0;
-  grid-template-columns: minmax(0, 1fr) var(--panel);
+  grid-template-columns: var(--panel) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
-  grid-template-areas: "toolbar panel" "work panel";
-  column-gap: 16px;
+  grid-template-areas: "panel toolbar" "panel work";
+  column-gap: 24px;
   width: 100%;
   max-width: 1705px;
   margin-inline: auto;
@@ -41,7 +44,7 @@
 }
 
 @media (max-width: 1023px) {
-  .editor { --panel: 292px; column-gap: 12px; }
+  .editor { --panel: 292px; column-gap: 16px; }
 }
 
 /* ---------- top row ---------- */
@@ -332,16 +335,24 @@
   gap: 8px;
   padding-bottom: 8px;
 }
-.panelTitle { margin-right: auto; font-weight: 500; }
+.panelTitle { display: flex; align-items: center; height: 32px; margin: 0; font-size: 13px; font-weight: 500; }
+.toolbar [data-save] { margin: 0 4px 0 0; }
 
 .sections {
+  --fade-top: 0px;
+  --fade-bottom: 0px;
   flex: 1;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
   border-top: 1px solid var(--hairline);
-  scrollbar-width: thin;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
 }
+.sections::-webkit-scrollbar { display: none; }
+.sections[data-more-above] { --fade-top: 28px; }
+.sections[data-more-below] { --fade-bottom: 48px; }
 
 .section { border-bottom: 1px solid var(--hairline); }
 .sectionHeading { margin: 0; font: inherit; }
@@ -557,9 +568,9 @@
 
 .popBeside {
   top: 52px;
-  right: calc(var(--panel) + 16px + var(--tools-pad) + 8px);
+  left: calc(var(--tools-pad) + var(--panel) + 24px + 8px);
   bottom: 24px;
-  width: min(620px, calc(100% - var(--panel) - 96px));
+  width: min(620px, calc(100% - var(--panel) - 2 * var(--tools-pad) - 56px));
 }
 .popFrame { top: calc(100% + 6px); left: 0; width: 452px; max-height: calc(100dvh - 140px); overflow-y: auto; }
 
@@ -712,7 +723,7 @@
   .work { height: 40dvh; }
   .caption { min-height: 44px; font-size: 13px; }
   .panel { padding-top: 0; }
-  .panelHead { display: none; }
+  .panelHead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .sections { padding-top: 12px; }
   .sectionHeading { display: none; }
   .section { border: 0; }

@@ -408,35 +408,51 @@
 .originalCredit b { font-weight: 500; }
 .originalCredit a { flex: none; color: var(--ink); font-weight: 500; }
 
-.originalButton {
+/* A creator's work in the design is credited on the stage's corner, in the same frosted style as the controls;
+   house presets show nothing. */
+.stageCredit {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 120px);
+  min-height: 38px;
+  padding: 3px 3px 3px 12px;
+  color: var(--ink);
+  font-size: 12px;
+  background: rgb(255 255 255 / 0.74);
+  border: 1px solid rgb(0 0 0 / 0.06);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.06);
+  backdrop-filter: blur(16px) saturate(1.8);
+  -webkit-backdrop-filter: blur(16px) saturate(1.8);
+}
+.stageCredit > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stageCredit:not(:has(button)) { padding-right: 12px; }
+.creditButton {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 8px;
   height: 30px;
-  margin-left: auto;
   padding: 0 10px 0 4px;
   color: var(--ink);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
-  background: var(--surface);
-  border-radius: var(--radius-surface);
+  background: rgb(0 0 0 / 0.05);
+  border-radius: 7px;
   cursor: pointer;
+  transition: background-color 120ms ease, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.originalButton:not(:has(img)) { padding-left: 10px; }
-.originalButton img { width: 30px; height: 22px; object-fit: cover; border-radius: 4px; }
-.originalButton:hover { background: #f0f0f0; }
-.originalButton:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-
-.caption {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  padding-top: 8px;
-}
-.captionTitle { flex: none; font-weight: 500; }
-.captionCredit { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.creditButton:not(:has(img)) { padding-left: 10px; }
+.creditButton img { width: 30px; height: 22px; object-fit: cover; border-radius: 4px; }
+.creditButton:hover { background: rgb(0 0 0 / 0.09); }
+.creditButton:active { transform: scale(0.95); }
+.creditButton:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.originalCredit .creditButton { margin: -4px -6px -4px 0; }
 
 /* ---------- placements (neutral mock text) ---------- */
 .mockHero, .mockCard, .mockPhone, .mockDesk, .mockSignin, .mockX { position: absolute; inset: 0; pointer-events: none; }
@@ -949,12 +965,12 @@
 
 /* ---------- feel: presses, tooltips, reduced motion ---------- */
 /* Everything you press gives a little under your finger, then springs back. */
-.toolButton, .primary, .textButton, .iconButton, .segmented button, .originalButton, .swatch, .shapeSelect,
+.toolButton, .primary, .textButton, .iconButton, .segmented button, .swatch, .shapeSelect,
 .stageControls button, .headAction, .frameCol button, .optionGroup h3 button {
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .toolButton:active:not(:disabled), .primary:active, .textButton:active:not(:disabled), .iconButton:active:not(:disabled),
-.segmented button:active, .originalButton:active, .swatch:active, .stageControls button:active, .headAction:active:not(:disabled),
+.segmented button:active, .swatch:active, .stageControls button:active, .headAction:active:not(:disabled),
 .frameCol button:active { transform: scale(0.95); }
 .shapeSelect:active { transform: scale(0.985); }
 .option .tileThumb, .option .paletteStrip { transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 120ms ease; }
@@ -1008,7 +1024,6 @@
   .divider { display: none; }
   .primary { height: 44px; padding: 0 16px; font-size: 15px; }
   .work { height: 40dvh; }
-  .caption { min-height: 44px; font-size: 13px; }
   .panel { padding-top: 0; border-top: 1px solid var(--hairline); }
   .panelHead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .sections { padding-top: 12px; }
@@ -1059,7 +1074,8 @@
   .customSize { flex-wrap: wrap; padding: 12px 0 0; }
   .customSize .frameHead { flex-basis: 100%; }
   .customSize input { width: 110px; }
-  .originalButton { height: 44px; font-size: 14px; }
+  .creditButton { height: 40px; font-size: 13px; }
+  .stageCredit { left: 8px; bottom: 8px; max-width: calc(100% - 120px); }
 }
 
 /* ---------- /tools index ---------- */

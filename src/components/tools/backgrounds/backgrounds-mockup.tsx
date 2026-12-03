@@ -760,6 +760,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
               <p className={styles.originalCredit}>
                 <span><b>{work.title}</b> by {work.creator}</span>
                 <Link href={`/posts/${work.slug}` as Route}>Open on Inspora</Link>
+                <button type="button" className={styles.creditButton} onClick={() => setViewOriginal(false)}>Back to yours</button>
               </p>
             </div>
           ) : (
@@ -780,21 +781,24 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
               ) : null}
             </div>
           )}
-        </div>
-        <div className={styles.caption} aria-live="polite">
-          <span className={styles.captionTitle}>
-            {edited ? `Edited from ${presetLabel(design.presetSlug)}` : presetLabel(design.presetSlug)}
-          </span>
-          <span className={styles.captionCredit}>{creditLine || (work ? "" : "Inspora preset")}</span>
-          {originalCredit ? (
-            <button type="button" className={styles.originalButton} aria-pressed={viewOriginal} onClick={() => setViewOriginal(!viewOriginal)}>
-              {original && !viewOriginal ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={original.poster ?? (original.type === "image" ? original.src : undefined)} alt="" />
+          {/* No caption row: the picture takes the space. A creator's work in the design is still credited, on the stage. */}
+          {creditLine && !viewOriginal && !fullscreen ? (
+            <div className={styles.stageCredit}>
+              <span>{creditLine}</span>
+              {originalCredit ? (
+                <button type="button" className={styles.creditButton} onClick={() => setViewOriginal(true)}>
+                  {original ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={original.poster ?? (original.type === "image" ? original.src : undefined)} alt="" />
+                  ) : null}
+                  View original
+                </button>
               ) : null}
-              {viewOriginal ? "Back to yours" : "View original"}
-            </button>
+            </div>
           ) : null}
+          <p className={styles.srOnly} aria-live="polite">
+            {edited ? `Edited from ${presetLabel(design.presetSlug)}` : presetLabel(design.presetSlug)}{creditLine ? `. ${creditLine}` : ""}
+          </p>
         </div>
       </div>
 

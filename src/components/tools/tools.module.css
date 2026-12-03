@@ -24,9 +24,11 @@
 }
 
 /* ---------- editor grid ---------- */
-/* A narrow rail of tabs, the panel for the chosen tab, then the stage. */
+/* Full width: a rail of tabs stuck to the left edge, the panel for the chosen tab, then the stage, which ends
+   under the navbar's last button. */
 .editor {
   --rail: 64px;
+  --rail-gap: 16px;
   --panel: 320px;
   --gap: 24px;
   --hairline: #ebebeb;
@@ -34,13 +36,11 @@
   display: grid;
   flex: 1;
   min-height: 0;
-  grid-template-columns: var(--rail) 12px var(--panel) var(--gap) minmax(0, 1fr);
+  grid-template-columns: var(--rail) var(--rail-gap) var(--panel) var(--gap) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   grid-template-areas: "rail . panel . toolbar" "rail . panel . work";
   width: 100%;
-  max-width: 1705px;
-  margin-inline: auto;
-  padding: 0 var(--tools-pad) 16px;
+  padding: 0 var(--tools-pad) 16px 0;
   font-size: 13px;
   color: var(--ink);
 }
@@ -55,15 +55,15 @@
 }
 
 /* ---------- rail ---------- */
+/* A grey column from the navbar to the bottom of the screen (past the editor's bottom padding). */
 .rail {
   grid-area: rail;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 8px;
-  padding: 6px;
+  margin-bottom: -16px;
+  padding: 8px 6px;
   background: #f3f3f3;
-  border-radius: 12px;
 }
 .rail button {
   display: flex;
@@ -579,9 +579,9 @@
 /* Over the stage, just right of the panel. */
 .popBeside {
   top: 52px;
-  left: calc(var(--tools-pad) + var(--rail) + 12px + var(--panel) + var(--gap) + 8px);
+  left: calc(var(--rail) + var(--rail-gap) + var(--panel) + var(--gap) + 8px);
   bottom: 24px;
-  width: min(620px, calc(100% - 2 * var(--tools-pad) - var(--rail) - 12px - var(--panel) - var(--gap) - 16px));
+  width: min(620px, calc(100% - var(--tools-pad) - var(--rail) - var(--rail-gap) - var(--panel) - var(--gap) - 16px));
 }
 .popFrame { top: calc(100% + 6px); left: 0; width: 452px; max-height: calc(100dvh - 140px); overflow-y: auto; }
 
@@ -640,6 +640,29 @@
 .optionGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px 10px; }
 .optionGrid[data-columns="names"] { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 6px; }
 .optionGrid[data-columns="list"] { grid-template-columns: 1fr; gap: 0; }
+/* Presets: four small tiles a row keep the whole catalogue short; a tile's name shows over it on hover or
+   focus (the chosen one is named under the stage). */
+.optionGrid[data-columns="compact"] { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.optionGrid[data-columns="compact"] .option { position: relative; }
+.tileCaption {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 1px;
+  padding: 5px 6px;
+  overflow: hidden;
+  color: #fff;
+  background: linear-gradient(to bottom, rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.66));
+  border-radius: var(--radius-surface);
+  opacity: 0;
+  transition: opacity 120ms ease;
+  pointer-events: none;
+}
+.tileCaption .tileName { display: -webkit-box; font-size: 11px; line-height: 1.2; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.tileCaption .tileMeta { margin: 0; color: rgb(255 255 255 / 0.82); font-size: 10px; line-height: 1.2; }
+.option:hover .tileCaption, .option:focus-visible .tileCaption { opacity: 1; }
 
 .option { display: flex; flex-direction: column; gap: 4px; min-width: 0; border-radius: var(--radius-surface); cursor: pointer; outline-offset: 2px; }
 .option:hover .tileThumb { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.16); }

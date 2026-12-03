@@ -289,12 +289,14 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
           </div>
         ) : null}
         {presetGroups.map((group) => (
-          <OptionGroup key={group.label} label={group.label} count={group.items.length}>
+          <OptionGroup key={group.label} label={group.label} count={group.items.length} columns="compact">
             {group.items.map((p, i) => (
               <Option key={p.slug} label={p.by ? `${p.title}, after ${p.by}` : p.title} selected={design.presetSlug === p.slug} focusable={i === firstFocusable(group.items, (x) => x.slug === design.presetSlug)} onSelect={() => choosePreset(p.slug)}>
-                <Still design={presetDesign(p.slug)} className={styles.tileThumb} />
-                <span className={styles.tileName}>{p.title}</span>
-                {p.by ? <span className={styles.tileMeta}>{p.by}</span> : null}
+                <Still design={presetDesign(p.slug)} className={styles.tileThumb} width={160} height={112} />
+                <span className={styles.tileCaption} aria-hidden="true">
+                  <span className={styles.tileName}>{p.title}</span>
+                  {p.by ? <span className={styles.tileMeta}>{p.by}</span> : null}
+                </span>
               </Option>
             ))}
           </OptionGroup>

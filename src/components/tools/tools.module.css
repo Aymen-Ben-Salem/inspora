@@ -55,7 +55,8 @@
 }
 
 /* ---------- rail ---------- */
-/* A grey column from the navbar to the bottom of the screen (past the editor's bottom padding). */
+/* The page's own white, from the navbar to the bottom of the screen (past the editor's bottom padding), with
+   a hairline before the panel. */
 .rail {
   grid-area: rail;
   display: flex;
@@ -63,7 +64,7 @@
   gap: 4px;
   margin-bottom: -16px;
   padding: 8px 6px;
-  background: #f3f3f3;
+  border-right: 1px solid var(--hairline);
 }
 .rail button {
   display: flex;
@@ -82,9 +83,9 @@
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
-.rail button:hover { color: var(--ink); }
-.rail button[aria-selected="true"] { color: var(--ink); background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 0 0 1px rgb(0 0 0 / 0.04); }
-.editor[data-panel-hidden] .rail button[aria-selected="true"] { background: transparent; box-shadow: none; }
+.rail button:hover { color: var(--ink); background: var(--surface); }
+.rail button[aria-selected="true"] { color: var(--ink); background: #f2f2f2; }
+.editor[data-panel-hidden] .rail button[aria-selected="true"] { background: transparent; }
 .rail button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 /* ---------- top row ---------- */
@@ -117,7 +118,7 @@
 .toolButton:hover:not(:disabled), .toolButton[aria-expanded="true"] { background: var(--surface); }
 .toolButton:disabled { color: #c4c4c4; cursor: default; }
 .toolButton:focus-visible, .iconButton:focus-visible, .textButton:focus-visible, .primary:focus-visible,
-.wideButton:focus-visible, .option:focus-visible, .swatch:focus-visible, .segmented button:focus-visible,
+.option:focus-visible, .swatch:focus-visible, .segmented button:focus-visible,
 .tabs button:focus-visible, .centreHandle:focus-visible, .optionGroup h3 button:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
@@ -404,44 +405,11 @@
 
 .sectionBody { display: flex; flex-direction: column; gap: 12px; padding: 14px 2px 20px; }
 
-.shapeButton {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 6px 10px 6px 6px;
-  color: var(--ink);
-  text-align: left;
-  background: var(--surface);
-  border-radius: var(--radius-surface);
-  cursor: pointer;
-}
-.shapeButton:hover, .shapeButton[aria-expanded="true"] { background: #f0f0f0; }
-.shapeButton:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.shapeButton > svg { flex: none; margin-left: auto; color: var(--muted); }
-.shapeThumb { flex: none; width: 64px; height: 45px; border-radius: 4px; }
-.shapeButton .currentText span { display: -webkit-box; overflow: hidden; font-size: 12px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-
-.current { display: flex; align-items: center; gap: 12px; }
-.currentThumb { flex: none; width: 56px; height: 42px; border-radius: var(--radius-surface); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
-.currentText { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
-.currentText b { font-weight: 500; }
-.currentText span { color: var(--muted); line-height: 1.4; }
-
-.wideButton {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 36px;
-  padding: 0 12px;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 500;
-  background: var(--surface);
-  cursor: pointer;
-}
-.wideButton:hover, .wideButton[aria-expanded="true"] { background: #f3f3f3; }
-.wideButton > span:last-child { color: var(--muted); font-weight: 400; }
+/* Each part's panel: what the design has now on top, then everything to choose from. */
+.rule { width: 100%; height: 0; margin: 2px 0; border: 0; border-top: 1px solid var(--hairline); }
+.lookNow { display: flex; flex-direction: column; gap: 2px; margin: 0; }
+.lookNow b { font-weight: 500; }
+.lookNow span { color: var(--muted); font-size: 12px; line-height: 1.45; }
 
 .subhead { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; color: var(--muted); font-size: 12px; }
 .subhead .textButton { margin: 0 -6px 0 0; }
@@ -576,13 +544,6 @@
 @keyframes pop-in { from { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: reduce) { .popover { animation: none; } .blobs { transition: none; } }
 
-/* Over the stage, just right of the panel. */
-.popBeside {
-  top: 52px;
-  left: calc(var(--rail) + var(--rail-gap) + var(--panel) + var(--gap) + 8px);
-  bottom: 24px;
-  width: min(620px, calc(100% - var(--tools-pad) - var(--rail) - var(--rail-gap) - var(--panel) - var(--gap) - 16px));
-}
 .popFrame { top: calc(100% + 6px); left: 0; width: 452px; max-height: calc(100dvh - 140px); overflow-y: auto; }
 
 .frameMenu { display: flex; flex-direction: column; }
@@ -663,6 +624,18 @@
 .tileCaption .tileName { display: -webkit-box; font-size: 11px; line-height: 1.2; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .tileCaption .tileMeta { margin: 0; color: rgb(255 255 255 / 0.82); font-size: 10px; line-height: 1.2; }
 .option:hover .tileCaption, .option:focus-visible .tileCaption { opacity: 1; }
+/* Shapes and effects: the same small tiles with their (short) names under them. */
+.optionGrid[data-columns="small"] { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 8px; }
+.optionGrid[data-columns="small"] .option { gap: 4px; }
+.optionGrid[data-columns="small"] .tileName { font-size: 11px; }
+/* Palettes: a strip of the colours, the work's title and its creator. */
+.optionGrid[data-columns="palettes"] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; }
+.optionGrid[data-columns="palettes"] .option { gap: 5px; }
+.paletteStrip { position: relative; display: flex; height: 28px; overflow: hidden; border-radius: var(--radius-surface); }
+.paletteStrip i { flex: 1; }
+.paletteStrip::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.07); }
+.option:hover .paletteStrip::after { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.16); }
+.option[aria-selected="true"] .paletteStrip { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 .option { display: flex; flex-direction: column; gap: 4px; min-width: 0; border-radius: var(--radius-surface); cursor: pointer; outline-offset: 2px; }
 .option:hover .tileThumb { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.16); }
@@ -784,7 +757,6 @@
   .sectionBody { padding: 0 0 16px; gap: 16px; }
   .textButton, .iconButton { min-height: 44px; min-width: 44px; font-size: 15px; }
   .textButton { padding: 0 10px; margin-left: -10px; }
-  .wideButton { height: 44px; font-size: 15px; }
   .swatch { width: 44px; height: 44px; }
   .slider input { height: 44px; }
   .sliderLabel, .slider output, .fieldLabel, .note { font-size: 13px; }
@@ -800,15 +772,16 @@
     padding: 2px 4px max(2px, env(safe-area-inset-bottom));
     background: #fff;
     border-top: 1px solid var(--hairline);
-    border-radius: 0;
+    border-right: 0;
   }
   .rail button { height: 54px; font-size: 12px; }
-  .rail button[aria-selected="true"] { background: transparent; box-shadow: none; }
+  .rail button:hover, .rail button[aria-selected="true"] { background: transparent; }
   .optionGrid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
   .optionGrid[data-columns="names"] { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
   .optionGrid[data-columns="names"] .option, .optionGrid[data-columns="list"] .option { min-height: 44px; justify-content: center; }
   .tileName { font-size: 13px; }
   .tileMeta { font-size: 12px; }
+  .optionGrid[data-columns="small"] .tileName { font-size: 12px; }
   .tabs button { height: 44px; font-size: 14px; }
   .sizeList button { height: 44px; font-size: 15px; }
   .exportBody { padding: 0; }
@@ -819,7 +792,6 @@
   .customSize { flex-wrap: wrap; padding: 12px 0 0; }
   .customSize .frameHead { flex-basis: 100%; }
   .customSize input { width: 110px; }
-  .shapeButton { min-height: 56px; }
   .originalButton { height: 44px; font-size: 14px; }
 }
 

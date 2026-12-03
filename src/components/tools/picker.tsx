@@ -133,7 +133,7 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 }
 
 /** A named grid of options. With `count`, the name becomes a button that folds the group away. */
-export function OptionGroup({ label, multiple, columns = "tiles", count, children }: { label: string; multiple?: boolean; columns?: "tiles" | "compact" | "names" | "list"; count?: number; children: ReactNode }) {
+export function OptionGroup({ label, multiple, columns = "tiles", count, children }: { label: string; multiple?: boolean; columns?: "tiles" | "compact" | "small" | "palettes" | "names" | "list"; count?: number; children: ReactNode }) {
   const id = useId();
   const [open, setOpen] = useState(true);
   const foldable = count !== undefined;

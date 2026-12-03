@@ -26,6 +26,8 @@
     "media:bootstrap:r2": "tsx scripts/bootstrap-r2-media.ts",
     "media:create-dev-video-previews": "tsx scripts/create-dev-video-previews.ts",
     "media:cleanup:r2-orphans": "tsx scripts/cleanup-r2-orphans.ts",
+    "backup:production": "tsx scripts/backup-production.ts",
+    "dev:reset-samples": "tsx scripts/reset-dev-samples.ts",
     "media:create-production-video-previews": "tsx scripts/create-production-video-previews.ts"
   },
   "dependencies": {

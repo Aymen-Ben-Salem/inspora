@@ -18,6 +18,11 @@ The November 11, 2026 exception authorizes description and classification correc
 
 Never stage or commit `.scratch/`, `/docs/`, or environment files; they are local-only planning notes. Commit application sources, tests, and tracked configuration only.
 
+## Backups and development data
+
+- `npm run backup:production` copies the live database and all live media into the private `inspora-release-backups` bucket and verifies them. Already-held files are skipped. Run it monthly and before every production release; add `-- --dry-run` to preview. A snapshot's manifest points into `release-backups/media/` and `final-20261101T154024Z/media/`, so never delete those while a snapshot that uses them is kept.
+- `npm run dev:reset-samples` rebuilds the development database from the migrations and fills it with about 25 recent live public works and their media, never accounts or private data. Add `-- --apply` to run it (without it, it only previews) and `--include-post <slug>,…` to add specific posts. It wipes development data, so use it only on purpose.
+
 ## Testing scope
 
 Run the smallest set of tests and checks that meaningfully validates the change, covering the changed behavior and directly affected callers or integrations. Select relevant test files or cases rather than running the entire suite by default. For documentation-only changes, verify the edited content and links; app tests are unnecessary.

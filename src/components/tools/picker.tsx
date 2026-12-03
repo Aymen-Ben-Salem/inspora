@@ -1,0 +1,143 @@
+"use client";
+
+import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useSyncExternalStore } from "react";
+import { X } from "lucide-react";
+import { BottomSheet } from "@/components/bottom-sheet";
+import styles from "./tools.module.css";
+
+const PHONE = "(max-width: 767px)";
+
+/** True on phone-sized screens, where pickers become bottom sheets. Server render assumes desktop. */
+export function usePhone() {
+  return useSyncExternalStore(
+    (notify) => {
+      const query = window.matchMedia(PHONE);
+      query.addEventListener("change", notify);
+      return () => query.removeEventListener("change", notify);
+    },
+    () => window.matchMedia(PHONE).matches,
+    () => false,
+  );
+}
+
+/**
+ * A roomy choosing moment: a non-modal popover on desktop (placed by `className`), a bottom sheet on phones.
+ * Escape or a click outside closes it and focus returns to the control that opened it.
+ */
+export function Picker({
+  open,
+  onClose,
+  title,
+  description,
+  className,
+  returnFocus,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  description: string;
+  className?: string;
+  returnFocus?: RefObject<HTMLElement | null>;
+  children: ReactNode;
+}) {
+  const phone = usePhone();
+  const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    if (!open || phone) return;
+    const node = ref.current;
+    const target = node?.querySelector<HTMLElement>('[role="option"][tabindex="0"], input, button:not([data-picker-close])');
+    target?.focus({ preventScroll: true });
+    const opener = returnFocus?.current;
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      onClose();
+      opener?.focus();
+    }
+    function onPointer(event: PointerEvent) {
+      const target = event.target as Node;
+      if (node?.contains(target) || opener?.contains(target)) return;
+      onClose();
+    }
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointer);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointer);
+    };
+  }, [open, phone, onClose, returnFocus]);
+
+  if (!open) return null;
+  if (phone) {
+    return (
+      <BottomSheet open onClose={onClose} title={title} description={description}>
+        <div className={styles.sheetBody}>{children}</div>
+      </BottomSheet>
+    );
+  }
+  return (
+    <div ref={ref} role="dialog" aria-labelledby={titleId} className={`${styles.popover} ${className ?? ""}`}>
+      <div className={styles.popoverHead}>
+        <div>
+          <h2 id={titleId}>{title}</h2>
+          <p>{description}</p>
+        </div>
+        <button type="button" data-picker-close aria-label="Close" className={styles.iconButton} onClick={() => { onClose(); returnFocus?.current?.focus(); }}>
+          <X size={16} aria-hidden="true" />
+        </button>
+      </div>
+      <div className={styles.popoverBody}>{children}</div>
+    </div>
+  );
+}
+
+/** Arrow keys move between options in a wrapping grid: left/right by one, up/down to the nearest option in the next row. */
+function moveFocus(event: KeyboardEvent<HTMLElement>) {
+  const options = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]')];
+  const index = options.indexOf(document.activeElement as HTMLElement);
+  if (index < 0) return;
+  const current = options[index];
+  let next: HTMLElement | undefined;
+  if (event.key === "ArrowRight") next = options[index + 1];
+  else if (event.key === "ArrowLeft") next = options[index - 1];
+  else if (event.key === "Home") next = options[0];
+  else if (event.key === "End") next = options.at(-1);
+  else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const down = event.key === "ArrowDown";
+    const rows = options.filter((o) => (down ? o.offsetTop > current.offsetTop : o.offsetTop < current.offsetTop));
+    const rowTop = down ? Math.min(...rows.map((o) => o.offsetTop)) : Math.max(...rows.map((o) => o.offsetTop));
+    next = rows.filter((o) => o.offsetTop === rowTop).sort((a, b) => Math.abs(a.offsetLeft - current.offsetLeft) - Math.abs(b.offsetLeft - current.offsetLeft))[0];
+  } else if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    current.click();
+    return;
+  } else return;
+  event.preventDefault();
+  if (!next) return;
+  current.tabIndex = -1;
+  next.tabIndex = 0;
+  next.focus();
+}
+
+export function OptionGroup({ label, multiple, columns = "tiles", children }: { label: string; multiple?: boolean; columns?: "tiles" | "names" | "list"; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section className={styles.optionGroup}>
+      <h3 id={id}>{label}</h3>
+      <div role="listbox" aria-labelledby={id} aria-multiselectable={multiple || undefined} aria-orientation="horizontal" className={styles.optionGrid} data-columns={columns} onKeyDown={moveFocus}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+export function Option({ selected, focusable, onSelect, children, label }: { selected: boolean; focusable: boolean; onSelect: () => void; children: ReactNode; label?: string }) {
+  return (
+    <div role="option" aria-selected={selected} aria-label={label} tabIndex={focusable ? 0 : -1} className={styles.option} onClick={onSelect}>
+      {children}
+    </div>
+  );
+}

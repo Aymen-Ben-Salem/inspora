@@ -1,0 +1,161 @@
+"use client";
+
+import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
+import { useRef } from "react";
+import type { Design, Frame } from "@/features/tools/backgrounds/mockup-state";
+import { isLightPalette, luminance } from "@/features/tools/backgrounds/mockup-state";
+import styles from "../tools.module.css";
+
+const PLACEMENT_RATIO: Partial<Record<Frame, number>> = { hero: 16 / 9, card: 1.586, phone: 9 / 19.5, xhead: 3, signin: 1.6, desktop: 1.6 };
+
+export function frameRatio(frame: Frame): number | null {
+  if (frame === "fill") return null;
+  const placement = PLACEMENT_RATIO[frame];
+  if (placement) return placement;
+  const [w, h] = frame.split(":").map(Number);
+  return w / h;
+}
+
+const noise = (i: number, seed: number) => {
+  const x = Math.sin(i * 12.9898 + seed * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+};
+
+export const paletteThumb = (cols: string[]): CSSProperties => ({
+  background: [
+    `radial-gradient(circle at 22% 28%, ${cols[1] ?? cols[0]} 0, transparent 58%)`,
+    `radial-gradient(circle at 78% 72%, ${cols[2] ?? cols[0]} 0, transparent 62%)`,
+    `radial-gradient(circle at 70% 18%, ${cols[3] ?? cols.at(-1)} 0, transparent 46%)`,
+    `linear-gradient(160deg, ${cols[0]}, ${cols.at(-1)})`,
+  ].join(", "),
+});
+
+/** The stand-in background: soft palette blobs drifting on the first colour. Not the renderer (ticket 03). */
+export function StandInBackground({ design, playing }: { design: Design; playing: boolean }) {
+  const { cols, size, warp, speed, seed, mirrorX, mirrorY, centre } = design;
+  const blobs = [...cols.slice(1), ...cols.slice(1, 3)];
+  const grain = design.effects.find((e) => e.id === "grain");
+  const vignette = design.effects.find((e) => e.id === "vignette");
+  return (
+    <div className={styles.standIn} style={{ background: cols[0] }} data-playing={playing}>
+      <div
+        className={styles.blobs}
+        style={{ transform: `translate(${centre[0] * 30}%, ${centre[1] * 30}%) scale(${mirrorX ? -1 : 1}, ${mirrorY ? -1 : 1})` }}
+      >
+        {blobs.map((col, i) => (
+          <span
+            key={i}
+            style={{
+              left: `${(8 + noise(i, seed) * 70).toFixed(2)}%`,
+              top: `${(6 + noise(i + 7, seed) * 70).toFixed(2)}%`,
+              width: `${((46 + noise(i + 3, seed) * 30) * size).toFixed(2)}%`,
+              backgroundImage: `radial-gradient(circle, ${col} 0, ${col}cc 28%, transparent 68%)`,
+              animationDuration: `${((14 + i * 3) / Math.max(speed, 0.05)).toFixed(2)}s`,
+              animationDelay: `${(-noise(i + 11, seed) * 20).toFixed(2)}s`,
+              ["--drift" as string]: `${(8 + warp * 26).toFixed(1)}%`,
+            }}
+          />
+        ))}
+      </div>
+      {vignette ? <div className={styles.vignette} style={{ opacity: vignette.a }} /> : null}
+      {grain ? <div className={styles.grain} style={{ opacity: Math.min(0.9, grain.a * 1.4) }} /> : null}
+    </div>
+  );
+}
+
+function Placement({ frame, ink }: { frame: Frame; ink: string }) {
+  const style = { color: ink } as CSSProperties;
+  switch (frame) {
+    case "hero":
+      return (
+        <div className={styles.mockHero} style={style}>
+          <div className={styles.mockNav}><b>Northwind</b><span>Work</span><span>Studio</span><span>Journal</span></div>
+          <div><h3>Make the first screen count.</h3><p>A short line that says what you do.</p></div>
+        </div>
+      );
+    case "card":
+      return <div className={styles.mockCard} style={style}><b>Northwind</b><span>4821  ••••  ••••  0274</span></div>;
+    case "phone":
+      return <div className={styles.mockPhone} style={style}><span>Thursday 4 December</span><b>9:41</b></div>;
+    case "xhead":
+      return <div className={styles.mockX}><i /></div>;
+    case "signin":
+      return (
+        <div className={styles.mockSignin}>
+          <div><b>Welcome back</b><span>Email</span><span>Password</span><em>Sign in</em></div>
+        </div>
+      );
+    case "desktop":
+      return <div className={styles.mockDesk} style={style}><div><b>Finder</b><span>File</span><span>Edit</span><span>View</span></div><i /></div>;
+    default:
+      return null;
+  }
+}
+
+export function Stage({
+  design,
+  playing,
+  onCentre,
+  onCentreCommit,
+}: {
+  design: Design;
+  playing: boolean;
+  onCentre: (centre: [number, number]) => void;
+  onCentreCommit: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const dragging = useRef(false);
+  const ratio = frameRatio(design.frame);
+  const ink = isLightPalette(design.cols) || luminance(design.cols[0]) > 0.6 ? "#161616" : "#ffffff";
+
+  const centreFrom = (event: PointerEvent) => {
+    const rect = box.current!.getBoundingClientRect();
+    const clamp = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * 100) / 100;
+    onCentre([clamp(((event.clientX - rect.left) / rect.width) * 2 - 1), clamp(((event.clientY - rect.top) / rect.height) * 2 - 1)]);
+  };
+  const onKey = (event: KeyboardEvent) => {
+    const step = event.shiftKey ? 0.2 : 0.05;
+    const move: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    const delta = move[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    const clamp = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * 100) / 100;
+    onCentre([clamp(design.centre[0] + delta[0]), clamp(design.centre[1] + delta[1])]);
+  };
+
+  return (
+    <div className={styles.stageArea}>
+      <div
+        ref={box}
+        className={styles.stageBox}
+        data-fill={ratio === null}
+        style={ratio ? ({ ["--ratio" as string]: ratio } as CSSProperties) : undefined}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          dragging.current = true;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          centreFrom(event);
+        }}
+        onPointerMove={(event) => dragging.current && centreFrom(event)}
+        onPointerUp={() => {
+          if (!dragging.current) return;
+          dragging.current = false;
+          onCentreCommit();
+        }}
+        aria-label="Live background preview. Drag or tap to move the centre."
+        role="group"
+      >
+        <StandInBackground design={design} playing={playing} />
+        <Placement frame={design.frame} ink={ink} />
+        <button
+          type="button"
+          className={styles.centreHandle}
+          style={{ left: `${50 + design.centre[0] * 50}%`, top: `${50 + design.centre[1] * 50}%`, color: ink }}
+          aria-label={`Centre: ${Math.round(design.centre[0] * 100)}, ${Math.round(design.centre[1] * 100)}. Arrow keys move it.`}
+          onKeyDown={onKey}
+          onKeyUp={(event) => event.key.startsWith("Arrow") && onCentreCommit()}
+        />
+      </div>
+    </div>
+  );
+}

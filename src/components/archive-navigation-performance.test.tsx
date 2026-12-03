@@ -33,6 +33,16 @@ it.each(["desktop", "mobile"])("shows the MCP page only when enabled in %s navig
   expect(enabled).toMatch(/MCP[\s\S]{0,220}>New<\/span>/);
 });
 
+it.each(["desktop", "mobile"])("shows the Tools section only when enabled in %s navigation", (mode) => {
+  const render = (showTools: boolean) => renderToStaticMarkup(mode === "desktop"
+    ? <SiteNavbarClient page="tools" desktopAuth={null} mobileAuth={null} showTools={showTools} />
+    : <MobileNavigationOverlay closing={false} onClose={() => {}} onClosed={() => {}} onContact={() => {}} onAction={() => {}} activeHref="/tools" auth={null} showTools={showTools} />);
+  expect(render(false)).not.toContain('href="/tools"');
+  const enabled = render(true);
+  expect(enabled).toContain('href="/tools"');
+  expect(enabled).toMatch(/Tools[\s\S]{0,220}>New<\/span>/);
+});
+
 it.each(["desktop", "mobile"])("fully prefetches the public archive tabs in %s navigation", (mode) => {
   renderToStaticMarkup(mode === "desktop" ? <SiteNavbarClient page="design" desktopAuth={null} mobileAuth={null} /> :
     <MobileNavigationOverlay closing={false} onClose={() => {}} onClosed={() => {}} onContact={() => {}} onAction={() => {}} activeHref="/" auth={null} />);

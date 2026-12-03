@@ -16,7 +16,7 @@ import { MobileNavigationOverlay } from "./mobile-navigation-overlay";
 import { SponsorIcons } from "./sponsorship/sponsor-icons";
 import { NavbarMenu } from "./navbar-menu";
 
-export type NavbarPage = "design" | "info" | "logos" | "mcp" | "profile" | "saved" | "sponsor" | "websites";
+export type NavbarPage = "design" | "info" | "logos" | "mcp" | "profile" | "saved" | "sponsor" | "tools" | "websites";
 
 const archiveInk = "#262626";
 const archiveMuted = "#767676";
@@ -44,11 +44,13 @@ export function SiteNavbarClient({
   desktopAuth,
   mobileAuth,
   showMcp = false,
+  showTools = false,
 }: {
   page?: NavbarPage;
   desktopAuth: ReactNode;
   mobileAuth: ReactNode;
   showMcp?: boolean;
+  showTools?: boolean;
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileMenuClosing, setMobileMenuClosing] = useState(false);
@@ -99,6 +101,7 @@ export function SiteNavbarClient({
                 ["Websites", "/websites", "websites"],
                 ["Logos", "/logos", "logos"],
                 ...(showMcp ? [["MCP", "/mcp", "mcp"] as const] : []),
+                ...(showTools ? [["Tools", "/tools", "tools"] as const] : []),
               ] as const).map(([label, href, itemPage]) => (
                 <Link
                   key={href}
@@ -215,6 +218,8 @@ export function SiteNavbarClient({
           activeHref={
             page === "mcp"
               ? "/mcp"
+              : page === "tools"
+              ? "/tools"
               : page === "logos"
               ? "/logos"
               : page === "websites"
@@ -229,6 +234,7 @@ export function SiteNavbarClient({
           }
           auth={mobileAuth}
           showMcp={showMcp}
+          showTools={showTools}
         />
       ) : null}
 

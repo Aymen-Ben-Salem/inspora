@@ -25,15 +25,17 @@ export function MobileNavigationOverlay({
   activeHref,
   auth,
   showMcp = false,
+  showTools = false,
 }: {
   closing: boolean;
   onClose: () => void;
   onClosed: () => void;
   onContact: () => void;
   onAction: (action: () => void) => void;
-  activeHref: "/" | "/websites" | "/logos" | "/saved" | "/info" | "/sponsor" | "/mcp";
+  activeHref: "/" | "/websites" | "/logos" | "/saved" | "/info" | "/sponsor" | "/mcp" | "/tools";
   auth: ReactNode;
   showMcp?: boolean;
+  showTools?: boolean;
 }) {
   return (
     <div
@@ -82,7 +84,7 @@ export function MobileNavigationOverlay({
           </h2>
 
           <div className="mt-2 flex flex-col items-start">
-            {[...browseItems.filter(item => item.href !== "/saved"), ...(showMcp ? [{ label: "MCP", href: "/mcp" as const }] : [])].map((item) => (
+            {[...browseItems.filter(item => item.href !== "/saved"), ...(showMcp ? [{ label: "MCP", href: "/mcp" as const }] : []), ...(showTools ? [{ label: "Tools", href: "/tools" as const }] : [])].map((item) => (
               <Link
                 key={item.label}
                 href={item.href as Route}
@@ -96,7 +98,7 @@ export function MobileNavigationOverlay({
                 }`}
               >
                 {item.label}
-                {item.href === "/mcp" ? <span className="ml-2 rounded-[3px] bg-[#767676] px-1 py-0.5 align-middle text-[10px] leading-none text-white">New</span> : null}
+                {item.href === "/mcp" || item.href === "/tools" ? <span className="ml-2 rounded-[3px] bg-[#767676] px-1 py-0.5 align-middle text-[10px] leading-none text-white">New</span> : null}
               </Link>
             ))}
           </div>

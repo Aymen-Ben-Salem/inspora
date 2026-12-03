@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import type { Route } from "next";
-import { type ReactNode, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { ChevronDown, Ellipsis, ImageUp, Pause, Play, Plus, Redo2, Shuffle, Sparkles, Undo2, X, ArrowLeftRight } from "lucide-react";
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { ChevronDown, ChevronRight, Ellipsis, ImageUp, Pause, Play, Plus, Redo2, Shuffle, Sparkles, Undo2, X, ArrowLeftRight } from "lucide-react";
 import { EFFECT_GROUPS, EFFECTS, HOUSE_PRESETS, LOOKS, REMIX_PALETTES, WORK_PRESETS } from "@/features/tools/backgrounds/mockup-data";
 import {
   type Design,
@@ -22,11 +22,15 @@ import {
 import { Option, OptionGroup, Picker, usePhone } from "../picker";
 import { ColourEditor } from "./colour-editor";
 import { ExportSheet } from "./export-sheet";
-import { Stage, paletteThumb } from "./stage";
+import type { Original } from "@/features/tools/backgrounds/originals";
+import { SUGGESTED_EFFECTS } from "@/features/tools/backgrounds/mockup-renderer";
+import { Stage, Still, paletteThumb } from "./stage";
 import styles from "../tools.module.css";
 
-type Section = "start" | "shape" | "colours" | "adjust" | "effects";
-const SECTIONS: [Section, string][] = [["start", "Start"], ["shape", "Shape"], ["colours", "Colours"], ["adjust", "Adjust"], ["effects", "Effects"]];
+type Section = "presets" | "shape" | "colours" | "effects";
+const SECTIONS: [Section, string][] = [["presets", "Presets"], ["shape", "Shape"], ["colours", "Colours"], ["effects", "Effects"]];
+// A few presets always in view, across the groups; the current one joins them when it isn't one.
+const QUICK_PRESETS = ["folio", "cherry-soda", "shader-dial", "voltage", "lookaway-ios", "petal-haze"];
 type PickerKind = "preset" | "shape" | "effect" | "frame" | null;
 
 const FRAMES: [Frame, string, string][] = [
@@ -35,6 +39,35 @@ const FRAMES: [Frame, string, string][] = [
 const PLACEMENTS: [Frame, string, string][] = [
   ["hero", "Website hero", "With a headline"], ["card", "Card", "A payment card"], ["phone", "Phone", "Lock screen"], ["xhead", "X header", "With the profile"], ["signin", "Sign-in page", "Behind a login"], ["desktop", "Desktop", "With a dock"],
 ];
+const GLYPH: Partial<Record<Frame, [number, number]>> = {
+  fill: [18, 13], "16:9": [22, 12.5], "4:3": [18, 13.5], "1:1": [14, 14], "4:5": [12, 15], "9:16": [9, 16],
+  hero: [22, 13], card: [20, 13], phone: [9, 16], xhead: [24, 9], signin: [21, 13], desktop: [21, 13],
+};
+
+/** A small outline in the frame's proportions; placements add a hint of what sits on them. */
+function FrameGlyph({ frame }: { frame: Frame }) {
+  let size = GLYPH[frame];
+  if (!size) {
+    const [w, h] = frame.split(":").map(Number);
+    const r = w / h;
+    size = r >= 22 / 16 ? [22, Math.max(6, 22 / r)] : [Math.max(6, 16 * r), 16];
+  }
+  return <i className={styles.glyph} data-frame={frame} style={{ width: size[0], height: size[1] }} aria-hidden="true" />;
+}
+
+/** Arrow keys move the checked frame's focus through the whole menu, top to bottom then the next column. */
+function moveRadio(event: ReactKeyboardEvent<HTMLElement>) {
+  const radios = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
+  const index = radios.indexOf(document.activeElement as HTMLElement);
+  if (index < 0) return;
+  const step = { ArrowDown: 1, ArrowRight: 6, ArrowUp: -1, ArrowLeft: -6 }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  const next = radios[Math.max(0, Math.min(radios.length - 1, index + step))];
+  radios.forEach((r) => (r.tabIndex = r === next ? 0 : -1));
+  next.focus();
+}
+
 const frameName = (frame: Frame) => [...FRAMES, ...PLACEMENTS].find(([f]) => f === frame)?.[1] ?? frame.replace(":", " × ");
 
 type Credit = { kind: "After" | "Started from" | "Shape after" | "Colours from"; title: string; creator: string; slug: string };
@@ -62,8 +95,9 @@ function presetLabel(slug: string) {
 function Slider({ label, value, min = 0, max = 1, step = 0.01, onLive, onCommit }: { label: string; value: number; min?: number; max?: number; step?: number; onLive: (v: number) => void; onCommit: () => void }) {
   return (
     <label className={styles.slider}>
-      <span className={styles.sliderHead}><span>{label}</span><output>{value.toFixed(2)}</output></span>
+      <span className={styles.sliderLabel}>{label}</span>
       <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onLive(Number(e.target.value))} onPointerUp={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+      <output>{value.toFixed(2)}</output>
     </label>
   );
 }
@@ -97,11 +131,12 @@ function subscribeReducedMotion(notify: () => void) {
   return () => query.removeEventListener("change", notify);
 }
 
-export function BackgroundsMockup() {
+export function BackgroundsMockup({ originals }: { originals: Record<string, Original> }) {
   const [history, dispatch] = useReducer(historyReducer, undefined, initialHistory);
   const design = history.present;
   const phone = usePhone();
-  const [section, setSection] = useState<Section>("start");
+  const [section, setSection] = useState<Section>("presets"); // the phone's one open tab
+  const [closed, setClosed] = useState<Section[]>([]); // desktop: every section starts open
   const [picker, setPicker] = useState<PickerKind>(null);
   const reducedMotion = useSyncExternalStore(subscribeReducedMotion, () => window.matchMedia(REDUCED).matches, () => false);
   const [playChoice, setPlaying] = useState<boolean | null>(null);
@@ -162,6 +197,7 @@ export function BackgroundsMockup() {
   const edited = design.look !== preset.look || design.cols.join() !== preset.cols.join() || design.size !== preset.size || design.warp !== preset.warp || design.effects.length !== preset.effects.length;
   const creditLine = credits.map((c) => `${c.kind} ${c.title} by ${c.creator}`).join(" · ");
   const originalCredit = work && credits.find((c) => c.slug === work.slug);
+  const original = work ? originals[work.slug] : undefined;
 
   const choosePreset = (slug: string) => {
     edit({ ...presetDesign(slug, design) });
@@ -182,42 +218,51 @@ export function BackgroundsMockup() {
   const setEffect = (id: string, patch: Partial<Design["effects"][number]>, live?: boolean) =>
     edit({ effects: design.effects.map((e) => (e.id === id ? { ...e, ...patch } : e)) }, live);
 
+  const isOpen = (id: Section) => (phone ? section === id : !closed.includes(id));
+  const toggle = (id: Section) => setClosed((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
+
   const summary: Record<Section, ReactNode> = {
-    start: edited ? `Edited from ${presetLabel(design.presetSlug)}` : presetLabel(design.presetSlug),
+    presets: edited ? `Edited from ${presetLabel(design.presetSlug)}` : presetLabel(design.presetSlug),
     shape: look.name,
     colours: <Swatches cols={design.cols} small />,
-    adjust: `Size ${design.size.toFixed(1)} · Warp ${design.warp.toFixed(1)} · Speed ${design.speed.toFixed(1)}`,
     effects: design.effects.length ? design.effects.map((e) => effectById(e.id).name).join(", ") : "None",
   };
 
+  const quick = QUICK_PRESETS.includes(design.presetSlug) ? QUICK_PRESETS : [design.presetSlug, ...QUICK_PRESETS.slice(0, 5)];
+  const presetCount = HOUSE_PRESETS.filter((p) => p.shown).length + WORK_PRESETS.length;
+  const lookDesign = { ...design, effects: [] };
+
   const body: Record<Section, ReactNode> = {
-    start: (
+    presets: (
       <>
-        <div className={styles.current}>
-          <span className={styles.currentThumb} style={paletteThumb(preset.cols)} aria-hidden="true" />
-          <span className={styles.currentText}>
-            <b>{presetLabel(design.presetSlug)}</b>
-            <span>{work ? `After ${work.creator}` : "Inspora preset"}{edited ? " · edited" : ""}</span>
-          </span>
+        <div className={styles.quickGrid} role="group" aria-label="Presets">
+          {quick.map((slug) => {
+            const w = WORK_PRESETS.find((p) => p.slug === slug);
+            return (
+              <button key={slug} type="button" className={styles.quickTile} aria-pressed={design.presetSlug === slug} aria-label={w ? `${w.title}, after ${w.creator}` : presetLabel(slug)} onClick={() => choosePreset(slug)}>
+                <Still design={presetDesign(slug)} className={styles.tileThumb} />
+                <span className={styles.tileName}>{presetLabel(slug)}</span>
+              </button>
+            );
+          })}
         </div>
         <button ref={presetTrigger} type="button" className={styles.wideButton} aria-haspopup="dialog" aria-expanded={picker === "preset"} onClick={() => setPicker(picker === "preset" ? null : "preset")}>
-          Browse presets <span>{HOUSE_PRESETS.filter((p) => p.shown).length + WORK_PRESETS.length}</span>
+          All presets <span className={styles.inline}>{presetCount}<ChevronRight size={14} aria-hidden="true" /></span>
         </button>
-        <div className={styles.subhead}>
-          <span>Your designs</span>
-          <button type="button" className={styles.textButton} onClick={() => say("Mockup: saving to your Inspora account comes later.")}>Save this design</button>
-        </div>
-        <p className={styles.note}>Saved to your Inspora account when you’re signed in. Everything else works without one.</p>
+        {phone ? (
+          <div className={styles.subhead}>
+            <span>Your designs</span>
+            <button type="button" className={styles.textButton} onClick={() => say("Mockup: saving to your Inspora account comes later.")}>Save this design</button>
+          </div>
+        ) : null}
       </>
     ),
     shape: (
       <>
-        <div className={styles.current}>
-          <span className={styles.currentThumb} style={paletteThumb(design.cols)} aria-hidden="true" />
+        <button ref={shapeTrigger} type="button" className={styles.shapeButton} aria-haspopup="dialog" aria-expanded={picker === "shape"} aria-label={`Shape: ${look.name}. Change shape`} onClick={() => setPicker(picker === "shape" ? null : "shape")}>
+          <Still design={lookDesign} className={styles.shapeThumb} width={160} height={112} />
           <span className={styles.currentText}><b>{look.name}</b><span>{look.about}</span></span>
-        </div>
-        <button ref={shapeTrigger} type="button" className={styles.wideButton} aria-haspopup="dialog" aria-expanded={picker === "shape"} onClick={() => setPicker(picker === "shape" ? null : "shape")}>
-          Change shape <span>{LOOKS.length}</span>
+          <ChevronRight size={16} aria-hidden="true" />
         </button>
         {look.cols && look.cols.join() !== design.cols.join() ? (
           <div className={styles.offer}>
@@ -226,11 +271,32 @@ export function BackgroundsMockup() {
             <button type="button" className={styles.textButton} onClick={() => edit({ cols: [...look.cols!], locks: look.cols!.map(() => false), palette: null })}>Use</button>
           </div>
         ) : null}
-        {look.after ? (() => {
-          const w = WORK_PRESETS.find((p) => p.slug === look.after);
-          return w ? <p className={styles.note}>Shape after <Link href={`/posts/${w.slug}` as Route}>{w.title}</Link> by {w.creator}</p> : null;
-        })() : null}
-        <button type="button" className={styles.textButton} onClick={() => edit({ seed: (design.seed + 1) % 32 })}>Rearrange</button>
+        <Slider label="Size" value={design.size} min={0.5} max={2} onLive={(v) => edit({ size: v }, true)} onCommit={commit} />
+        <Slider label="Warp" value={design.warp} onLive={(v) => edit({ warp: v }, true)} onCommit={commit} />
+        <Slider label="Speed" value={design.speed} max={2} onLive={(v) => edit({ speed: v }, true)} onCommit={commit} />
+        {look.extra ? <Slider label={look.extra.label} value={design.extra} onLive={(v) => edit({ extra: v }, true)} onCommit={commit} /> : null}
+        <details className={styles.more}>
+          <summary>Mirror, centre and more <ChevronDown size={14} aria-hidden="true" /></summary>
+          <div className={styles.field}>
+            <span className={styles.fieldLabel}>Mirror</span>
+            <div className={styles.segmented}>
+              <button type="button" aria-pressed={design.mirrorX} onClick={() => edit({ mirrorX: !design.mirrorX })}>Left–right</button>
+              <button type="button" aria-pressed={design.mirrorY} onClick={() => edit({ mirrorY: !design.mirrorY })}>Top–bottom</button>
+            </div>
+          </div>
+          <label className={styles.switchRow}>
+            <span>Follow the pointer<small>Kept on this device, not in the design.</small></span>
+            <input type="checkbox" role="switch" checked={followPointer} onChange={(e) => { setFollowPointer(e.target.checked); localStorage.setItem("inspora.tools.followPointer", e.target.checked ? "1" : "0"); }} />
+          </label>
+          <div className={styles.actionRow}>
+            <button type="button" className={styles.textButton} onClick={() => edit({ seed: (design.seed + 1) % 32 })}>Rearrange</button>
+            <button type="button" className={styles.textButton} disabled={!design.centre[0] && !design.centre[1]} onClick={() => edit({ centre: [0, 0] })}>Reset centre</button>
+          </div>
+          {look.after ? (() => {
+            const w = WORK_PRESETS.find((p) => p.slug === look.after);
+            return w ? <p className={styles.note}>Shape after <Link href={`/posts/${w.slug}` as Route}>{w.title}</Link> by {w.creator}</p> : null;
+          })() : null}
+        </details>
       </>
     ),
     colours: (
@@ -289,29 +355,6 @@ export function BackgroundsMockup() {
         </div>
       </>
     ),
-    adjust: (
-      <>
-        <Slider label="Size" value={design.size} min={0.5} max={2} onLive={(v) => edit({ size: v }, true)} onCommit={commit} />
-        <Slider label="Warp" value={design.warp} onLive={(v) => edit({ warp: v }, true)} onCommit={commit} />
-        <Slider label="Speed" value={design.speed} max={2} onLive={(v) => edit({ speed: v }, true)} onCommit={commit} />
-        {look.extra ? <Slider label={look.extra.label} value={design.extra} onLive={(v) => edit({ extra: v }, true)} onCommit={commit} /> : null}
-        <div className={styles.field}>
-          <span className={styles.fieldLabel}>Mirror</span>
-          <div className={styles.segmented}>
-            <button type="button" aria-pressed={design.mirrorX} onClick={() => edit({ mirrorX: !design.mirrorX })}>Left–right</button>
-            <button type="button" aria-pressed={design.mirrorY} onClick={() => edit({ mirrorY: !design.mirrorY })}>Top–bottom</button>
-          </div>
-        </div>
-        <details className={styles.more}>
-          <summary>More <ChevronDown size={14} aria-hidden="true" /></summary>
-          <label className={styles.switchRow}>
-            <span>Follow the pointer<small>Kept on this device, not in the design.</small></span>
-            <input type="checkbox" role="switch" checked={followPointer} onChange={(e) => { setFollowPointer(e.target.checked); localStorage.setItem("inspora.tools.followPointer", e.target.checked ? "1" : "0"); }} />
-          </label>
-          <button type="button" className={styles.textButton} disabled={!design.centre[0] && !design.centre[1]} onClick={() => edit({ centre: [0, 0] })}>Reset centre</button>
-        </details>
-      </>
-    ),
     effects: (
       <>
         {design.effects.length ? (
@@ -323,7 +366,7 @@ export function BackgroundsMockup() {
                 <li key={stacked.id}>
                   <div className={styles.effectHead}>
                     <b>{effect.name}</b>
-                    <span>{effect.group}</span>
+                    <span>{effect.group}{SUGGESTED_EFFECTS.has(effect.id) ? "" : " · not drawn in the mockup"}</span>
                     {effect.b || effect.modes.length ? (
                       <button type="button" className={styles.iconButton} aria-expanded={expanded} aria-label={`${effect.name} settings`} onClick={() => setOpenEffect(expanded ? null : stacked.id)}><Ellipsis size={16} aria-hidden="true" /></button>
                     ) : null}
@@ -349,11 +392,10 @@ export function BackgroundsMockup() {
               );
             })}
           </ol>
-        ) : <p className={styles.note}>No effects yet. They stack on top of the shape.</p>}
+        ) : null}
         <button ref={effectTrigger} type="button" className={styles.wideButton} aria-haspopup="dialog" aria-expanded={picker === "effect"} onClick={() => setPicker(picker === "effect" ? null : "effect")}>
-          <span className={styles.inline}><Plus size={14} aria-hidden="true" />Add effect</span><span>{EFFECTS.length}</span>
+          <span className={styles.inline}><Plus size={14} aria-hidden="true" />Add effect</span><span className={styles.inline}>{EFFECTS.length}<ChevronRight size={14} aria-hidden="true" /></span>
         </button>
-        {design.effects.length > 1 ? <p className={styles.note}>Effects apply in a fixed order, top to bottom.</p> : null}
       </>
     ),
   };
@@ -366,37 +408,44 @@ export function BackgroundsMockup() {
     ...(["Studio", "Grain", "Bold"] as const).map((group) => ({ label: `Inspora · ${group}`, items: HOUSE_PRESETS.filter((p) => p.shown && p.group === group) })),
     { label: "After works on Inspora", items: WORK_PRESETS.map((p) => ({ ...p, by: p.creator })) },
   ];
+  const pickFrame = (frame: Frame) => {
+    edit({ frame });
+    setPicker(null);
+    frameTrigger.current?.focus();
+  };
+  const frameOption = ([frame, name, use]: [Frame, string, string]) => (
+    <button key={frame} type="button" role="radio" aria-checked={design.frame === frame} tabIndex={design.frame === frame || (frame === "fill" && !FRAMES.concat(PLACEMENTS).some(([f]) => f === design.frame)) ? 0 : -1} onClick={() => pickFrame(frame)}>
+      <span className={styles.glyphBox}><FrameGlyph frame={frame} /></span>
+      <span className={styles.frameText}>{name}<small>{use}</small></span>
+    </button>
+  );
 
   return (
     <div className={styles.editor} data-phone={phone || undefined}>
       <h1 className={styles.srOnly}>Moving Backgrounds</h1>
       <div className={styles.toolbar} role="toolbar" aria-label="Design">
         <div className={styles.anchor}>
-          <button ref={frameTrigger} type="button" className={styles.toolButton} aria-haspopup="dialog" aria-expanded={picker === "frame"} onClick={() => setPicker(picker === "frame" ? null : "frame")}>
-            <span className={styles.frameGlyph} aria-hidden="true" />{frameName(design.frame)}<ChevronDown size={14} aria-hidden="true" />
+          <button ref={frameTrigger} type="button" className={styles.toolButton} aria-haspopup="dialog" aria-expanded={picker === "frame"} aria-label={`Frame: ${frameName(design.frame)}`} onClick={() => setPicker(picker === "frame" ? null : "frame")}>
+            <span className={styles.glyphBox}><FrameGlyph frame={design.frame} /></span>{frameName(design.frame)}<ChevronDown size={14} aria-hidden="true" />
           </button>
-          <Picker open={picker === "frame"} onClose={closePicker} title="Frame" description="The shape of the preview. Placements show it where it will live; export sizes follow." className={styles.popAnchor} returnFocus={frameTrigger}>
-            {[["Frames", FRAMES], ["Placements", PLACEMENTS]].map(([label, list]) => (
-              <OptionGroup key={label as string} label={label as string} columns="list">
-                {(list as typeof FRAMES).map(([frame, name, use], i, all) => (
-                  <Option key={frame} selected={design.frame === frame} focusable={i === firstFocusable(all, ([f]) => f === design.frame)} onSelect={() => { edit({ frame }); setPicker(null); frameTrigger.current?.focus(); }}>
-                    <span className={styles.listName}>{name}</span><span className={styles.listMeta}>{use}</span>
-                  </Option>
-                ))}
-              </OptionGroup>
-            ))}
-            <form className={styles.customSize} onSubmit={(event) => {
-              event.preventDefault();
-              const w = Math.max(64, Math.min(8192, Number(custom.w) || 0)), h = Math.max(64, Math.min(8192, Number(custom.h) || 0));
-              edit({ frame: `${w}:${h}` as Frame });
-              setPicker(null);
-            }}>
-              <h3>Custom</h3>
-              <input aria-label="Width in pixels" inputMode="numeric" value={custom.w} onChange={(e) => setCustom({ ...custom, w: e.target.value.replace(/\D/g, "") })} />
-              <span aria-hidden="true">×</span>
-              <input aria-label="Height in pixels" inputMode="numeric" value={custom.h} onChange={(e) => setCustom({ ...custom, h: e.target.value.replace(/\D/g, "") })} />
-              <button type="submit" className={styles.textButton}>Use</button>
-            </form>
+          <Picker open={picker === "frame"} onClose={closePicker} title="Frame" description="Export sizes follow the frame." className={styles.popFrame} returnFocus={frameTrigger} bare>
+            <div className={styles.frameMenu}>
+              <div className={styles.frameCols} role="radiogroup" aria-label="Frame" onKeyDown={moveRadio}>
+                <div className={styles.frameCol}><p className={styles.frameHead}>Frame</p>{FRAMES.map(frameOption)}</div>
+                <div className={styles.frameCol}><p className={styles.frameHead}>In use</p>{PLACEMENTS.map(frameOption)}</div>
+              </div>
+              <form className={styles.customSize} onSubmit={(event) => {
+                event.preventDefault();
+                const w = Math.max(64, Math.min(8192, Number(custom.w) || 0)), h = Math.max(64, Math.min(8192, Number(custom.h) || 0));
+                pickFrame(`${w}:${h}` as Frame);
+              }}>
+                <p className={styles.frameHead}>Custom</p>
+                <label><input aria-label="Width in pixels" inputMode="numeric" value={custom.w} onChange={(e) => setCustom({ ...custom, w: e.target.value.replace(/\D/g, "") })} /><span aria-hidden="true">W</span></label>
+                <span aria-hidden="true">×</span>
+                <label><input aria-label="Height in pixels" inputMode="numeric" value={custom.h} onChange={(e) => setCustom({ ...custom, h: e.target.value.replace(/\D/g, "") })} /><span aria-hidden="true">H</span></label>
+                <button type="submit" className={styles.textButton}>Use</button>
+              </form>
+            </div>
           </Picker>
         </div>
         <span className={styles.divider} aria-hidden="true" />
@@ -419,8 +468,16 @@ export function BackgroundsMockup() {
           />
           {viewOriginal && work ? (
             <div className={styles.original} style={paletteThumb(work.cols)}>
-              <p><b>Original: {work.title}</b> by {work.creator}<br /><span>The work’s own clip from Inspora plays here (ticket 05).</span></p>
-              <Link href={`/posts/${work.slug}` as Route} className={styles.textButton}>Open on Inspora</Link>
+              {original?.type === "video" ? (
+                <video className={styles.originalMedia} src={original.src} poster={original.poster} autoPlay muted loop playsInline aria-label={original.alt} />
+              ) : original ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className={styles.originalMedia} src={original.src} alt={original.alt} />
+              ) : null}
+              <p className={styles.originalCredit}>
+                <span><b>{work.title}</b> by {work.creator}</span>
+                <Link href={`/posts/${work.slug}` as Route}>Open on Inspora</Link>
+              </p>
             </div>
           ) : null}
         </div>
@@ -430,7 +487,13 @@ export function BackgroundsMockup() {
           </span>
           <span className={styles.captionCredit}>{creditLine || (work ? "" : "Inspora preset")}</span>
           {originalCredit ? (
-            <button type="button" className={styles.textButton} aria-pressed={viewOriginal} onClick={() => setViewOriginal(!viewOriginal)}>{viewOriginal ? "Back to yours" : "View original"}</button>
+            <button type="button" className={styles.originalButton} aria-pressed={viewOriginal} onClick={() => setViewOriginal(!viewOriginal)}>
+              {original && !viewOriginal ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={original.poster ?? (original.type === "image" ? original.src : undefined)} alt="" />
+              ) : null}
+              {viewOriginal ? "Back to yours" : "View original"}
+            </button>
           ) : null}
           <button type="button" className={styles.iconButton} data-play aria-label={playing ? "Pause" : "Play"} onClick={() => setPlaying(!playing)}>{playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}</button>
         </div>
@@ -439,19 +502,24 @@ export function BackgroundsMockup() {
       <aside className={styles.panel} aria-label="Edit the background">
         <div className={styles.panelHead}>
           <span className={styles.panelTitle}>Moving Backgrounds</span>
-          {!phone ? <button type="button" className={styles.primary} onClick={() => setExportOpen(true)}>Export</button> : null}
+          {!phone ? (
+            <>
+              <button type="button" className={styles.textButton} onClick={() => say("Mockup: saving to your Inspora account comes later.")}>Save</button>
+              <button type="button" className={styles.primary} onClick={() => setExportOpen(true)}>Export</button>
+            </>
+          ) : null}
         </div>
         <div className={styles.sections}>
           {SECTIONS.map(([id, label]) => (
-            <section key={id} className={styles.section} data-open={section === id || undefined} aria-labelledby={`section-${id}`}>
+            <section key={id} className={styles.section} data-open={isOpen(id) || undefined} aria-labelledby={`section-${id}`}>
               <h2 className={styles.sectionHeading}>
-                <button type="button" id={`section-${id}`} aria-expanded={section === id} aria-controls={`section-${id}-body`} onClick={() => setSection(id)}>
+                <button type="button" id={`section-${id}`} aria-expanded={isOpen(id)} aria-controls={`section-${id}-body`} onClick={() => toggle(id)}>
                   <span>{label}</span>
-                  {section !== id ? <span className={styles.sectionValue}>{summary[id]}</span> : null}
+                  {!isOpen(id) ? <span className={styles.sectionValue}>{summary[id]}</span> : null}
                   <ChevronDown size={14} aria-hidden="true" />
                 </button>
               </h2>
-              {section === id ? <div id={`section-${id}-body`} className={styles.sectionBody}>{body[id]}</div> : null}
+              {isOpen(id) ? <div id={`section-${id}-body`} className={styles.sectionBody}>{body[id]}</div> : null}
             </section>
           ))}
         </div>
@@ -462,12 +530,12 @@ export function BackgroundsMockup() {
         </nav>
       </aside>
 
-      <Picker open={picker === "preset"} onClose={closePicker} title="Presets" description="Starting points: Inspora’s own, and ones made after works on Inspora." className={styles.popBeside} returnFocus={presetTrigger}>
+      <Picker open={picker === "preset"} onClose={closePicker} title="Presets" description="Inspora’s own, and ones made after works on Inspora." className={styles.popBeside} returnFocus={presetTrigger}>
         {presetGroups.map((group) => (
           <OptionGroup key={group.label} label={group.label}>
             {group.items.map((p, i) => (
               <Option key={p.slug} label={p.by ? `${p.title}, after ${p.by}` : p.title} selected={design.presetSlug === p.slug} focusable={i === firstFocusable(group.items, (x) => x.slug === design.presetSlug)} onSelect={() => choosePreset(p.slug)}>
-                <span className={styles.tileThumb} style={paletteThumb(p.cols)} aria-hidden="true" />
+                <Still design={presetDesign(p.slug)} className={styles.tileThumb} />
                 <span className={styles.tileName}>{p.title}</span>
                 {p.by ? <span className={styles.tileMeta}>{p.by}</span> : null}
               </Option>
@@ -476,14 +544,14 @@ export function BackgroundsMockup() {
         ))}
       </Picker>
 
-      <Picker open={picker === "shape"} onClose={closePicker} title="Shape" description="The moving form under your colours. Each has its own setting in Adjust." className={styles.popBeside} returnFocus={shapeTrigger}>
+      <Picker open={picker === "shape"} onClose={closePicker} title="Shape" description="The moving form under your colours. Each shape has its own setting." className={styles.popBeside} returnFocus={shapeTrigger}>
         {(["Light", "Glow"] as const).map((group) => {
           const items = LOOKS.filter((l) => l.group === group);
           return (
             <OptionGroup key={group} label={group}>
               {items.map((l, i) => (
                 <Option key={l.id} label={`${l.name}: ${l.about}`} selected={design.look === l.id} focusable={i === firstFocusable(items, (x) => x.id === design.look)} onSelect={() => chooseLook(l.id)}>
-                  <span className={styles.tileThumb} style={paletteThumb(l.cols ?? design.cols)} aria-hidden="true" />
+                  <Still design={{ ...lookDesign, look: l.id, cols: l.cols ?? design.cols, extra: l.extra?.value ?? 0.5 }} className={styles.tileThumb} />
                   <span className={styles.tileName}>{l.name}</span>
                   {l.after ? <span className={styles.tileMeta}>after {WORK_PRESETS.find((p) => p.slug === l.after)?.creator}</span> : null}
                 </Option>
@@ -493,7 +561,7 @@ export function BackgroundsMockup() {
         })}
       </Picker>
 
-      <Picker open={picker === "effect"} onClose={closePicker} title="Effects" description="Pick to add, pick again to remove. They stack in a fixed order." className={styles.popBeside} returnFocus={effectTrigger}>
+      <Picker open={picker === "effect"} onClose={closePicker} title="Effects" description="Pick to add, pick again to remove. They stack in a fixed order. In this mockup only Bloom, Prism, Vignette, Pixels, Halftone, Dither, Scan and Grain are drawn." className={styles.popBeside} returnFocus={effectTrigger}>
         {EFFECT_GROUPS.map((group) => {
           const items = EFFECTS.filter((e) => e.group === group);
           return (

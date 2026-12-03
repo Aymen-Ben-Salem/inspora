@@ -1,9 +1,10 @@
 "use client";
 
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
-import { useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Design, Frame } from "@/features/tools/backgrounds/mockup-state";
 import { isLightPalette, luminance } from "@/features/tools/backgrounds/mockup-state";
+import { MockupRenderer, queueStill } from "@/features/tools/backgrounds/mockup-renderer";
 import styles from "../tools.module.css";
 
 const PLACEMENT_RATIO: Partial<Record<Frame, number>> = { hero: 16 / 9, card: 1.586, phone: 9 / 19.5, xhead: 3, signin: 1.6, desktop: 1.6 };
@@ -61,6 +62,88 @@ export function StandInBackground({ design, playing }: { design: Design; playing
       {grain ? <div className={styles.grain} style={{ opacity: Math.min(0.9, grain.a * 1.4) }} /> : null}
     </div>
   );
+}
+
+let webgl2: boolean | undefined;
+const noop = () => () => {};
+function hasWebGL2() {
+  webgl2 ??= Boolean(document.createElement("canvas").getContext("webgl2"));
+  return webgl2;
+}
+/** True when the browser can draw the live stand-in; the server assumes it can. */
+export const useWebGL2 = () => useSyncExternalStore(noop, hasWebGL2, () => true);
+
+const MAX_PIXELS = 1_600_000;
+
+/** The live stand-in background: our mockup shader, animated, paused off-screen and in hidden tabs. */
+export function LiveBackground({ design, playing }: { design: Design; playing: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const latest = useRef({ design, playing, dirty: true });
+  const webgl = useWebGL2();
+
+  useEffect(() => {
+    latest.current = { design, playing, dirty: true };
+  });
+
+  useEffect(() => {
+    const node = canvas.current;
+    const renderer = node && MockupRenderer.create(node);
+    if (!node || !renderer) return;
+    let raf = 0;
+    let visible = true;
+    let time = 4 + design.seed;
+    let last = performance.now();
+    let size = { w: node.clientWidth, h: node.clientHeight };
+    const resize = new ResizeObserver(([entry]) => {
+      size = { w: entry.contentRect.width, h: entry.contentRect.height };
+      latest.current.dirty = true;
+    });
+    const seen = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; });
+    resize.observe(node);
+    seen.observe(node);
+    const frame = (now: number) => {
+      raf = requestAnimationFrame(frame);
+      const state = latest.current;
+      const dt = Math.min(now - last, 100) / 1000;
+      last = now;
+      if (!visible || document.hidden || !size.w || !size.h) return;
+      if (state.playing) time += dt * state.design.speed;
+      else if (!state.dirty) return;
+      state.dirty = false;
+      let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const pixels = size.w * size.h * dpr * dpr;
+      if (pixels > MAX_PIXELS) dpr *= Math.sqrt(MAX_PIXELS / pixels);
+      renderer.render(state.design, time, Math.round(size.w * dpr), Math.round(size.h * dpr), dpr);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      resize.disconnect();
+      seen.disconnect();
+      renderer.destroy();
+    };
+    // the loop reads the latest design from a ref; it starts once per canvas
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (!webgl) return <StandInBackground design={design} playing={playing} />;
+  return <canvas ref={canvas} className={styles.liveCanvas} style={paletteThumb(design.cols)} aria-hidden="true" />;
+}
+
+const stillKey = (d: Design) => JSON.stringify([d.look, d.cols, d.size, d.warp, d.extra, d.seed, d.effects]);
+
+/** A still of a design for thumbnails; the palette gradient shows until (or unless) WebGL draws it. */
+export function Still({ design, className, width = 240, height = 168 }: { design: Design; className?: string; width?: number; height?: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const latest = useRef(design);
+  const key = stillKey(design);
+  useEffect(() => {
+    latest.current = design;
+  });
+  useEffect(() => {
+    if (canvas.current) queueStill(latest.current, canvas.current);
+  }, [key]);
+  return <canvas ref={canvas} width={width} height={height} className={className} style={paletteThumb(design.cols)} aria-hidden="true" />;
 }
 
 function Placement({ frame, ink }: { frame: Frame; ink: string }) {
@@ -145,7 +228,7 @@ export function Stage({
         aria-label="Live background preview. Drag or tap to move the centre."
         role="group"
       >
-        <StandInBackground design={design} playing={playing} />
+        <LiveBackground design={design} playing={playing} />
         <Placement frame={design.frame} ink={ink} />
         <button
           type="button"

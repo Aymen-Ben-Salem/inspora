@@ -31,6 +31,7 @@ export function Picker({
   description,
   className,
   returnFocus,
+  bare,
   children,
 }: {
   open: boolean;
@@ -39,6 +40,8 @@ export function Picker({
   description: string;
   className?: string;
   returnFocus?: RefObject<HTMLElement | null>;
+  /** No title block on desktop (the menu explains itself); the title still names the dialog. */
+  bare?: boolean;
   children: ReactNode;
 }) {
   const phone = usePhone();
@@ -48,7 +51,7 @@ export function Picker({
   useEffect(() => {
     if (!open || phone) return;
     const node = ref.current;
-    const target = node?.querySelector<HTMLElement>('[role="option"][tabindex="0"], input, button:not([data-picker-close])');
+    const target = node?.querySelector<HTMLElement>('[role="option"][tabindex="0"], [role="radio"][tabindex="0"], input, button:not([data-picker-close])');
     target?.focus({ preventScroll: true });
     const opener = returnFocus?.current;
     function onKey(event: globalThis.KeyboardEvent) {
@@ -76,6 +79,13 @@ export function Picker({
       <BottomSheet open onClose={onClose} title={title} description={description}>
         <div className={styles.sheetBody}>{children}</div>
       </BottomSheet>
+    );
+  }
+  if (bare) {
+    return (
+      <div ref={ref} role="dialog" aria-label={title} className={`${styles.popover} ${className ?? ""}`}>
+        {children}
+      </div>
     );
   }
   return (

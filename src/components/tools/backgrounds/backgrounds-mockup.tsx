@@ -439,7 +439,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
         <ChevronDown size={16} aria-hidden="true" />
       </button>
       <Picker open={shapeOpen} onClose={closeShape} title="Shapes" description="Every shape keeps your colours and settings." className={styles.popShapes} returnFocus={shapeTrigger} bare>
-        <OptionGroup label={phone ? `${LOOKS.length} shapes` : `${LOOKS.length} shapes · hover to try one in your colours`} columns="menu" onPreviewEnd={endTrial}>
+        <OptionGroup label={phone ? `${LOOKS.length} shapes` : `${LOOKS.length} shapes · hover to try one`} columns="menu" onPreviewEnd={endTrial}>
           {LOOKS.map((l, i) => {
             const after = l.after ? WORK_PRESETS.find((p) => p.slug === l.after)?.creator : undefined;
             return (

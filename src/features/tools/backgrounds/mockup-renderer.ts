@@ -292,11 +292,15 @@ void main() {
 }
 
 let webgl2: boolean | undefined;
-/** Asked once per page. Some browsers hand out a context that is already lost (no GPU); that counts as none. */
+/**
+ * Asked once per page. Some browsers hand out a context that is already lost (no GPU); that counts as none. The
+ * test context is given back at once, so it doesn't count against the browser's limit on live contexts.
+ */
 export function hasWebGL2() {
   if (webgl2 === undefined) {
     const gl = document.createElement("canvas").getContext("webgl2");
     webgl2 = Boolean(gl && !gl.isContextLost());
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
   }
   return webgl2;
 }
@@ -316,34 +320,68 @@ type Program = {
 /** What a render did: drew, is still waiting for its programs to link, or can't (they failed). */
 export type Drawn = "drawn" | "waiting" | "failed";
 
+// A canvas keeps its renderer for as long as it is on the page. React can stop a canvas's effect and start it
+// again without removing the canvas (a page kept hidden for Back, Strict Mode), and a canvas never gets a second
+// context: one given back is gone for good.
+const renderers = new WeakMap<HTMLCanvasElement | OffscreenCanvas, MockupRenderer>();
+
 export class MockupRenderer {
   private gl: WebGL2RenderingContext;
-  private vertex: WebGLShader;
-  private parallel: KHR_parallel_shader_compile | null;
+  private vertex!: WebGLShader;
+  private parallel: KHR_parallel_shader_compile | null = null;
   private programs = new Map<string, Program>();
   private target: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; width: number; height: number; float: boolean } | null = null;
+  private restored?: () => void;
+  // When the GPU drops the context (a driver reset, sleep, memory pressure), asking for it back lets the browser
+  // restore it; everything the context held is made again then.
+  private onLost = (event: Event) => event.preventDefault();
+  private onRestored = () => {
+    this.setUp();
+    this.restored?.();
+  };
 
-  private constructor(gl: WebGL2RenderingContext, vertex: WebGLShader) {
+  private constructor(gl: WebGL2RenderingContext, restored?: () => void) {
     this.gl = gl;
-    this.vertex = vertex;
-    this.parallel = gl.getExtension("KHR_parallel_shader_compile");
+    this.restored = restored;
+    this.setUp();
+    const canvas = gl.canvas as EventTarget;
+    canvas.addEventListener("webglcontextlost", this.onLost);
+    canvas.addEventListener("webglcontextrestored", this.onRestored);
   }
 
-  /**
-   * Null when WebGL2 is unavailable; callers fall back to the CSS stand-in. The canvas stays transparent until
-   * the first frame is drawn, so whatever is behind it shows while the programs link.
-   */
-  static create(canvas: HTMLCanvasElement | OffscreenCanvas, preserve = false): MockupRenderer | null {
-    const gl = canvas.getContext("webgl2", { antialias: false, depth: false, preserveDrawingBuffer: preserve, powerPreference: "high-performance" }) as WebGL2RenderingContext | null;
-    if (!gl || gl.isContextLost()) return null;
-    const vertex = gl.createShader(gl.VERTEX_SHADER)!;
-    gl.shaderSource(vertex, VERTEX);
-    gl.compileShader(vertex);
+  /** What every draw needs: the vertex shader and the one triangle that covers the canvas. */
+  private setUp() {
+    const { gl } = this;
+    this.programs.clear();
+    this.target = null;
+    this.parallel = gl.getExtension("KHR_parallel_shader_compile");
+    this.vertex = gl.createShader(gl.VERTEX_SHADER)!;
+    gl.shaderSource(this.vertex, VERTEX);
+    gl.compileShader(this.vertex);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    return new MockupRenderer(gl, vertex);
+  }
+
+  /**
+   * The canvas's renderer, made the first time. Null when WebGL2 is unavailable; callers fall back to the CSS
+   * stand-in. The canvas stays transparent until the first frame is drawn, so whatever is behind it shows while
+   * the programs link. `restored` is called when a lost context comes back.
+   */
+  static create(canvas: HTMLCanvasElement | OffscreenCanvas, preserve = false, restored?: () => void): MockupRenderer | null {
+    const kept = renderers.get(canvas);
+    if (kept) return kept;
+    const gl = canvas.getContext("webgl2", { antialias: false, depth: false, preserveDrawingBuffer: preserve, powerPreference: "high-performance" }) as WebGL2RenderingContext | null;
+    if (!gl || gl.isContextLost()) return null;
+    const renderer = new MockupRenderer(gl, restored);
+    renderers.set(canvas, renderer);
+    return renderer;
+  }
+
+  /** True while the GPU has dropped the context; nothing draws until the browser gives it back. */
+  get lost() {
+    return this.gl.isContextLost();
   }
 
   /** Starts linking the program the first time it is asked for; never waits for the link to finish. */
@@ -419,6 +457,7 @@ export class MockupRenderer {
 
   render(design: Design, time: number, width: number, height: number, dpr: number): Drawn {
     const { gl } = this;
+    if (gl.isContextLost()) return "waiting";
     const [mode, variant] = LOOK_FAMILY[design.look] ?? [0, 0];
     const switches = effectSwitches(design.effects);
     // Both are asked for before either is checked, so they link side by side.
@@ -457,7 +496,12 @@ export class MockupRenderer {
     return "drawn";
   }
 
+  /** Gives the context back, for a canvas that has left the page. */
   destroy() {
+    const canvas = this.gl.canvas;
+    renderers.delete(canvas);
+    (canvas as EventTarget).removeEventListener("webglcontextlost", this.onLost);
+    (canvas as EventTarget).removeEventListener("webglcontextrestored", this.onRestored);
     this.gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 }
@@ -471,6 +515,8 @@ let scheduled = false;
 
 function drain() {
   scheduled = false;
+  // While the GPU has dropped the context, the stills wait; its return starts them again.
+  if (still!.renderer!.lost) return;
   const started = performance.now();
   for (const job of queue.splice(0)) {
     if (!job.target.isConnected) continue;
@@ -497,7 +543,7 @@ export function queueStill(design: Design, target: HTMLCanvasElement, time = 6):
   if (!hasWebGL2()) return false;
   if (!still) {
     const canvas = document.createElement("canvas");
-    still = { canvas, renderer: MockupRenderer.create(canvas, true) };
+    still = { canvas, renderer: MockupRenderer.create(canvas, true, schedule) };
   }
   if (!still.renderer) return false;
   const existing = queue.findIndex((job) => job.target === target);

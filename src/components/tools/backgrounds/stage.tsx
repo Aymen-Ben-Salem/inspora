@@ -93,6 +93,9 @@ export function LiveBackground({ design, playing, live = false }: { design: Desi
     const fade = cover.current;
     const renderer = node && MockupRenderer.create(node);
     if (!node || !fade || !renderer) return;
+    // Starting again on the same canvas (see below): no crossfade is left half done.
+    fade.getAnimations().forEach((animation) => animation.cancel());
+    fade.style.opacity = "0";
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
     let shown: Design | null = null; // the design on screen now
     let holding = false; // the cover holds the last picture until the new design has drawn
@@ -151,7 +154,9 @@ export function LiveBackground({ design, playing, live = false }: { design: Desi
       cancelAnimationFrame(raf);
       resize.disconnect();
       seen.disconnect();
-      renderer.destroy();
+      // Leaving a page hides it for Back and stops this, then showing it again starts it on the same canvas,
+      // which keeps its renderer; only a canvas that has left the page gives its context back.
+      if (!node.isConnected) renderer.destroy();
     };
     // the loop reads the latest design from a ref; it starts once per canvas
     // eslint-disable-next-line react-hooks/exhaustive-deps

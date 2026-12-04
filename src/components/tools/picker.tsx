@@ -1,6 +1,6 @@
 "use client";
 
-import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronDown, X } from "lucide-react";
 import { BottomSheet } from "@/components/bottom-sheet";
 import styles from "./tools.module.css";
@@ -112,6 +112,72 @@ export function Picker({
         </button>
       </div>
       <div className={styles.popoverBody}>{children}</div>
+    </div>
+  );
+}
+
+/** Settings that belong together, under a small heading, on one soft grey card (as in iOS settings). */
+export function Group({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className={styles.group}>
+      <div className={styles.sectionHead}>
+        <h3>{title}</h3>
+        {action}
+      </div>
+      <div className={styles.groupBody}>{children}</div>
+    </section>
+  );
+}
+
+/**
+ * Two to four views of one place, as tabs in a soft track; the chosen one is a white thumb that slides to it.
+ * Each tab controls the element with the id `${id}-${value}-panel`, which the caller renders.
+ */
+export function Switcher<T extends string>({
+  id,
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  options: { value: T; label: string; count?: number }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  const at = Math.max(0, options.findIndex((o) => o.value === value));
+  return (
+    <div
+      role="tablist"
+      aria-label={label}
+      className={styles.switcher}
+      style={{ "--count": options.length, "--at": at } as CSSProperties}
+      onKeyDown={(event) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1, Home: -options.length, End: options.length }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        const next = options[Math.max(0, Math.min(options.length - 1, at + step))].value;
+        onChange(next);
+        document.getElementById(`${id}-${next}`)?.focus();
+      }}
+    >
+      {options.map((o) => (
+        <button
+          key={o.value}
+          id={`${id}-${o.value}`}
+          type="button"
+          role="tab"
+          aria-selected={o.value === value}
+          aria-controls={`${id}-${o.value}-panel`}
+          tabIndex={o.value === value ? 0 : -1}
+          onClick={() => onChange(o.value)}
+        >
+          {o.label}
+          {/* Keyed by the number, so a new one pops in. */}
+          {o.count ? <span key={o.count} className={styles.switcherCount}>{o.count}</span> : null}
+        </button>
+      ))}
     </div>
   );
 }

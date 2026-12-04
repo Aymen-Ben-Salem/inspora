@@ -19,9 +19,11 @@ import {
 import {
   type LucideIcon,
   ArrowLeftRight,
+  Bookmark,
   Check,
   ChevronDown,
   Dices,
+  Download,
   Ellipsis,
   FlipHorizontal2,
   FlipVertical2,
@@ -61,21 +63,22 @@ import {
   sortEffects,
   stackEffect,
 } from "@/features/tools/backgrounds/mockup-state";
-import { Option, OptionGroup, Picker, usePhone, useWide } from "../picker";
+import { Group, Option, OptionGroup, Picker, Switcher, usePhone, useWide } from "../picker";
 import { ColourEditor } from "./colour-editor";
-import { ExportSheet } from "./export-sheet";
+import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportKinds, ExportMore, ExportOptions } from "./export-panel";
 import type { Original } from "@/features/tools/backgrounds/originals";
 import { Stage, Still, paletteThumb } from "./stage";
 import styles from "../tools.module.css";
 
-type Section = "presets" | "shape" | "colours" | "effects";
+type Section = "presets" | "shape" | "colours" | "effects" | "export";
 // The rail: one tab per part of the design; the panel beside it shows the chosen one. From 1200px the presets
-// have their own sidebar on the left, so the rail starts at Shape.
+// have their own sidebar on the left, so the rail starts at Shape. Export is the last tab, kept at the rail's foot.
 const SECTIONS: { id: Section; label: string; icon: LucideIcon }[] = [
   { id: "presets", label: "Presets", icon: LayoutGrid },
   { id: "shape", label: "Shape", icon: Shapes },
   { id: "colours", label: "Colours", icon: Palette },
   { id: "effects", label: "Effects", icon: WandSparkles },
+  { id: "export", label: "Export", icon: Download },
 ];
 // Effect previews all use one full-range, colourful sample so they're easy to compare (and drawn once).
 const EFFECT_SAMPLE = { ...presetDesign("night-drive"), effects: [] };
@@ -180,21 +183,72 @@ function scrollFade(node: HTMLElement | null) {
   };
 }
 
-/** Settings that belong together, under a small heading, on one soft grey card (as in iOS settings). */
-function Group({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
-  return (
-    <section className={styles.group}>
-      <div className={styles.sectionHead}>
-        <h3>{title}</h3>
-        {action}
-      </div>
-      <div className={styles.groupBody}>{children}</div>
-    </section>
-  );
+// Saved presets: the designs kept with the toolbar's Save, shown under the presets sidebar's "Saved" tab. The
+// mockup keeps them in this browser; the real tool keeps them in the Inspora account (ticket 09).
+type SavedPreset = { id: string; name: string; design: Design };
+const SAVED_KEY = "inspora.tools.backgrounds.saved";
+const NO_SAVED: SavedPreset[] = [];
+let savedCache: SavedPreset[] | undefined;
+const savedListeners = new Set<() => void>();
+const isSavedPreset = (item: unknown): item is SavedPreset => {
+  const p = item as SavedPreset | null;
+  return typeof p?.id === "string" && typeof p.name === "string" && typeof p.design?.look === "string" && Array.isArray(p.design.cols);
+};
+function readSaved(): SavedPreset[] {
+  if (savedCache) return savedCache;
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "[]");
+    savedCache = Array.isArray(raw) ? raw.filter(isSavedPreset).map((p) => ({ ...p, design: { ...presetDesign(p.design.presetSlug), ...p.design } })) : [];
+  } catch {
+    savedCache = [];
+  }
+  return savedCache;
+}
+function writeSaved(next: SavedPreset[]) {
+  savedCache = next;
+  try {
+    localStorage.setItem(SAVED_KEY, JSON.stringify(next));
+  } catch {
+    // Storage full or blocked: they stay for this visit.
+  }
+  savedListeners.forEach((notify) => notify());
+}
+function subscribeSaved(notify: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== SAVED_KEY) return;
+    savedCache = undefined;
+    notify();
+  };
+  savedListeners.add(notify);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    savedListeners.delete(notify);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+/** What makes two designs look the same (the frame is the working size, not part of the look). */
+const designKey = (d: Design) =>
+  JSON.stringify([d.presetSlug, d.look, d.cols, d.size, d.warp, d.speed, d.extra, d.effects.map((e) => [e.id, e.a, e.b, e.modes]), d.mirrorX, d.mirrorY, d.centre, d.seed, d.palette]);
+/** A saved design is named after its preset while it keeps the preset's shape, else after its shape: "Aurora", "Aurora 2". */
+function savedName(design: Design, saved: SavedPreset[]) {
+  const preset = HOUSE_PRESETS.find((p) => p.slug === design.presetSlug) ?? WORK_PRESETS.find((p) => p.slug === design.presetSlug);
+  const base = preset && preset.look === design.look ? preset.title : shapeName(design.look) || "Design";
+  const taken = new Set(saved.map((p) => p.name));
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
+  return name;
+}
+const newId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+/** After a saved preset goes or comes back: focus its tile (or a neighbour's) once drawn and on screen, else `fallback`. */
+function focusSaved(id: string | undefined, fallback: () => HTMLElement | null) {
+  requestAnimationFrame(() => {
+    const tile = id ? document.querySelector<HTMLElement>(`[data-saved-tile="${id}"]`) : null;
+    (tile?.offsetParent ? tile : fallback())?.focus();
+  });
 }
 
 /** The presets' search field; Escape clears it, and "/" anywhere else brings the focus here. */
-function SearchField({ value, onChange, inputRef }: { value: string; onChange: (value: string) => void; inputRef: RefObject<HTMLInputElement | null> }) {
+function SearchField({ value, onChange, inputRef, placeholder }: { value: string; onChange: (value: string) => void; inputRef: RefObject<HTMLInputElement | null>; placeholder: string }) {
   return (
     <div className={styles.search}>
       <Search size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -202,7 +256,7 @@ function SearchField({ value, onChange, inputRef }: { value: string; onChange: (
         ref={inputRef}
         type="search"
         value={value}
-        placeholder={`Search ${PRESET_COUNT} presets`}
+        placeholder={placeholder}
         aria-label="Search presets"
         aria-keyshortcuts="/"
         autoComplete="off"
@@ -283,6 +337,8 @@ function turnIcon(event: ReactMouseEvent<HTMLElement>, degrees: number) {
 
 /** A design being tried by hovering over a choice; clicking keeps it. */
 type Trial = { name: string; design: Design };
+/** A short message at the foot of the screen, sometimes with Undo. */
+type Toast = { text: string; undo?: () => void };
 
 export function BackgroundsMockup({ originals }: { originals: Record<string, Original> }) {
   const [history, dispatch] = useReducer(historyReducer, undefined, initialHistory);
@@ -295,6 +351,10 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const [chosen, setSection] = useState<Section | null>(null);
   // The rail's first tab until another is chosen (Shape once the presets have their own sidebar).
   const section: Section = chosen && tabs.some((s) => s.id === chosen) ? chosen : tabs[0].id;
+  // The rail's chip stays on the last part of the design you edited while Export is open (Export has its own chip).
+  const [lastEdited, setLastEdited] = useState<Section | null>(null);
+  const designTabs = tabs.filter((s) => s.id !== "export");
+  const chipTab = section !== "export" ? section : lastEdited && designTabs.some((s) => s.id === lastEdited) ? lastEdited : designTabs[0].id;
   const [panelOpen, setPanelOpen] = useState(true); // desktop: the active tab, clicked again, hides the panel
   const [libraryOpen, setLibraryOpen] = useState(true); // wide screens: the presets sidebar can be hidden too
   const [query, setQuery] = useState("");
@@ -306,12 +366,16 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const [fullscreen, setFullscreen] = useState(false);
   const [idle, setIdle] = useState(false); // full screen: the controls and pointer hide when the mouse rests
   const [trial, setTrial] = useState<Trial | null>(null);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [exportChoice, setExportChoice] = useState<ExportChoice>(EXPORT_DEFAULT);
+  const [presetsView, setPresetsView] = useState<"inspora" | "saved">("inspora");
+  const saved = useSyncExternalStore(subscribeSaved, readSaved, () => NO_SAVED);
   const [viewOriginal, setViewOriginal] = useState(false);
   const [activeColour, setActiveColour] = useState<number | null>(null);
   const [openEffect, setOpenEffect] = useState<string | null>(null);
   const [followPointer, setFollowPointer] = useState(() => typeof window !== "undefined" && localStorage.getItem("inspora.tools.followPointer") === "1");
-  const [toast, setToast] = useState<string | null>(null);
+  // The toast keeps its words while it fades out; `toastShown` says whether it's up.
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [toastShown, setToastShown] = useState(false);
   const [custom, setCustom] = useState({ w: "1600", h: "900" });
   const imageInput = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -319,6 +383,8 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const frameTrigger = useRef<HTMLButtonElement>(null);
   const shapeTrigger = useRef<HTMLButtonElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const toastRef = useRef<HTMLDivElement>(null);
   const trialTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -340,7 +406,11 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     endTrial();
     dispatch({ type });
   }, [endTrial]);
-  const say = useCallback((message: string) => setToast(message), []);
+  const showToast = useCallback((next: Toast) => {
+    setToast(next);
+    setToastShown(true);
+  }, []);
+  const say = useCallback((text: string) => showToast({ text }), [showToast]);
   const inert = useCallback((what: string) => say(`Mockup: ${what} isn't wired up yet.`), [say]);
   const closeFrame = useCallback(() => setFrameOpen(false), []);
   const closeShape = useCallback(() => {
@@ -350,10 +420,39 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const togglePlay = useCallback(() => setPlaying((choice) => !(choice ?? !window.matchMedia(REDUCED).matches)), []);
 
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 2600);
+    if (!toast || !toastShown) return;
+    // A toast you can undo from stays long enough to reach it.
+    const t = setTimeout(() => setToastShown(false), toast.undo ? 5000 : 2600);
     return () => clearTimeout(t);
-  }, [toast]);
+  }, [toast, toastShown]);
+
+  // Save keeps the design under the presets sidebar's "Saved" tab; the bookmark fills while what's on the stage is
+  // saved, and pressing it then takes it out again (with Undo), as saving a post does on Inspora.
+  const savedMatch = useMemo(() => {
+    const key = designKey(design);
+    return saved.find((p) => designKey(p.design) === key);
+  }, [design, saved]);
+  const saveDesign = useCallback(() => {
+    if (savedMatch) return say(`Already saved as “${savedMatch.name}”`);
+    const item: SavedPreset = { id: newId(), name: savedName(design, saved), design: { ...design } };
+    writeSaved([item, ...saved]);
+    say(`Saved as “${item.name}”`);
+  }, [design, saved, savedMatch, say]);
+  const removeSaved = useCallback((item: SavedPreset) => {
+    const index = saved.findIndex((p) => p.id === item.id);
+    writeSaved(saved.filter((p) => p.id !== item.id));
+    showToast({
+      text: `Removed “${item.name}”`,
+      undo: () => {
+        const fromToast = toastRef.current?.contains(document.activeElement) ?? false;
+        const now = readSaved().filter((p) => p.id !== item.id);
+        writeSaved([...now.slice(0, index), item, ...now.slice(index)]);
+        showToast({ text: `Restored “${item.name}”` });
+        // Undo goes with the toast, so its focus moves to the restored preset (or back to the bookmark).
+        if (fromToast) focusSaved(item.id, () => saveButton.current);
+      },
+    });
+  }, [saved, showToast]);
 
   // Full screen shows the stage alone; its controls fade when the mouse rests and come back when it moves.
   const wake = useCallback(() => {
@@ -397,16 +496,22 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     function onKey(event: KeyboardEvent) {
       if (event.defaultPrevented) return;
       const target = event.target as HTMLElement;
-      if (target.closest("input:not([type=range]), textarea, [contenteditable=true]")) return;
       const mod = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
+      // Saving works from anywhere on the page, so the browser's "Save page" never opens.
+      if (mod && !event.shiftKey && !event.altKey && key === "s") {
+        event.preventDefault();
+        saveDesign();
+        return;
+      }
+      if (target.closest("input:not([type=range]), textarea, [contenteditable=true]")) return;
       if (mod && key === "z") {
         event.preventDefault();
         step(event.shiftKey ? "redo" : "undo");
       } else if (mod && key === "y") {
         event.preventDefault();
         step("redo");
-      } else if (!mod && !event.altKey && !exportOpen) {
+      } else if (!mod && !event.altKey) {
         if (key === "r") shuffle();
         else if (key === "/" && searchRef.current?.offsetParent) {
           // "/" jumps to the presets search, while it's on screen.
@@ -424,7 +529,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [shuffle, exportOpen, step, toggleFullscreen, togglePlay]);
+  }, [shuffle, saveDesign, step, toggleFullscreen, togglePlay]);
 
   const credits = useMemo(() => creditsFor(design), [design]);
   const look = LOOKS.find((l) => l.id === design.look) ?? LOOKS[0];
@@ -465,11 +570,15 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
 
   const panelShown = phone || panelOpen;
   const hidePanel = () => setPanelOpen(false);
+  const openSection = (id: Section) => {
+    setSection(id);
+    if (id !== "export") setLastEdited(id);
+    setPanelOpen(true);
+  };
   const chooseSection = (id: Section) => {
     endTrial();
     if (!phone && id === section && panelOpen) return hidePanel();
-    setSection(id);
-    setPanelOpen(true);
+    openSection(id);
   };
   // Arrow keys move along the rail and show that part, as tabs do; Home and End jump to the ends.
   const moveTab = (event: ReactKeyboardEvent<HTMLElement>) => {
@@ -478,8 +587,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     if (!offset) return;
     event.preventDefault();
     const next = tabs[Math.max(0, Math.min(tabs.length - 1, index + offset))].id;
-    setSection(next);
-    setPanelOpen(true);
+    openSection(next);
     event.currentTarget.querySelector<HTMLElement>(`#tab-${next}`)?.focus();
   };
   // The presets sidebar folds away to give the picture more room; the toolbar's first button brings it back.
@@ -490,7 +598,13 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   };
   const showLibrary = () => {
     setLibraryOpen(true);
-    requestAnimationFrame(() => searchRef.current?.focus());
+    // The search, or the view tabs when there's nothing to search.
+    requestAnimationFrame(() => (searchRef.current ?? document.getElementById(`presets-view-${presetsView}`))?.focus());
+  };
+  const loadSaved = (item: SavedPreset) => {
+    edit({ ...item.design, frame: design.frame });
+    setViewOriginal(false);
+    setActiveColour(null);
   };
 
   // Shape previews show each shape at its defaults in its own colours (hovering tries it in yours).
@@ -510,6 +624,13 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     return { ...group, shown, tabStop: shown[firstFocusable(shown, (x) => x.slug === design.presetSlug)]?.slug };
   });
   const found = presetGroups.reduce((n, g) => n + g.shown.length, 0);
+  const savedShown = searching ? saved.filter((p) => words.every((w) => fold(`${p.name} ${shapeName(p.design.look)}`).includes(w))) : saved;
+  const noMatch = (what: string) => (
+    <div className={styles.empty}>
+      <p>No {what} match “{query.trim()}”.</p>
+      <button type="button" className={styles.textButton} onClick={() => { setQuery(""); searchRef.current?.focus(); }}>Clear search</button>
+    </div>
+  );
   const presetList = (
     <>
       {presetGroups.map((group) => (
@@ -531,16 +652,78 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
           ))}
         </OptionGroup>
       ))}
-      {searching && !found ? (
-        <div className={styles.empty}>
-          <p>No presets match “{query.trim()}”.</p>
-          <button type="button" className={styles.textButton} onClick={() => { setQuery(""); searchRef.current?.focus(); }}>Clear search</button>
-        </div>
-      ) : null}
-      <p className={styles.srOnly} aria-live="polite">{searching ? `${found} ${found === 1 ? "preset" : "presets"} found` : ""}</p>
+      {searching && !found ? noMatch("presets") : null}
     </>
   );
-  const searchField = <SearchField value={query} onChange={setQuery} inputRef={searchRef} />;
+  // Saved presets: newest first, tried by hovering and kept by clicking, like the others; × takes one out (with Undo).
+  const savedList = saved.length ? (
+    <>
+      <ul className={styles.savedGrid} aria-label="Saved presets" onPointerLeave={endTrial}>
+        {saved.map((item) => (
+          <li key={item.id} hidden={!savedShown.includes(item)}>
+            <button
+              type="button"
+              className={styles.savedTile}
+              data-saved-tile={item.id}
+              aria-current={item === savedMatch || undefined}
+              onClick={() => loadSaved(item)}
+              onPointerEnter={(event) => event.pointerType === "mouse" && tryOn(item.name, { ...item.design, frame: design.frame })}
+            >
+              <Still design={item.design} className={styles.tileThumb} width={160} height={112} />
+              <span className={styles.tileName}>{item.name}</span>
+            </button>
+            <button
+              type="button"
+              className={styles.savedRemove}
+              aria-label={`Remove ${item.name}`}
+              onClick={(event) => {
+                // The focus moves on to the preset that takes its place (or the one before, or the Saved tab).
+                const hadFocus = event.currentTarget === document.activeElement;
+                const at = savedShown.indexOf(item);
+                const next = savedShown[at + 1] ?? savedShown[at - 1];
+                removeSaved(item);
+                if (hadFocus) focusSaved(next?.id, () => document.getElementById("presets-view-saved"));
+              }}
+            >
+              <X size={12} strokeWidth={2.25} aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {searching && !savedShown.length ? noMatch("saved presets") : null}
+    </>
+  ) : (
+    <div className={styles.savedEmpty}>
+      <span className={styles.savedEmptyIcon}><Bookmark size={18} strokeWidth={1.75} aria-hidden="true" /></span>
+      <p><b>No saved presets yet</b>Designs you save with the bookmark in the toolbar show up here.</p>
+      <button type="button" className={styles.secondary} onClick={saveDesign}>Save this design</button>
+    </div>
+  );
+  // Inspora's presets or your saved ones, then the search, kept at the top while the presets scroll.
+  const presetsTop = (
+    <div className={styles.pinned}>
+      <Switcher
+        id="presets-view"
+        label="Presets to show"
+        value={presetsView}
+        onChange={(view) => { endTrial(); setPresetsView(view); }}
+        options={[{ value: "inspora", label: "Inspora" }, { value: "saved", label: "Saved", count: saved.length }]}
+      />
+      {presetsView === "inspora" || saved.length ? (
+        <SearchField value={query} onChange={setQuery} inputRef={searchRef} placeholder={presetsView === "saved" ? "Search saved presets" : `Search ${PRESET_COUNT} presets`} />
+      ) : null}
+    </div>
+  );
+  // Both views stay mounted, so switching between them doesn't draw every preview again.
+  const presetsBody = (
+    <>
+      <div id="presets-view-inspora-panel" role="tabpanel" aria-labelledby="presets-view-inspora" className={styles.view} hidden={presetsView !== "inspora"}>{presetList}</div>
+      <div id="presets-view-saved-panel" role="tabpanel" aria-labelledby="presets-view-saved" className={styles.view} hidden={presetsView !== "saved"}>{savedList}</div>
+      <p className={styles.srOnly} aria-live="polite">
+        {!searching ? "" : presetsView === "saved" ? `${savedShown.length} saved ${savedShown.length === 1 ? "preset" : "presets"} found` : `${found} ${found === 1 ? "preset" : "presets"} found`}
+      </p>
+    </>
+  );
 
   // The Shape tab starts with this menu of every shape; it stays put while the settings below it scroll.
   const shapeMenu = (
@@ -594,17 +777,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   );
 
   const body: Record<Section, ReactNode> = {
-    presets: (
-      <>
-        {phone ? (
-          <div className={styles.subhead}>
-            <span>Your designs</span>
-            <button type="button" className={styles.textButton} onClick={() => say("Mockup: saving to your Inspora account comes later.")}>Save this design</button>
-          </div>
-        ) : null}
-        {presetList}
-      </>
-    ),
+    presets: presetsBody,
     shape: (
       <>
         {look.cols && look.cols.join() !== design.cols.join() ? (
@@ -755,7 +928,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
                         {effect.modes.map((mode, m) => (
                           <div key={mode.label} className={styles.field}>
                             <span className={styles.fieldLabel}>{mode.label}</span>
-                            <div className={styles.segmented} role="radiogroup" aria-label={mode.label}>
+                            <div className={styles.segmented} role="radiogroup" aria-label={mode.label} data-count={mode.options.length}>
                               {mode.options.map((option, o) => (
                                 <button key={option} type="button" role="radio" aria-checked={stacked.modes[m] === o} onClick={() => setEffect(stacked.id, { modes: stacked.modes.map((v, k) => (k === m ? o : v)) })}>{option}</button>
                               ))}
@@ -795,6 +968,13 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
         <p className={styles.note}>Previews share one sample so they’re easy to compare. The mockup draws simple stand-ins.</p>
       </>
     ),
+    export: (
+      <>
+        <ExportOptions design={design} credits={creditLine} choice={exportChoice} onChange={setExportChoice} />
+        {/* Phones pin only the main action, so the short panel keeps room for the choices; the rest follow them. */}
+        {phone ? <ExportMore choice={exportChoice} onInert={inert} /> : null}
+      </>
+    ),
   };
 
   const pickFrame = (frame: Frame) => {
@@ -808,7 +988,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
       <span className={styles.frameText}>{name}<small>{use}</small></span>
     </button>
   );
-  const keys = apple ? { undo: "⌘Z", redo: "⇧⌘Z" } : { undo: "Ctrl+Z", redo: "Ctrl+Shift+Z" };
+  const keys = apple ? { undo: "⌘Z", redo: "⇧⌘Z", save: "⌘S" } : { undo: "Ctrl+Z", redo: "Ctrl+Shift+Z", save: "Ctrl+S" };
 
   return (
     <div
@@ -817,6 +997,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
       data-wide={wide || undefined}
       data-library-hidden={(wide && !libraryOpen) || undefined}
       data-panel-hidden={!panelShown || undefined}
+      data-exporting={section === "export" || undefined}
     >
       <h1 className={styles.srOnly}>Moving Backgrounds</h1>
 
@@ -828,23 +1009,28 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
               <PanelLeftClose size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </div>
-          <div className={styles.pinned}>{searchField}</div>
+          {presetsTop}
           <div ref={scrollFade} className={styles.sections}>
-            <div className={styles.sectionBody}>{presetList}</div>
+            <div className={styles.sectionBody}>{presetsBody}</div>
           </div>
         </aside>
       ) : null}
 
+      {/* The picture's toolbar: history on the left, the frame in the middle, quick changes and Save on the right. */}
       <div className={styles.toolbar} role="toolbar" aria-label="Design">
-        {wide && !libraryOpen ? (
-          <>
-            <button ref={libraryTrigger} type="button" className={styles.toolButton} data-icon aria-label="Show presets" aria-controls="presets" aria-expanded={false} data-tip="Show presets" onClick={showLibrary}>
-              <PanelLeftOpen size={16} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-            <span className={styles.divider} aria-hidden="true" />
-          </>
-        ) : null}
-        <div className={styles.anchor}>
+        <div className={styles.toolGroup}>
+          {wide && !libraryOpen ? (
+            <>
+              <button ref={libraryTrigger} type="button" className={styles.toolButton} data-icon aria-label="Show presets" aria-controls="presets" aria-expanded={false} data-tip="Show presets" data-tip-side="bottom-start" onClick={showLibrary}>
+                <PanelLeftOpen size={16} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+              <span className={styles.divider} aria-hidden="true" />
+            </>
+          ) : null}
+          <button type="button" className={styles.toolButton} data-icon aria-label="Undo" aria-keyshortcuts={apple ? "Meta+Z" : "Control+Z"} data-tip={`Undo · ${keys.undo}`} data-tip-side="bottom-start" disabled={!history.past.length && !history.draftBase} onClick={() => step("undo")}><Undo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+          <button type="button" className={styles.toolButton} data-icon aria-label="Redo" aria-keyshortcuts={apple ? "Shift+Meta+Z" : "Control+Shift+Z"} data-tip={`Redo · ${keys.redo}`} data-tip-side="bottom-start" disabled={!history.future.length} onClick={() => step("redo")}><Redo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+        </div>
+        <div className={styles.toolMiddle}>
           <button ref={frameTrigger} type="button" className={styles.toolButton} aria-haspopup="dialog" aria-expanded={frameOpen} aria-label={`Frame: ${frameName(design.frame)}`} onClick={() => setFrameOpen(!frameOpen)}>
             <span className={styles.glyphBox}><FrameGlyph frame={design.frame} /></span>{frameName(design.frame)}<ChevronDown size={14} aria-hidden="true" />
           </button>
@@ -868,15 +1054,25 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
             </div>
           </Picker>
         </div>
-        <span className={styles.divider} aria-hidden="true" />
-        <button type="button" className={styles.toolButton} data-icon aria-label="Undo" data-tip={`Undo · ${keys.undo}`} disabled={!history.past.length && !history.draftBase} onClick={() => step("undo")}><Undo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
-        <button type="button" className={styles.toolButton} data-icon aria-label="Redo" data-tip={`Redo · ${keys.redo}`} disabled={!history.future.length} onClick={() => step("redo")}><Redo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
-        <span className={styles.divider} aria-hidden="true" />
-        <button type="button" className={styles.toolButton} data-label-on-desktop aria-label="Remix: a new shape, colours and effects" data-tip="New shape, colours and effects" onClick={(e) => { turnIcon(e, 144); edit(remixDesign(design)); setActiveColour(null); }}><Sparkles size={16} strokeWidth={1.75} aria-hidden="true" /><span>Remix</span></button>
-        <button type="button" className={styles.toolButton} data-label-on-desktop aria-label="Shuffle colours (R)" data-tip="New colours · R" onClick={(e) => { turnIcon(e, 180); shuffle(); }}><Shuffle size={16} strokeWidth={1.75} aria-hidden="true" /><span>Shuffle</span></button>
-        <span className={styles.spacer} />
-        {!phone ? <button type="button" className={styles.textButton} data-save onClick={() => say("Mockup: saving to your Inspora account comes later.")}>Save</button> : null}
-        <button type="button" className={styles.primary} onClick={() => setExportOpen(true)}>Export</button>
+        <div className={styles.toolGroup} data-end>
+          <button type="button" className={styles.toolButton} data-icon aria-label="Remix: a new shape, colours and effects" data-tip="Remix: a new shape, colours and effects" data-tip-side="bottom-end" onClick={(e) => { turnIcon(e, 144); edit(remixDesign(design)); setActiveColour(null); }}><Sparkles size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+          <button type="button" className={styles.toolButton} data-icon aria-label="Shuffle colours" aria-keyshortcuts="R" data-tip="Shuffle colours · R" data-tip-side="bottom-end" onClick={(e) => { turnIcon(e, 180); shuffle(); }}><Shuffle size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+          <button
+            ref={saveButton}
+            type="button"
+            className={styles.toolButton}
+            data-icon
+            data-save
+            aria-label="Save this design"
+            aria-pressed={Boolean(savedMatch)}
+            aria-keyshortcuts={apple ? "Meta+S" : "Control+S"}
+            data-tip={savedMatch ? `Saved as “${savedMatch.name}” · click to remove` : `Save · ${keys.save}`}
+            data-tip-side="bottom-end"
+            onClick={() => (savedMatch ? removeSaved(savedMatch) : saveDesign())}
+          >
+            <Bookmark size={16} strokeWidth={1.75} fill={savedMatch ? "currentColor" : "none"} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <div className={styles.work}>
@@ -949,7 +1145,8 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
         role="tablist"
         aria-label="Edit the background"
         aria-orientation={phone ? "horizontal" : "vertical"}
-        style={{ ["--tab" as string]: tabs.findIndex((s) => s.id === section) } as CSSProperties}
+        data-on-export={section === "export" || undefined}
+        style={{ ["--tab" as string]: designTabs.findIndex((s) => s.id === chipTab) } as CSSProperties}
         onKeyDown={moveTab}
       >
         {tabs.map(({ id, label, icon: Icon }) => (
@@ -958,6 +1155,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
             id={`tab-${id}`}
             type="button"
             role="tab"
+            data-export={id === "export" || undefined}
             aria-selected={section === id}
             aria-expanded={phone ? undefined : section === id && panelShown}
             aria-controls="edit-panel"
@@ -979,15 +1177,31 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
             </button>
           ) : null}
         </div>
-        {section === "presets" ? <div className={styles.pinned}>{searchField}</div> : null}
+        {section === "presets" ? presetsTop : null}
         {section === "shape" ? shapeMenu : null}
+        {section === "export" ? (
+          <div className={styles.pinned}>
+            <ExportKinds value={exportChoice.kind} onChange={(kind) => setExportChoice({ ...exportChoice, kind })} />
+          </div>
+        ) : null}
         <div ref={scrollFade} className={styles.sections}>
-          <div key={section} className={styles.sectionBody}>{body[section]}</div>
+          {section === "export" ? (
+            <div key={`export-${exportChoice.kind}`} id={`export-kind-${exportChoice.kind}-panel`} role="tabpanel" aria-labelledby={`export-kind-${exportChoice.kind}`} className={styles.sectionBody}>
+              {body.export}
+            </div>
+          ) : (
+            <div key={section} className={styles.sectionBody}>{body[section]}</div>
+          )}
         </div>
+        {section === "export" ? <ExportActions design={design} choice={exportChoice} onInert={inert} more={!phone} /> : null}
       </section>
 
-      <ExportSheet open={exportOpen} onClose={() => setExportOpen(false)} design={design} credits={creditLine} onInert={inert} />
-      <div className={styles.toast} role="status" aria-live="polite" data-show={toast ? true : undefined}>{toast}</div>
+      {/* The toast is announced from here; the pill below keeps its words while it fades out, and can't be reached once gone. */}
+      <p className={styles.srOnly} role="status">{toastShown ? toast?.text : ""}</p>
+      <div ref={toastRef} className={styles.toast} data-show={toastShown || undefined} inert={!toastShown}>
+        <span aria-hidden="true">{toast?.text}</span>
+        {toast?.undo ? <button type="button" onClick={toast.undo}>Undo</button> : null}
+      </div>
     </div>
   );
 }

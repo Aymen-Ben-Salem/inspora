@@ -6,18 +6,28 @@ import { BottomSheet } from "@/components/bottom-sheet";
 import styles from "./tools.module.css";
 
 const PHONE = "(max-width: 767px)";
+const WIDE = "(min-width: 1200px)";
 
-/** True on phone-sized screens, where pickers become bottom sheets. Server render assumes desktop. */
-export function usePhone() {
+function useMedia(media: string, onServer: boolean) {
   return useSyncExternalStore(
     (notify) => {
-      const query = window.matchMedia(PHONE);
+      const query = window.matchMedia(media);
       query.addEventListener("change", notify);
       return () => query.removeEventListener("change", notify);
     },
-    () => window.matchMedia(PHONE).matches,
-    () => false,
+    () => window.matchMedia(media).matches,
+    () => onServer,
   );
+}
+
+/** True on phone-sized screens, where pickers become bottom sheets. Server render assumes desktop. */
+export function usePhone() {
+  return useMedia(PHONE, false);
+}
+
+/** True on screens wide enough for the presets to have their own sidebar. Server render assumes a wide desktop. */
+export function useWide() {
+  return useMedia(WIDE, true);
 }
 
 /**
@@ -108,7 +118,7 @@ export function Picker({
 
 /** Arrow keys move between options in a wrapping grid: left/right by one, up/down to the nearest option in the next row. */
 function moveFocus(event: KeyboardEvent<HTMLElement>) {
-  const options = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]')];
+  const options = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]:not([hidden])')];
   const index = options.indexOf(document.activeElement as HTMLElement);
   if (index < 0) return;
   const current = options[index];
@@ -137,30 +147,36 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 /**
  * A named grid of options. With `count`, the name becomes a button that folds the group away. With
  * `onPreviewEnd`, options can be tried by hovering (see `Option`), and leaving the grid ends the try.
+ * `forceOpen` shows the options whatever the fold (search results), and `hidden` hides the whole group.
  */
 export function OptionGroup({
   label,
   multiple,
   columns = "tiles",
   count,
+  forceOpen,
+  hidden,
   onPreviewEnd,
   children,
 }: {
   label: string;
   multiple?: boolean;
-  columns?: "tiles" | "compact" | "small" | "palettes" | "names" | "list" | "menu";
+  columns?: "tiles" | "small" | "palettes" | "names" | "list" | "menu";
   count?: number;
+  forceOpen?: boolean;
+  hidden?: boolean;
   onPreviewEnd?: () => void;
   children: ReactNode;
 }) {
   const id = useId();
-  const [open, setOpen] = useState(true);
+  const [folded, setFolded] = useState(false);
   const foldable = count !== undefined;
+  const open = forceOpen || !folded;
   return (
-    <section className={styles.optionGroup} data-foldable={foldable || undefined}>
+    <section className={styles.optionGroup} data-foldable={foldable || undefined} hidden={hidden}>
       {foldable ? (
         <h3>
-          <button type="button" id={id} aria-expanded={open} aria-controls={`${id}-options`} onClick={() => setOpen(!open)}>
+          <button type="button" id={id} aria-expanded={open} aria-controls={`${id}-options`} disabled={forceOpen} onClick={() => setFolded(!folded)}>
             <ChevronDown size={14} aria-hidden="true" />
             <span>{label}</span>
             <span className={styles.count}>{count}</span>
@@ -178,13 +194,17 @@ export function OptionGroup({
   );
 }
 
-/** One choice in an `OptionGroup`. `onPreview` runs when a mouse comes over it (never on touch), to try it before choosing. */
-export function Option({ selected, focusable, onSelect, onPreview, children, label }: { selected: boolean; focusable: boolean; onSelect: () => void; onPreview?: () => void; children: ReactNode; label?: string }) {
+/**
+ * One choice in an `OptionGroup`. `onPreview` runs when a mouse comes over it (never on touch), to try it before
+ * choosing. A `hidden` option (filtered out by a search) stays mounted, so its preview isn't drawn again.
+ */
+export function Option({ selected, focusable, hidden, onSelect, onPreview, children, label }: { selected: boolean; focusable: boolean; hidden?: boolean; onSelect: () => void; onPreview?: () => void; children: ReactNode; label?: string }) {
   return (
     <div
       role="option"
       aria-selected={selected}
       aria-label={label}
+      hidden={hidden}
       tabIndex={focusable ? 0 : -1}
       className={styles.option}
       onClick={onSelect}

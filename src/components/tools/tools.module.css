@@ -1,4 +1,4 @@
-/* Tools: one calm panel, small controls, Inspora tokens (--ink, --muted, --line, --surface, 6px radius, Inter). */
+/* Tools: calm white cards on a soft grey desk, small controls, Inspora tokens (--ink, --muted, --surface, Inter). */
 
 .page, .indexPage {
   --tools-pad: clamp(16px, min(3.125vw, 4.394531dvh), 45px);
@@ -24,88 +24,113 @@
 }
 
 /* ---------- editor grid ---------- */
-/* Full width: a rail of tabs stuck to the left edge, the panel for the chosen tab, then the stage, which ends
-   under the navbar's last button. */
+/* Under the navbar, white cards on a soft grey desk, 8px apart and 8px from the screen's edges: from 1200px the
+   presets on the left; the picture in the middle with its toolbar above it; on the right the rail of tabs, then
+   the panel for the chosen tab. Below 1200px the presets move back into the rail. Both sides can be hidden. */
 .editor {
+  --gutter: 8px;
+  --library: 272px;
   --rail: 64px;
-  --rail-gap: 16px;
-  --panel: 256px;
-  --gap: 24px;
+  --panel: 272px;
+  --desk: #f2f2f2;
+  --card: #fff;
+  --well: #f5f5f5;
+  --chip: #ececec;
   --hairline: #ebebeb;
+  --r-card: 14px;
+  --r-group: 12px;
+  --r-control: 9px;
+  --r-tile: 8px;
   position: relative;
   display: grid;
   flex: 1;
   min-height: 0;
-  grid-template-columns: var(--rail) var(--rail-gap) var(--panel) var(--gap) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) var(--rail) var(--panel);
   grid-template-rows: auto minmax(0, 1fr);
-  grid-template-areas: "rail . panel . toolbar" "rail . panel . work";
+  grid-template-areas: "toolbar rail panel" "work rail panel";
+  gap: var(--gutter);
   width: 100%;
-  padding: 0 var(--tools-pad) 16px 0;
+  padding: var(--gutter);
   font-size: 13px;
   color: var(--ink);
+  background: var(--desk);
 }
 
 .editor[data-panel-hidden] {
-  grid-template-columns: var(--rail) var(--gap) minmax(0, 1fr);
-  grid-template-areas: "rail . toolbar" "rail . work";
+  grid-template-columns: minmax(0, 1fr) var(--rail);
+  grid-template-areas: "toolbar rail" "work rail";
 }
 
-@media (max-width: 1023px) {
-  .editor { --panel: 240px; --gap: 16px; }
+@media (min-width: 1200px) {
+  .editor[data-wide]:not([data-library-hidden]) {
+    grid-template-columns: var(--library) minmax(0, 1fr) var(--rail) var(--panel);
+    grid-template-areas: "library toolbar rail panel" "library work rail panel";
+  }
+  .editor[data-wide]:not([data-library-hidden])[data-panel-hidden] {
+    grid-template-columns: var(--library) minmax(0, 1fr) var(--rail);
+    grid-template-areas: "library toolbar rail" "library work rail";
+  }
+}
+
+.library, .toolbar, .rail, .panel { background: var(--card); border-radius: var(--r-card); }
+@supports (corner-shape: superellipse(1.5)) {
+  .library, .toolbar, .rail, .panel { border-radius: 18px; corner-shape: superellipse(1.5); }
 }
 
 /* ---------- rail ---------- */
-/* The page's own white, from the navbar to the bottom of the screen (past the editor's bottom padding), with
-   a hairline before the panel. */
+/* Each tab is an 18px icon in a 38×34 spot with its name 5px under it, 48×68 in all, 6px apart. */
 .rail {
   position: relative;
   grid-area: rail;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-bottom: -16px;
-  padding: 8px 6px;
-  border-right: 1px solid var(--hairline);
+  align-items: center;
+  gap: 6px;
+  padding: 12px 0;
 }
-/* The chosen tab's chip glides to the next tab (each tab is 58px, plus the 4px gap). */
+/* The chosen tab's chip glides behind its icon to the next tab (74px on, a tab and its gap). */
 .rail::before {
   content: "";
   position: absolute;
-  top: 8px;
-  left: 6px;
-  right: 6px;
-  height: 58px;
-  background: #f2f2f2;
-  border-radius: 8px;
-  transform: translateY(calc(var(--tab, 0) * 62px));
+  top: 20px;
+  left: calc(50% - 19px);
+  width: 38px;
+  height: 34px;
+  background: var(--chip);
+  border-radius: 10px;
+  transform: translateY(calc(var(--tab, 0) * 74px));
   transition: transform 380ms cubic-bezier(0.32, 0.72, 0, 1), opacity 160ms ease;
+}
+@supports (corner-shape: superellipse(1.5)) {
+  .rail::before { border-radius: 13px; corner-shape: superellipse(1.5); }
 }
 .editor[data-panel-hidden] .rail::before { opacity: 0; }
 .rail button {
   position: relative;
   z-index: 1;
   display: flex;
+  flex: none;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  width: 100%;
-  height: 58px;
-  padding: 0;
+  gap: 5px;
+  width: 48px;
+  height: 68px;
+  padding: 8px 0 6px;
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 10.5px;
+  line-height: 15px;
   background: transparent;
-  border-radius: 8px;
+  border-radius: 12px;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: color 120ms ease, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.rail button:hover { color: var(--ink); background: var(--surface); }
-.rail button[aria-selected="true"], .rail button[aria-selected="true"]:hover { color: var(--ink); background: transparent; }
+.railIcon { display: grid; flex: none; place-items: center; width: 38px; height: 34px; }
+.rail button:hover, .rail button[aria-selected="true"] { color: var(--ink); }
 .rail button:active { transform: scale(0.94); }
-.rail button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.rail button:focus-visible { outline: 2px solid var(--ink); outline-offset: 0; }
 
 /* ---------- top row ---------- */
+/* The picture's toolbar, a white bar the height of the panels' headers. It names its tools while there's room. */
 .toolbar {
   position: relative;
   z-index: 5;
@@ -114,7 +139,9 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
-  padding: 8px 0;
+  height: 48px;
+  padding: 0 8px;
+  container-type: inline-size;
 }
 
 .toolButton {
@@ -128,11 +155,19 @@
   font-weight: 500;
   white-space: nowrap;
   background: transparent;
+  border-radius: var(--r-control);
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
 .toolButton[data-icon] { width: 32px; padding: 0; justify-content: center; }
-.toolButton:hover:not(:disabled), .toolButton[aria-expanded="true"] { background: var(--surface); }
+.toolButton:hover:not(:disabled), .toolButton[aria-expanded="true"] { background: var(--well); }
+@container (max-width: 560px) {
+  .toolButton[data-label-on-desktop] { width: 32px; padding: 0; justify-content: center; }
+  .toolButton[data-label-on-desktop] span { display: none; }
+}
+@container (max-width: 440px) {
+  .toolbar [data-save] { display: none; }
+}
 .toolButton:disabled { color: #c4c4c4; cursor: default; }
 .toolButton:focus-visible, .iconButton:focus-visible, .textButton:focus-visible, .primary:focus-visible,
 .option:focus-visible, .swatch:focus-visible, .segmented button:focus-visible,
@@ -170,6 +205,7 @@
   font-size: 13px;
   font-weight: 500;
   background: var(--ink);
+  border-radius: var(--r-control);
   cursor: pointer;
   transition: background-color 120ms ease;
 }
@@ -186,10 +222,11 @@
   font-size: 13px;
   font-weight: 500;
   background: transparent;
+  border-radius: 8px;
   cursor: pointer;
   text-decoration: none;
 }
-.textButton:hover:not(:disabled) { background: var(--surface); }
+.textButton:hover:not(:disabled) { background: var(--well); }
 .textButton:disabled { color: #c4c4c4; cursor: default; }
 .textButton kbd {
   padding: 0 4px;
@@ -209,10 +246,11 @@
   height: 28px;
   color: var(--muted);
   background: transparent;
+  border-radius: 8px;
   cursor: pointer;
 }
-.iconButton:hover:not(:disabled) { color: var(--ink); background: var(--surface); }
-.iconButton[aria-pressed="true"], .iconButton[aria-expanded="true"] { color: var(--ink); background: var(--surface); }
+.iconButton:hover:not(:disabled) { color: var(--ink); background: var(--well); }
+.iconButton[aria-pressed="true"], .iconButton[aria-expanded="true"] { color: var(--ink); background: var(--well); }
 .iconButton:disabled { color: #d4d4d4; cursor: default; }
 
 .link { padding: 0; color: var(--ink); font: inherit; text-decoration: underline; text-underline-offset: 2px; background: none; cursor: pointer; }
@@ -228,14 +266,14 @@
 
 .stageWrap { position: relative; flex: 1; min-height: 0; }
 
+/* The picture sits on the desk itself: filling the space between the cards, or framed in the middle of it. */
 .stageArea {
   container-type: size;
   display: grid;
   place-items: center;
   width: 100%;
   height: 100%;
-  border-radius: var(--radius-surface);
-  background: var(--surface);
+  border-radius: var(--r-card);
 }
 
 /* Width and height are both set (not an aspect ratio) so a new frame can animate the picture's size. */
@@ -244,7 +282,8 @@
   width: min(100cqw, calc(100cqh * var(--ratio)));
   height: min(100cqh, calc(100cqw / var(--ratio)));
   overflow: hidden;
-  border-radius: var(--radius-surface);
+  border-radius: var(--r-card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 8px 28px rgb(0 0 0 / 0.06);
   touch-action: none;
   cursor: crosshair;
   transition: width 460ms cubic-bezier(0.32, 0.72, 0, 1), height 460ms cubic-bezier(0.32, 0.72, 0, 1);
@@ -324,7 +363,7 @@
 
 /* Full screen: the picture alone on black; the controls rest out of sight until the mouse moves. */
 .stageWrap:fullscreen { background: #000; }
-.stageWrap:fullscreen .stageArea, .stageWrap:fullscreen .stageBox { border-radius: 0; background: #000; }
+.stageWrap:fullscreen .stageArea, .stageWrap:fullscreen .stageBox { border-radius: 0; background: #000; box-shadow: none; }
 .stageWrap:fullscreen .stageBox { cursor: default; pointer-events: none; }
 .stageWrap:fullscreen .centreHandle { display: none; }
 .stageWrap:fullscreen .stageControls { right: 20px; bottom: 20px; background: rgb(24 24 24 / 0.56); border-color: rgb(255 255 255 / 0.12); box-shadow: 0 8px 28px rgb(0 0 0 / 0.3); }
@@ -386,7 +425,7 @@
   inset: 0;
   z-index: 3;
   overflow: hidden;
-  border-radius: var(--radius-surface);
+  border-radius: var(--r-card);
 }
 .originalMedia { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .originalCredit {
@@ -475,27 +514,30 @@
 .mockDesk div { display: flex; gap: 14px; padding: 4px 12px; font-size: 11px; background: rgb(255 255 255 / 0.18); backdrop-filter: blur(12px); }
 .mockDesk i { position: absolute; left: 50%; bottom: 3%; width: 42%; height: 7%; transform: translateX(-50%); border-radius: 12px; background: rgb(255 255 255 / 0.28); backdrop-filter: blur(12px); }
 
-/* ---------- panel ---------- */
-.panel {
-  grid-area: panel;
+/* ---------- panels: the presets on the left, the chosen tab's settings on the right ---------- */
+.panel, .library {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
-  padding-top: 8px;
 }
-
+.panel { grid-area: panel; }
 .panel[hidden] { display: none; }
+/* The presets get their own sidebar from 1200px (below that they're a tab of the rail). */
+.library { grid-area: library; display: none; }
+@media (min-width: 1200px) { .library { display: flex; } }
+.library[hidden] { display: none; }
 
 .panelHead {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--hairline);
+  height: 48px;
+  padding: 0 10px 0 16px;
 }
-.panelTitle { display: flex; align-items: center; height: 32px; margin: 0; font-size: 15px; font-weight: 500; }
-.panelHead .iconButton { margin-right: -4px; }
+.panelTitle { margin: 0; font-size: 14px; font-weight: 500; letter-spacing: -0.01em; }
 .toolbar [data-save] { margin: 0 4px 0 0; }
 
 .sections {
@@ -503,10 +545,9 @@
   --fade-bottom: 0px;
   flex: 1;
   min-height: 0;
-  /* A scroll box clips at its edges, so a 6px gutter on each side (cancelled by the margin, so nothing
-     moves) leaves room for the selected-tile and focus rings, which sit 4px outside what they mark. */
-  margin-inline: -6px;
-  padding-inline: 6px;
+  /* 12px each side holds the content off the card's edge and leaves room for the selected-tile and focus
+     rings, which sit 4px outside what they mark (a scroll box clips at its edges). */
+  padding-inline: 12px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -514,36 +555,76 @@
   mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
 }
 .sections::-webkit-scrollbar { display: none; }
-.sections[data-more-above] { --fade-top: 28px; }
+.sections[data-more-above] { --fade-top: 24px; }
 .sections[data-more-below] { --fade-bottom: 48px; }
 
-.sectionBody { display: flex; flex-direction: column; gap: 12px; padding: 14px 2px 20px; animation: section-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.sectionBody { display: flex; flex-direction: column; gap: 18px; padding: 6px 0 16px; animation: section-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 @keyframes section-in { from { opacity: 0; transform: translateY(6px); } }
 
-/* Each part's panel: what the design has now on top, then everything to choose from. */
-.rule { width: 100%; height: 0; margin: 2px 0; border: 0; border-top: 1px solid var(--hairline); }
-.sectionHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
+/* Settings that belong together: a small heading (with its action on the right), then a soft grey card. */
+.group { display: flex; flex-direction: column; gap: 6px; }
+.groupBody { display: flex; flex-direction: column; gap: 12px; padding: 12px; background: var(--well); border-radius: var(--r-group); }
+.groupRule { width: 100%; height: 0; margin: 0; border: 0; border-top: 1px solid var(--hairline); }
+.sectionHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; padding-left: 2px; }
 .sectionHead h3 { margin: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
 .headAction {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 26px;
-  margin-right: -8px;
+  margin-right: -4px;
   padding: 0 8px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
   background: transparent;
-  border-radius: var(--radius-surface);
+  border-radius: 8px;
   cursor: pointer;
 }
-.headAction:hover:not(:disabled) { color: var(--ink); background: var(--surface); }
+.headAction:hover:not(:disabled) { color: var(--ink); background: var(--well); }
 .headAction:disabled { color: #c4c4c4; cursor: default; }
 
-/* The shape menu's button: the shape now (a still of your design), its name and what it is. It stays at the
-   top of the Shape tab while the settings under it scroll. */
-.pinned { position: relative; z-index: 6; padding-top: 12px; }
+/* Kept at the top of a panel while what's under it scrolls: the presets' search, the Shape tab's shape menu. */
+.pinned { position: relative; z-index: 6; flex: none; padding: 0 12px 8px; }
+
+/* The presets' search: a soft grey field; focus gives it an ink ring. */
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 5px 0 11px;
+  color: var(--muted);
+  background: var(--well);
+  border-radius: 10px;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+.search:focus-within { background: #fff; box-shadow: inset 0 0 0 1.5px var(--ink); }
+.search > svg { flex: none; }
+.search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  appearance: none;
+}
+.search input::placeholder { color: var(--muted); opacity: 1; }
+.search input::-webkit-search-cancel-button, .search input::-webkit-search-decoration { appearance: none; }
+.search button { display: grid; flex: none; place-items: center; width: 26px; height: 26px; padding: 0; color: var(--muted); background: transparent; border-radius: 50%; cursor: pointer; }
+.search button:hover { color: var(--ink); background: rgb(0 0 0 / 0.06); }
+.search button:focus-visible { outline: 2px solid var(--ink); outline-offset: 0; }
+.empty { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 4px 2px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.empty p { margin: 0; }
+.empty .textButton { margin-left: -8px; }
+
+/* The shape menu's button: the shape now (a still of your design), its name and what it is. */
 .shapeSelect {
   display: grid;
   grid-template-columns: 48px minmax(0, 1fr) 16px;
@@ -554,27 +635,27 @@
   padding: 0 12px 0 6px;
   color: var(--ink);
   text-align: left;
-  background: #fff;
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
+  background: var(--well);
+  border: 0;
+  border-radius: var(--r-group);
   cursor: pointer;
 }
-.shapeSelect:hover { background: var(--surface); border-color: #e0e0e0; }
-.shapeSelect[aria-expanded="true"] { border-color: var(--ink); }
+.shapeSelect:hover { background: #efefef; }
+.shapeSelect[aria-expanded="true"] { background: #fff; box-shadow: inset 0 0 0 1.5px var(--ink); }
 .shapeSelect > svg { color: var(--muted); transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .shapeSelect[aria-expanded="true"] > svg { transform: rotate(180deg); }
-.shapeSelectThumb { display: block; width: 48px; height: 36px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
+.shapeSelectThumb { display: block; width: 48px; height: 36px; border-radius: 6px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
 .shapeSelectText { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .shapeSelectText b { font-size: 13px; font-weight: 500; }
 .shapeSelectText span { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 
-.subhead { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; color: var(--muted); font-size: 12px; }
+.subhead { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 12px; }
 .subhead .textButton { margin: 0 -6px 0 0; }
 .note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .note a { color: var(--ink); }
 .inline { display: inline-flex; align-items: center; gap: 6px; }
 
-.offer { display: flex; align-items: center; gap: 8px; padding: 6px 0 6px 10px; background: var(--surface); border-radius: var(--radius-surface); }
+.offer { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: var(--well); border-radius: var(--r-group); }
 .offer > span:nth-child(2) { margin-right: auto; color: var(--muted); }
 .offer .textButton { margin: 0; }
 
@@ -607,10 +688,11 @@
 .addSwatch { display: grid; place-items: center; color: var(--muted); background: transparent; box-shadow: inset 0 0 0 1px var(--hairline); }
 .addSwatch:hover { color: var(--ink); background: var(--surface); }
 
-.actionRow { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-left: 8px; }
+.actionRow { display: flex; flex-wrap: wrap; gap: 2px 14px; padding-left: 8px; }
+.actionRow .textButton:hover:not(:disabled) { background: rgb(0 0 0 / 0.05); }
 
-.colourEditor { display: flex; flex-direction: column; gap: 10px; padding: 10px; background: var(--surface); border-radius: var(--radius-surface); }
-.svSquare { position: relative; height: 120px; border-radius: var(--radius-surface); touch-action: none; cursor: crosshair; }
+.colourEditor { display: flex; flex-direction: column; gap: 10px; padding: 10px; background: #fff; border-radius: 10px; }
+.svSquare { position: relative; height: 120px; border-radius: 8px; touch-action: none; cursor: crosshair; }
 .svSquare i { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.3); pointer-events: none; }
 .svSquare:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .hue { width: 100%; height: 12px; margin: 0; appearance: none; border-radius: 6px; background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); cursor: pointer; }
@@ -629,12 +711,13 @@
   font-variant-numeric: tabular-nums;
   background: #fff;
   border: 1px solid var(--hairline);
+  border-radius: 8px;
 }
 .hexField:focus, .numberField:focus, .customSize input:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
 .numberField { width: 64px; }
 
 /* sliders: the track fills in ink up to a white thumb that lifts while it's held */
-.slider { display: grid; grid-template-columns: 64px minmax(0, 1fr) 34px; align-items: center; gap: 10px; }
+.slider { display: grid; grid-template-columns: 56px minmax(0, 1fr) 32px; align-items: center; gap: 8px; }
 .sliderLabel { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .slider output { color: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 .slider input {
@@ -646,8 +729,8 @@
   background: transparent;
   cursor: pointer;
 }
-.slider input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--ink) var(--fill), #e8e8e8 var(--fill)); }
-.slider input::-moz-range-track { height: 4px; border-radius: 2px; background: #e8e8e8; }
+.slider input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--ink) var(--fill), #e2e2e2 var(--fill)); }
+.slider input::-moz-range-track { height: 4px; border-radius: 2px; background: #e2e2e2; }
 .slider input::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--ink); }
 .slider input::-webkit-slider-thumb {
   width: 18px;
@@ -685,7 +768,8 @@
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;
-  background: var(--surface);
+  background: #fff;
+  border-radius: 8px;
   cursor: pointer;
 }
 .segmented button:hover { color: var(--ink); }
@@ -703,7 +787,7 @@
   height: 100%;
   margin: 0;
   appearance: none;
-  background: #e5e5e5;
+  background: #e0e0e0;
   border-radius: 12px;
   cursor: pointer;
   transition: background-color 220ms ease;
@@ -723,14 +807,16 @@
 }
 .switch input:checked + i { transform: translateX(16px); }
 
-.effectList { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.effectList li { display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--surface); border-radius: var(--radius-surface); }
-.effectHead { display: flex; align-items: center; gap: 6px; }
+/* Your effects: one row each on the group's card, hairlines between them. */
+.effectList { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.effectList li { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-top: 1px solid var(--hairline); }
+.effectList li:first-child { padding-top: 0; border-top: 0; }
+.effectList li:last-child { padding-bottom: 0; }
+.effectHead { display: flex; align-items: center; gap: 4px; margin-right: -6px; }
 .effectHead b { font-weight: 500; }
 .effectHead span { margin-right: auto; color: var(--muted); font-size: 12px; }
+.effectHead .iconButton:hover:not(:disabled), .effectHead .iconButton[aria-expanded="true"] { background: rgb(0 0 0 / 0.05); }
 .effectMore { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; }
-.effectMore .segmented button { background: #fff; }
-.effectMore .segmented button[aria-checked="true"] { background: var(--ink); }
 
 /* ---------- pickers ---------- */
 .popover {
@@ -741,7 +827,7 @@
   overflow: hidden;
   background: #fff;
   border: 1px solid var(--hairline);
-  border-radius: 10px;
+  border-radius: 14px;
   box-shadow: 0 18px 48px rgb(0 0 0 / 0.1), 0 2px 6px rgb(0 0 0 / 0.04);
   transform-origin: top center;
   animation: pop-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -751,7 +837,7 @@
 
 .popFrame { top: calc(100% + 6px); left: 0; width: 452px; max-height: calc(100dvh - 140px); overflow-y: auto; }
 /* The shape menu drops over the panel (never the stage) and scrolls inside itself. */
-.popShapes { top: calc(100% + 6px); left: 0; right: 0; max-height: min(640px, calc(100dvh - 236px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.popShapes { top: calc(100% - 2px); left: 12px; right: 12px; max-height: min(640px, calc(100dvh - 236px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .popShapes .optionGroup h3 { margin: 0; padding: 6px 8px 8px; font-weight: 400; }
 .optionGrid[data-columns="menu"] { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .optionGrid[data-columns="menu"] .option {
@@ -786,7 +872,7 @@
   color: var(--ink);
   text-align: left;
   background: transparent;
-  border-radius: var(--radius-surface);
+  border-radius: 8px;
   cursor: pointer;
 }
 .frameCol button:hover { background: var(--surface); }
@@ -818,57 +904,40 @@
   font-weight: 500;
   text-align: left;
   background: transparent;
-  border-radius: var(--radius-surface);
+  border-radius: 8px;
   cursor: pointer;
 }
-.optionGroup h3 button:hover { background: var(--surface); }
+.optionGroup h3 button:hover:not(:disabled) { background: var(--well); }
+.optionGroup h3 button:disabled { cursor: default; }
 .optionGroup h3 button > svg { flex: none; color: var(--muted); transition: transform 160ms ease; }
 .optionGroup h3 button[aria-expanded="false"] > svg { transform: rotate(-90deg); }
-.count { margin-left: auto; padding: 1px 7px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; background: var(--surface); border-radius: 10px; }
-.optionGroup[data-foldable] + .optionGroup[data-foldable] { margin-top: 6px; }
+.optionGroup h3 button:disabled > svg { opacity: 0.4; }
+.count { margin-left: auto; padding: 1px 7px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; background: var(--well); border-radius: 6px; }
+.optionGroup[data-foldable] + .optionGroup[data-foldable] { margin-top: 4px; }
+.optionGroup[hidden], .option[hidden] { display: none; }
 .optionGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px 10px; }
 .optionGrid[data-columns="names"] { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 6px; }
 .optionGrid[data-columns="list"] { grid-template-columns: 1fr; gap: 0; }
-/* Presets: three small tiles a row keep the panel narrow (four on phones); a tile's name shows over it on hover
-   or focus. */
-.optionGrid[data-columns="compact"] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.optionGrid[data-columns="compact"] .option { position: relative; }
-.tileCaption {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 1px;
-  padding: 5px 6px;
-  overflow: hidden;
-  color: #fff;
-  background: linear-gradient(to bottom, rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.66));
-  border-radius: var(--radius-surface);
-  opacity: 0;
-  transition: opacity 120ms ease;
-  pointer-events: none;
-}
-.tileCaption .tileName { display: -webkit-box; font-size: 11px; line-height: 1.2; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.tileCaption .tileMeta { margin: 0; color: rgb(255 255 255 / 0.82); font-size: 10px; line-height: 1.2; }
-.option:hover .tileCaption, .option:focus-visible .tileCaption { opacity: 1; }
-/* Shapes and effects: the same small tiles with their (short) names under them. */
-.optionGrid[data-columns="small"] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 8px; }
-.optionGrid[data-columns="small"] .option { gap: 4px; }
-.optionGrid[data-columns="small"] .tileName { font-size: 11px; }
+/* Presets and effects: small tiles three to a row (four on phones), each with its name under it and, for a
+   preset made after a work, the work's creator. */
+.optionGrid[data-columns="small"] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; }
+.optionGrid[data-columns="small"] .option { gap: 5px; }
+.optionGrid[data-columns="small"] .tileName { padding: 0 1px; font-size: 11px; font-weight: 400; line-height: 14px; }
+.optionGrid[data-columns="small"] .tileMeta { margin-top: -4px; padding: 0 1px; font-size: 10.5px; line-height: 14px; }
+.optionGrid[data-columns="small"] .option[aria-selected="true"] .tileName { font-weight: 500; }
 /* Palettes: a strip of the colours, the work's title and its creator. */
 .optionGrid[data-columns="palettes"] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; }
 .optionGrid[data-columns="palettes"] .option { gap: 5px; }
-.paletteStrip { position: relative; display: flex; height: 28px; overflow: hidden; border-radius: var(--radius-surface); }
+.paletteStrip { position: relative; display: flex; height: 28px; overflow: hidden; border-radius: var(--r-tile); }
 .paletteStrip i { flex: 1; }
 .paletteStrip::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.07); }
 .option:hover .paletteStrip::after { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.16); }
 .option[aria-selected="true"] .paletteStrip { outline: 2px solid var(--ink); outline-offset: 2px; }
 
-.option { display: flex; flex-direction: column; gap: 4px; min-width: 0; border-radius: var(--radius-surface); cursor: pointer; outline-offset: 2px; }
+.option { display: flex; flex-direction: column; gap: 4px; min-width: 0; border-radius: var(--r-tile); cursor: pointer; outline-offset: 2px; }
 .option:hover .tileThumb { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.16); }
 .option[aria-selected="true"] .tileThumb { outline: 2px solid var(--ink); outline-offset: 2px; }
-.tileThumb { display: block; width: 100%; height: auto; aspect-ratio: 10 / 7; border-radius: var(--radius-surface); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
+.tileThumb { display: block; width: 100%; height: auto; aspect-ratio: 10 / 7; border-radius: var(--r-tile); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
 .tileName { overflow: hidden; font-size: 12px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .tileMeta { margin-top: -3px; overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .optionGrid[data-columns="names"] .option { padding: 8px 10px; background: var(--surface); }
@@ -1000,8 +1069,10 @@
 }
 .editor [data-tip][data-tip-side="top"]::after { top: auto; bottom: calc(100% + 10px); transform: translate(-50%, 3px); }
 .editor [data-tip][data-tip-side="top-end"]::after { top: auto; right: -4px; bottom: calc(100% + 10px); left: auto; transform: translateY(3px); }
+.editor [data-tip][data-tip-side="bottom-end"]::after { right: 0; left: auto; transform: translateY(-3px); }
 .editor [data-tip]:hover::after, .editor [data-tip]:focus-visible::after { opacity: 1; transform: translate(-50%, 0); transition-delay: 450ms; }
-.editor [data-tip][data-tip-side="top-end"]:hover::after, .editor [data-tip][data-tip-side="top-end"]:focus-visible::after { transform: translateY(0); }
+.editor [data-tip][data-tip-side="top-end"]:hover::after, .editor [data-tip][data-tip-side="top-end"]:focus-visible::after,
+.editor [data-tip][data-tip-side="bottom-end"]:hover::after, .editor [data-tip][data-tip-side="bottom-end"]:focus-visible::after { transform: translateY(0); }
 .editor [data-tip]:active::after { opacity: 0; transition-delay: 0ms; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1009,25 +1080,34 @@
 }
 
 /* ---------- phone: stage on top, section tabs, Export pinned ---------- */
+/* Phones keep the page's white, without cards: the panel under the picture, the rail as the bottom tab bar. */
 @media (max-width: 767px) {
   .editor {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto minmax(0, 1fr) auto;
     grid-template-areas: "toolbar" "work" "panel" "rail";
+    gap: 0;
     padding: 0 12px;
     font-size: 15px;
+    background: #fff;
   }
-  .toolbar { gap: 0; padding: 4px 0; }
+  .toolbar, .rail, .panel { border-radius: 0; corner-shape: round; }
+  .toolbar { height: auto; gap: 0; padding: 4px 0; container-type: normal; }
+  .stageArea, .stageBox, .original { border-radius: 10px; }
+  .pinned { padding: 12px 0 0; }
+  .search { height: 44px; }
+  .search input { font-size: 16px; }
+  .search button { width: 36px; height: 36px; }
   .toolButton { height: 44px; min-width: 44px; padding: 0 8px; justify-content: center; }
   .toolButton[data-icon] { width: 44px; }
   .toolButton[data-label-on-desktop] span { display: none; }
   .divider { display: none; }
   .primary { height: 44px; padding: 0 16px; font-size: 15px; }
-  .work { height: 40dvh; }
-  .panel { padding-top: 0; border-top: 1px solid var(--hairline); }
+  .work { height: 40dvh; padding-bottom: 8px; }
+  .panel { border-top: 1px solid var(--hairline); }
   .panelHead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .sections { padding-top: 12px; }
-  .sectionBody { padding: 0 0 16px; gap: 16px; }
+  .sections { margin-inline: -6px; padding: 10px 6px 0; }
+  .sectionBody { padding: 0 0 16px; gap: 18px; }
   .textButton, .iconButton { min-height: 44px; min-width: 44px; font-size: 15px; }
   .textButton { padding: 0 10px; margin-left: -10px; }
   .swatch { width: 44px; height: 44px; }
@@ -1053,18 +1133,18 @@
     padding: 2px 4px max(2px, env(safe-area-inset-bottom));
     background: #fff;
     border-top: 1px solid var(--hairline);
-    border-right: 0;
   }
   .rail::before { display: none; }
-  .optionGrid[data-columns="compact"], .optionGrid[data-columns="small"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .rail button { height: 54px; font-size: 12px; }
-  .rail button:hover, .rail button[aria-selected="true"] { background: transparent; }
+  .optionGrid[data-columns="small"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .rail button { width: auto; height: 54px; gap: 2px; padding: 6px 0 4px; font-size: 12px; line-height: 16px; }
+  .railIcon { width: auto; height: 26px; }
   .optionGrid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
   .optionGrid[data-columns="names"] { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
   .optionGrid[data-columns="names"] .option, .optionGrid[data-columns="list"] .option { min-height: 44px; justify-content: center; }
   .tileName { font-size: 13px; }
   .tileMeta { font-size: 12px; }
   .optionGrid[data-columns="small"] .tileName { font-size: 12px; }
+  .optionGrid[data-columns="small"] .tileMeta { font-size: 11px; }
   .tabs button { height: 44px; font-size: 14px; }
   .sizeList button { height: 44px; font-size: 15px; }
   .exportBody { padding: 0; }

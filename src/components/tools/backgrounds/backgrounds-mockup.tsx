@@ -7,6 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useMemo,
@@ -31,10 +32,13 @@ import {
   Minimize,
   Palette,
   PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
   Pause,
   Play,
   Plus,
   Redo2,
+  Search,
   Shapes,
   Shuffle,
   Sparkles,
@@ -57,7 +61,7 @@ import {
   sortEffects,
   stackEffect,
 } from "@/features/tools/backgrounds/mockup-state";
-import { Option, OptionGroup, Picker, usePhone } from "../picker";
+import { Option, OptionGroup, Picker, usePhone, useWide } from "../picker";
 import { ColourEditor } from "./colour-editor";
 import { ExportSheet } from "./export-sheet";
 import type { Original } from "@/features/tools/backgrounds/originals";
@@ -65,7 +69,8 @@ import { Stage, Still, paletteThumb } from "./stage";
 import styles from "../tools.module.css";
 
 type Section = "presets" | "shape" | "colours" | "effects";
-// The rail: one tab per part of the design; the panel beside it shows the chosen one.
+// The rail: one tab per part of the design; the panel beside it shows the chosen one. From 1200px the presets
+// have their own sidebar on the left, so the rail starts at Shape.
 const SECTIONS: { id: Section; label: string; icon: LucideIcon }[] = [
   { id: "presets", label: "Presets", icon: LayoutGrid },
   { id: "shape", label: "Shape", icon: Shapes },
@@ -134,6 +139,91 @@ function presetLabel(slug: string) {
   return HOUSE_PRESETS.find((p) => p.slug === slug)?.title ?? WORK_PRESETS.find((p) => p.slug === slug)?.title ?? "Folio";
 }
 
+// Searching the presets matches every word typed, ignoring case and accents, against a preset's name, its shape,
+// its group and (for one made after a work) the work's creator.
+const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const shapeName = (id: string) => LOOKS.find((l) => l.id === id)?.name ?? "";
+type PresetItem = { slug: string; title: string; by?: string; find: string };
+const PRESET_GROUPS: { label: string; items: PresetItem[] }[] = [
+  ...(["Studio", "Grain", "Bold"] as const).map((group) => ({
+    label: `Inspora · ${group}`,
+    items: HOUSE_PRESETS.filter((p) => p.shown && p.group === group).map((p) => ({ slug: p.slug, title: p.title, find: fold(`${p.title} ${shapeName(p.look)} ${group}`) })),
+  })),
+  {
+    label: "After works on Inspora",
+    items: WORK_PRESETS.map((p) => ({ slug: p.slug, title: p.title, by: p.creator, find: fold(`${p.title} ${p.creator} ${p.handle} ${shapeName(p.look)}`) })),
+  },
+];
+const PRESET_COUNT = PRESET_GROUPS.reduce((n, g) => n + g.items.length, 0);
+
+/** No visible scrollbar in a panel: a soft fade at the top or bottom says there is more to scroll to. */
+function scrollFade(node: HTMLElement | null) {
+  if (!node) return;
+  const update = () => {
+    node.toggleAttribute("data-more-above", node.scrollTop > 2);
+    node.toggleAttribute("data-more-below", node.scrollTop + node.clientHeight < node.scrollHeight - 2);
+  };
+  update();
+  const resize = new ResizeObserver(update);
+  resize.observe(node);
+  for (const child of node.children) resize.observe(child);
+  const mutations = new MutationObserver(() => {
+    for (const child of node.children) resize.observe(child);
+    update();
+  });
+  mutations.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+  node.addEventListener("scroll", update, { passive: true });
+  return () => {
+    resize.disconnect();
+    mutations.disconnect();
+    node.removeEventListener("scroll", update);
+  };
+}
+
+/** Settings that belong together, under a small heading, on one soft grey card (as in iOS settings). */
+function Group({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className={styles.group}>
+      <div className={styles.sectionHead}>
+        <h3>{title}</h3>
+        {action}
+      </div>
+      <div className={styles.groupBody}>{children}</div>
+    </section>
+  );
+}
+
+/** The presets' search field; Escape clears it, and "/" anywhere else brings the focus here. */
+function SearchField({ value, onChange, inputRef }: { value: string; onChange: (value: string) => void; inputRef: RefObject<HTMLInputElement | null> }) {
+  return (
+    <div className={styles.search}>
+      <Search size={15} strokeWidth={1.75} aria-hidden="true" />
+      <input
+        ref={inputRef}
+        type="search"
+        value={value}
+        placeholder={`Search ${PRESET_COUNT} presets`}
+        aria-label="Search presets"
+        aria-keyshortcuts="/"
+        autoComplete="off"
+        spellCheck={false}
+        enterKeyHint="search"
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !value) return;
+          event.preventDefault();
+          onChange("");
+        }}
+      />
+      {value ? (
+        <button type="button" aria-label="Clear search" onClick={() => { onChange(""); inputRef.current?.focus(); }}>
+          <X size={14} strokeWidth={2} aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function Slider({ label, value, min = 0, max = 1, step = 0.01, onLive, onCommit }: { label: string; value: number; min?: number; max?: number; step?: number; onLive: (v: number) => void; onCommit: () => void }) {
   // The track fills up to the thumb.
   const fill = { ["--fill" as string]: `${(((value - min) / (max - min)) * 100).toFixed(1)}%` } as CSSProperties;
@@ -198,10 +288,16 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const [history, dispatch] = useReducer(historyReducer, undefined, initialHistory);
   const design = history.present;
   const phone = usePhone();
+  const wide = useWide();
   const apple = useSyncExternalStore(unchanging, isApple, () => true);
   const fullscreenable = useSyncExternalStore(unchanging, canGoFullscreen, () => false);
-  const [section, setSection] = useState<Section>("presets");
+  const tabs = wide ? SECTIONS.filter((s) => s.id !== "presets") : SECTIONS;
+  const [chosen, setSection] = useState<Section | null>(null);
+  // The rail's first tab until another is chosen (Shape once the presets have their own sidebar).
+  const section: Section = chosen && tabs.some((s) => s.id === chosen) ? chosen : tabs[0].id;
   const [panelOpen, setPanelOpen] = useState(true); // desktop: the active tab, clicked again, hides the panel
+  const [libraryOpen, setLibraryOpen] = useState(true); // wide screens: the presets sidebar can be hidden too
+  const [query, setQuery] = useState("");
   const [frameOpen, setFrameOpen] = useState(false);
   const [shapeOpen, setShapeOpen] = useState(false);
   const reducedMotion = useSyncExternalStore(subscribeReducedMotion, () => window.matchMedia(REDUCED).matches, () => false);
@@ -218,7 +314,8 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const [toast, setToast] = useState<string | null>(null);
   const [custom, setCustom] = useState({ w: "1600", h: "900" });
   const imageInput = useRef<HTMLInputElement>(null);
-  const sectionsRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const libraryTrigger = useRef<HTMLButtonElement>(null);
   const frameTrigger = useRef<HTMLButtonElement>(null);
   const shapeTrigger = useRef<HTMLButtonElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -257,31 +354,6 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     const t = setTimeout(() => setToast(null), 2600);
     return () => clearTimeout(t);
   }, [toast]);
-
-  // No visible scrollbar on the panel: a soft fade at the top or bottom says there is more to scroll to.
-  useEffect(() => {
-    const node = sectionsRef.current;
-    if (!node) return;
-    const update = () => {
-      node.toggleAttribute("data-more-above", node.scrollTop > 2);
-      node.toggleAttribute("data-more-below", node.scrollTop + node.clientHeight < node.scrollHeight - 2);
-    };
-    update();
-    const resize = new ResizeObserver(update);
-    resize.observe(node);
-    for (const child of node.children) resize.observe(child);
-    const mutations = new MutationObserver(() => {
-      for (const child of node.children) resize.observe(child);
-      update();
-    });
-    mutations.observe(node, { childList: true, subtree: true });
-    node.addEventListener("scroll", update, { passive: true });
-    return () => {
-      resize.disconnect();
-      mutations.disconnect();
-      node.removeEventListener("scroll", update);
-    };
-  }, []);
 
   // Full screen shows the stage alone; its controls fade when the mouse rests and come back when it moves.
   const wake = useCallback(() => {
@@ -336,7 +408,11 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
         step("redo");
       } else if (!mod && !event.altKey && !exportOpen) {
         if (key === "r") shuffle();
-        else if (key === "f" && canGoFullscreen()) {
+        else if (key === "/" && searchRef.current?.offsetParent) {
+          // "/" jumps to the presets search, while it's on screen.
+          event.preventDefault();
+          searchRef.current.focus();
+        } else if (key === "f" && canGoFullscreen()) {
           event.preventDefault();
           toggleFullscreen();
         } else if (key === " " && (target === document.body || target.closest("[data-stage]"))) {
@@ -397,27 +473,74 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   };
   // Arrow keys move along the rail and show that part, as tabs do; Home and End jump to the ends.
   const moveTab = (event: ReactKeyboardEvent<HTMLElement>) => {
-    const index = SECTIONS.findIndex((s) => s.id === section);
-    const offset = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -SECTIONS.length, End: SECTIONS.length }[event.key];
+    const index = tabs.findIndex((s) => s.id === section);
+    const offset = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -tabs.length, End: tabs.length }[event.key];
     if (!offset) return;
     event.preventDefault();
-    const next = SECTIONS[Math.max(0, Math.min(SECTIONS.length - 1, index + offset))].id;
+    const next = tabs[Math.max(0, Math.min(tabs.length - 1, index + offset))].id;
     setSection(next);
     setPanelOpen(true);
     event.currentTarget.querySelector<HTMLElement>(`#tab-${next}`)?.focus();
   };
+  // The presets sidebar folds away to give the picture more room; the toolbar's first button brings it back.
+  const hideLibrary = () => {
+    endTrial();
+    setLibraryOpen(false);
+    requestAnimationFrame(() => libraryTrigger.current?.focus());
+  };
+  const showLibrary = () => {
+    setLibraryOpen(true);
+    requestAnimationFrame(() => searchRef.current?.focus());
+  };
 
   // Shape previews show each shape at its defaults in its own colours (hovering tries it in yours).
   const shapeSample: Design = { ...design, effects: [], size: 1, warp: 0.4, seed: 0, centre: [0, 0], mirrorX: false, mirrorY: false };
-  const presetGroups: { label: string; items: { slug: string; title: string; cols: string[]; by?: string }[] }[] = [
-    ...(["Studio", "Grain", "Bold"] as const).map((group) => ({ label: `Inspora · ${group}`, items: HOUSE_PRESETS.filter((p) => p.shown && p.group === group) })),
-    { label: "After works on Inspora", items: WORK_PRESETS.map((p) => ({ ...p, by: p.creator })) },
-  ];
   const firstFocusable = <T,>(items: T[], selected: (item: T) => boolean) => {
     const i = items.findIndex(selected);
     return i < 0 ? 0 : i;
   };
   const moved = design.centre[0] !== 0 || design.centre[1] !== 0;
+
+  // The presets, in their sidebar on wide screens (else under the rail's Presets tab), filtered by the search.
+  // Every preset stays mounted while searching, so its preview is drawn once; the ones that don't match hide.
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  const searching = words.length > 0;
+  const presetGroups = PRESET_GROUPS.map((group) => {
+    const shown = searching ? group.items.filter((p) => words.every((w) => p.find.includes(w))) : group.items;
+    return { ...group, shown, tabStop: shown[firstFocusable(shown, (x) => x.slug === design.presetSlug)]?.slug };
+  });
+  const found = presetGroups.reduce((n, g) => n + g.shown.length, 0);
+  const presetList = (
+    <>
+      {presetGroups.map((group) => (
+        <OptionGroup key={group.label} label={group.label} count={group.shown.length} columns="small" forceOpen={searching} hidden={!group.shown.length} onPreviewEnd={endTrial}>
+          {group.items.map((p) => (
+            <Option
+              key={p.slug}
+              label={p.by ? `${p.title}, after ${p.by}` : p.title}
+              selected={design.presetSlug === p.slug}
+              focusable={p.slug === group.tabStop}
+              hidden={!group.shown.includes(p)}
+              onPreview={() => tryOn(p.title, presetDesign(p.slug, design))}
+              onSelect={() => choosePreset(p.slug)}
+            >
+              <Still design={presetDesign(p.slug)} className={styles.tileThumb} width={160} height={112} />
+              <span className={styles.tileName}>{p.title}</span>
+              {p.by ? <span className={styles.tileMeta}>{p.by}</span> : null}
+            </Option>
+          ))}
+        </OptionGroup>
+      ))}
+      {searching && !found ? (
+        <div className={styles.empty}>
+          <p>No presets match “{query.trim()}”.</p>
+          <button type="button" className={styles.textButton} onClick={() => { setQuery(""); searchRef.current?.focus(); }}>Clear search</button>
+        </div>
+      ) : null}
+      <p className={styles.srOnly} aria-live="polite">{searching ? `${found} ${found === 1 ? "preset" : "presets"} found` : ""}</p>
+    </>
+  );
+  const searchField = <SearchField value={query} onChange={setQuery} inputRef={searchRef} />;
 
   // The Shape tab starts with this menu of every shape; it stays put while the settings below it scroll.
   const shapeMenu = (
@@ -479,26 +602,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
             <button type="button" className={styles.textButton} onClick={() => say("Mockup: saving to your Inspora account comes later.")}>Save this design</button>
           </div>
         ) : null}
-        {presetGroups.map((group) => (
-          <OptionGroup key={group.label} label={group.label} count={group.items.length} columns="compact" onPreviewEnd={endTrial}>
-            {group.items.map((p, i) => (
-              <Option
-                key={p.slug}
-                label={p.by ? `${p.title}, after ${p.by}` : p.title}
-                selected={design.presetSlug === p.slug}
-                focusable={i === firstFocusable(group.items, (x) => x.slug === design.presetSlug)}
-                onPreview={() => tryOn(p.title, presetDesign(p.slug, design))}
-                onSelect={() => choosePreset(p.slug)}
-              >
-                <Still design={presetDesign(p.slug)} className={styles.tileThumb} width={160} height={112} />
-                <span className={styles.tileCaption} aria-hidden="true">
-                  <span className={styles.tileName}>{p.title}</span>
-                  {p.by ? <span className={styles.tileMeta}>{p.by}</span> : null}
-                </span>
-              </Option>
-            ))}
-          </OptionGroup>
-        ))}
+        {presetList}
       </>
     ),
     shape: (
@@ -510,97 +614,104 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
             <button type="button" className={styles.textButton} onClick={() => edit({ cols: [...look.cols!], locks: look.cols!.map(() => false), palette: null })}>Use</button>
           </div>
         ) : null}
-        <div className={styles.sectionHead}>
-          <h3>Adjust</h3>
-          <button type="button" className={styles.headAction} aria-label="Rearrange: the same shape, moved around" onClick={(e) => { turnIcon(e, 360); edit({ seed: (design.seed + 1) % 32 }); }}>
-            <Dices size={14} aria-hidden="true" />Rearrange
-          </button>
-        </div>
-        <Slider label="Size" value={design.size} min={0.5} max={2} onLive={(v) => edit({ size: v }, true)} onCommit={commit} />
-        <Slider label="Warp" value={design.warp} onLive={(v) => edit({ warp: v }, true)} onCommit={commit} />
-        <Slider label="Speed" value={design.speed} max={2} onLive={(v) => edit({ speed: v }, true)} onCommit={commit} />
-        {look.extra ? <Slider label={look.extra.label} value={design.extra} onLive={(v) => edit({ extra: v }, true)} onCommit={commit} /> : null}
-        <hr className={styles.rule} />
-        <div className={styles.sectionHead}>
-          <h3>Position</h3>
-          <button type="button" className={styles.headAction} disabled={!moved} onClick={() => edit({ centre: [0, 0] })}>
-            <LocateFixed size={14} aria-hidden="true" />Reset centre
-          </button>
-        </div>
-        <div className={styles.field}>
-          <span className={styles.fieldLabel}>Mirror</span>
-          <div className={styles.segmented}>
-            {/* Lucide names these icons after the axis they flip across: the left–right mirror is its "vertical" one. */}
-            <button type="button" aria-pressed={design.mirrorX} onClick={() => edit({ mirrorX: !design.mirrorX })}><FlipVertical2 size={14} aria-hidden="true" />Left–right</button>
-            <button type="button" aria-pressed={design.mirrorY} onClick={() => edit({ mirrorY: !design.mirrorY })}><FlipHorizontal2 size={14} aria-hidden="true" />Top–bottom</button>
+        <Group
+          title="Adjust"
+          action={
+            <button type="button" className={styles.headAction} aria-label="Rearrange: the same shape, moved around" onClick={(e) => { turnIcon(e, 360); edit({ seed: (design.seed + 1) % 32 }); }}>
+              <Dices size={14} aria-hidden="true" />Rearrange
+            </button>
+          }
+        >
+          <Slider label="Size" value={design.size} min={0.5} max={2} onLive={(v) => edit({ size: v }, true)} onCommit={commit} />
+          <Slider label="Warp" value={design.warp} onLive={(v) => edit({ warp: v }, true)} onCommit={commit} />
+          <Slider label="Speed" value={design.speed} max={2} onLive={(v) => edit({ speed: v }, true)} onCommit={commit} />
+          {look.extra ? <Slider label={look.extra.label} value={design.extra} onLive={(v) => edit({ extra: v }, true)} onCommit={commit} /> : null}
+        </Group>
+        <Group
+          title="Position"
+          action={
+            <button type="button" className={styles.headAction} disabled={!moved} onClick={() => edit({ centre: [0, 0] })}>
+              <LocateFixed size={14} aria-hidden="true" />Reset centre
+            </button>
+          }
+        >
+          <div className={styles.field}>
+            <span className={styles.fieldLabel}>Mirror</span>
+            <div className={styles.segmented}>
+              {/* Lucide names these icons after the axis they flip across: the left–right mirror is its "vertical" one. */}
+              <button type="button" aria-pressed={design.mirrorX} onClick={() => edit({ mirrorX: !design.mirrorX })}><FlipVertical2 size={14} aria-hidden="true" />Left–right</button>
+              <button type="button" aria-pressed={design.mirrorY} onClick={() => edit({ mirrorY: !design.mirrorY })}><FlipHorizontal2 size={14} aria-hidden="true" />Top–bottom</button>
+            </div>
           </div>
-        </div>
-        <label className={styles.switchRow}>
-          <span>Follow the pointer<small>Kept on this device, not in the design.</small></span>
-          <span className={styles.switch}>
-            <input type="checkbox" role="switch" checked={followPointer} onChange={(e) => { setFollowPointer(e.target.checked); localStorage.setItem("inspora.tools.followPointer", e.target.checked ? "1" : "0"); }} />
-            <i aria-hidden="true" />
-          </span>
-        </label>
+          <hr className={styles.groupRule} />
+          <label className={styles.switchRow}>
+            <span>Follow the pointer<small>Kept on this device, not in the design.</small></span>
+            <span className={styles.switch}>
+              <input type="checkbox" role="switch" checked={followPointer} onChange={(e) => { setFollowPointer(e.target.checked); localStorage.setItem("inspora.tools.followPointer", e.target.checked ? "1" : "0"); }} />
+              <i aria-hidden="true" />
+            </span>
+          </label>
+        </Group>
         <p className={styles.note}>Drag the picture to move its centre, or focus the centre and use the arrow keys.</p>
         {shapeWork ? <p className={styles.note}>Shape after <Link href={`/posts/${shapeWork.slug}` as Route}>{shapeWork.title}</Link> by {shapeWork.creator}</p> : null}
       </>
     ),
     colours: (
       <>
-        <div className={styles.swatchRow} role="group" aria-label="Colours">
-          {design.cols.map((col, i) => (
-            <button
-              key={i}
-              type="button"
-              className={styles.swatch}
-              style={{ background: col }}
-              aria-label={`Colour ${i + 1}, ${col}${design.locks[i] ? ", locked" : ""}`}
-              aria-expanded={activeColour === i}
-              data-locked={design.locks[i] || undefined}
-              onClick={() => setActiveColour(activeColour === i ? null : i)}
+        <Group title="Your colours">
+          <div className={styles.swatchRow} role="group" aria-label="Colours">
+            {design.cols.map((col, i) => (
+              <button
+                key={i}
+                type="button"
+                className={styles.swatch}
+                style={{ background: col }}
+                aria-label={`Colour ${i + 1}, ${col}${design.locks[i] ? ", locked" : ""}`}
+                aria-expanded={activeColour === i}
+                data-locked={design.locks[i] || undefined}
+                onClick={() => setActiveColour(activeColour === i ? null : i)}
+              />
+            ))}
+            {design.cols.length < 6 ? (
+              <button type="button" className={`${styles.swatch} ${styles.addSwatch}`} aria-label="Add a colour" onClick={() => { edit({ cols: [...design.cols, design.cols.at(-1)!], locks: [...design.locks, false] }); setActiveColour(design.cols.length); }}>
+                <Plus size={16} aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+          {activeColour !== null && design.cols[activeColour] ? (
+            <ColourEditor
+              key={`${activeColour}-${history.past.length}`}
+              colour={design.cols[activeColour]}
+              locked={design.locks[activeColour]}
+              canRemove={design.cols.length > 2}
+              onLive={(hex) => edit({ cols: design.cols.map((c, i) => (i === activeColour ? hex : c)) }, true)}
+              onCommit={commit}
+              onToggleLock={() => edit({ locks: design.locks.map((l, i) => (i === activeColour ? !l : l)) })}
+              onRemove={() => { edit({ cols: design.cols.filter((_, i) => i !== activeColour), locks: design.locks.filter((_, i) => i !== activeColour) }); setActiveColour(null); }}
             />
-          ))}
-          {design.cols.length < 6 ? (
-            <button type="button" className={`${styles.swatch} ${styles.addSwatch}`} aria-label="Add a colour" onClick={() => { edit({ cols: [...design.cols, design.cols.at(-1)!], locks: [...design.locks, false] }); setActiveColour(design.cols.length); }}>
-              <Plus size={16} aria-hidden="true" />
-            </button>
           ) : null}
-        </div>
-        {activeColour !== null && design.cols[activeColour] ? (
-          <ColourEditor
-            key={`${activeColour}-${history.past.length}`}
-            colour={design.cols[activeColour]}
-            locked={design.locks[activeColour]}
-            canRemove={design.cols.length > 2}
-            onLive={(hex) => edit({ cols: design.cols.map((c, i) => (i === activeColour ? hex : c)) }, true)}
-            onCommit={commit}
-            onToggleLock={() => edit({ locks: design.locks.map((l, i) => (i === activeColour ? !l : l)) })}
-            onRemove={() => { edit({ cols: design.cols.filter((_, i) => i !== activeColour), locks: design.locks.filter((_, i) => i !== activeColour) }); setActiveColour(null); }}
-          />
-        ) : null}
-        <div className={styles.actionRow}>
-          <button type="button" className={styles.textButton} onClick={(e) => { turnIcon(e, 180); shuffle(); }}><Shuffle size={14} aria-hidden="true" />Shuffle <kbd>R</kbd></button>
-          <button type="button" className={styles.textButton} onClick={() => edit({ cols: [...design.cols].reverse(), locks: [...design.locks].reverse() })}><ArrowLeftRight size={14} aria-hidden="true" />Reverse</button>
-          <button type="button" className={styles.textButton} onClick={() => imageInput.current?.click()}><ImageUp size={14} aria-hidden="true" />From image</button>
-          <input
-            ref={imageInput}
-            type="file"
-            accept="image/*"
-            hidden
-            onChange={async (event) => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              if (!file) return;
-              try {
-                const cols = await coloursFromImage(file, design.cols.length);
-                edit({ cols, locks: cols.map(() => false), palette: null });
-                say("Colours taken from your image. It never left this device.");
-              } catch { say("That image couldn't be read."); }
-            }}
-          />
-        </div>
-        <hr className={styles.rule} />
+          <div className={styles.actionRow}>
+            <button type="button" className={styles.textButton} onClick={(e) => { turnIcon(e, 180); shuffle(); }}><Shuffle size={14} aria-hidden="true" />Shuffle <kbd>R</kbd></button>
+            <button type="button" className={styles.textButton} onClick={() => edit({ cols: [...design.cols].reverse(), locks: [...design.locks].reverse() })}><ArrowLeftRight size={14} aria-hidden="true" />Reverse</button>
+            <button type="button" className={styles.textButton} onClick={() => imageInput.current?.click()}><ImageUp size={14} aria-hidden="true" />From image</button>
+            <input
+              ref={imageInput}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={async (event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                try {
+                  const cols = await coloursFromImage(file, design.cols.length);
+                  edit({ cols, locks: cols.map(() => false), palette: null });
+                  say("Colours taken from your image. It never left this device.");
+                } catch { say("That image couldn't be read."); }
+              }}
+            />
+          </div>
+        </Group>
         <OptionGroup label="From works on Inspora" count={REMIX_PALETTES.length} columns="palettes" onPreviewEnd={endTrial}>
           {REMIX_PALETTES.map((p, i) => (
             <Option
@@ -621,45 +732,46 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     ),
     effects: (
       <>
-        {design.effects.length ? (
-          <ol className={styles.effectList} aria-label="Effects, in the order they apply">
-            {design.effects.map((stacked) => {
-              const effect = effectById(stacked.id);
-              const expanded = openEffect === stacked.id;
-              return (
-                <li key={stacked.id}>
-                  <div className={styles.effectHead}>
-                    <b>{effect.name}</b>
-                    <span>{effect.group}</span>
-                    {effect.b || effect.modes.length ? (
-                      <button type="button" className={styles.iconButton} aria-expanded={expanded} aria-label={`${effect.name} settings`} onClick={() => setOpenEffect(expanded ? null : stacked.id)}><Ellipsis size={16} aria-hidden="true" /></button>
-                    ) : null}
-                    <button type="button" className={styles.iconButton} aria-label={`Remove ${effect.name}`} onClick={() => toggleEffect(stacked.id)}><X size={16} aria-hidden="true" /></button>
-                  </div>
-                  <Slider label={effect.a.label} value={stacked.a} onLive={(v) => setEffect(stacked.id, { a: v }, true)} onCommit={commit} />
-                  {expanded ? (
-                    <div className={styles.effectMore}>
-                      {effect.b ? <Slider label={effect.b.label} value={stacked.b} onLive={(v) => setEffect(stacked.id, { b: v }, true)} onCommit={commit} /> : null}
-                      {effect.modes.map((mode, m) => (
-                        <div key={mode.label} className={styles.field}>
-                          <span className={styles.fieldLabel}>{mode.label}</span>
-                          <div className={styles.segmented} role="radiogroup" aria-label={mode.label}>
-                            {mode.options.map((option, o) => (
-                              <button key={option} type="button" role="radio" aria-checked={stacked.modes[m] === o} onClick={() => setEffect(stacked.id, { modes: stacked.modes.map((v, k) => (k === m ? o : v)) })}>{option}</button>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
+        <Group title="Your effects">
+          {design.effects.length ? (
+            <ol className={styles.effectList} aria-label="Effects, in the order they apply">
+              {design.effects.map((stacked) => {
+                const effect = effectById(stacked.id);
+                const expanded = openEffect === stacked.id;
+                return (
+                  <li key={stacked.id}>
+                    <div className={styles.effectHead}>
+                      <b>{effect.name}</b>
+                      <span>{effect.group}</span>
+                      {effect.b || effect.modes.length ? (
+                        <button type="button" className={styles.iconButton} aria-expanded={expanded} aria-label={`${effect.name} settings`} onClick={() => setOpenEffect(expanded ? null : stacked.id)}><Ellipsis size={16} aria-hidden="true" /></button>
+                      ) : null}
+                      <button type="button" className={styles.iconButton} aria-label={`Remove ${effect.name}`} onClick={() => toggleEffect(stacked.id)}><X size={16} aria-hidden="true" /></button>
                     </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ol>
-        ) : (
-          <p className={styles.note}>No effects yet. Pick any below; they stack in a fixed order, and a second pick removes one.</p>
-        )}
-        <hr className={styles.rule} />
+                    <Slider label={effect.a.label} value={stacked.a} onLive={(v) => setEffect(stacked.id, { a: v }, true)} onCommit={commit} />
+                    {expanded ? (
+                      <div className={styles.effectMore}>
+                        {effect.b ? <Slider label={effect.b.label} value={stacked.b} onLive={(v) => setEffect(stacked.id, { b: v }, true)} onCommit={commit} /> : null}
+                        {effect.modes.map((mode, m) => (
+                          <div key={mode.label} className={styles.field}>
+                            <span className={styles.fieldLabel}>{mode.label}</span>
+                            <div className={styles.segmented} role="radiogroup" aria-label={mode.label}>
+                              {mode.options.map((option, o) => (
+                                <button key={option} type="button" role="radio" aria-checked={stacked.modes[m] === o} onClick={() => setEffect(stacked.id, { modes: stacked.modes.map((v, k) => (k === m ? o : v)) })}>{option}</button>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ol>
+          ) : (
+            <p className={styles.note}>No effects yet. Pick any below; they stack in a fixed order, and a second pick removes one.</p>
+          )}
+        </Group>
         {EFFECT_GROUPS.map((group) => {
           const items = EFFECTS.filter((e) => e.group === group);
           return (
@@ -699,9 +811,39 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const keys = apple ? { undo: "⌘Z", redo: "⇧⌘Z" } : { undo: "Ctrl+Z", redo: "Ctrl+Shift+Z" };
 
   return (
-    <div className={styles.editor} data-phone={phone || undefined} data-panel-hidden={!panelShown || undefined}>
+    <div
+      className={styles.editor}
+      data-phone={phone || undefined}
+      data-wide={wide || undefined}
+      data-library-hidden={(wide && !libraryOpen) || undefined}
+      data-panel-hidden={!panelShown || undefined}
+    >
       <h1 className={styles.srOnly}>Moving Backgrounds</h1>
+
+      {wide ? (
+        <aside id="presets" className={styles.library} aria-labelledby="presets-title" hidden={!libraryOpen}>
+          <div className={styles.panelHead}>
+            <h2 id="presets-title" className={styles.panelTitle}>Presets</h2>
+            <button type="button" className={styles.iconButton} aria-label="Hide presets" data-tip="Hide presets" onClick={hideLibrary}>
+              <PanelLeftClose size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+          <div className={styles.pinned}>{searchField}</div>
+          <div ref={scrollFade} className={styles.sections}>
+            <div className={styles.sectionBody}>{presetList}</div>
+          </div>
+        </aside>
+      ) : null}
+
       <div className={styles.toolbar} role="toolbar" aria-label="Design">
+        {wide && !libraryOpen ? (
+          <>
+            <button ref={libraryTrigger} type="button" className={styles.toolButton} data-icon aria-label="Show presets" aria-controls="presets" aria-expanded={false} data-tip="Show presets" onClick={showLibrary}>
+              <PanelLeftOpen size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <span className={styles.divider} aria-hidden="true" />
+          </>
+        ) : null}
         <div className={styles.anchor}>
           <button ref={frameTrigger} type="button" className={styles.toolButton} aria-haspopup="dialog" aria-expanded={frameOpen} aria-label={`Frame: ${frameName(design.frame)}`} onClick={() => setFrameOpen(!frameOpen)}>
             <span className={styles.glyphBox}><FrameGlyph frame={design.frame} /></span>{frameName(design.frame)}<ChevronDown size={14} aria-hidden="true" />
@@ -807,10 +949,10 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
         role="tablist"
         aria-label="Edit the background"
         aria-orientation={phone ? "horizontal" : "vertical"}
-        style={{ ["--tab" as string]: SECTIONS.findIndex((s) => s.id === section) } as CSSProperties}
+        style={{ ["--tab" as string]: tabs.findIndex((s) => s.id === section) } as CSSProperties}
         onKeyDown={moveTab}
       >
-        {SECTIONS.map(({ id, label, icon: Icon }) => (
+        {tabs.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             id={`tab-${id}`}
@@ -822,7 +964,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
             tabIndex={section === id ? 0 : -1}
             onClick={() => chooseSection(id)}
           >
-            <Icon size={20} strokeWidth={1.6} aria-hidden="true" />
+            <span className={styles.railIcon}><Icon size={18} strokeWidth={1.75} aria-hidden="true" /></span>
             <span>{label}</span>
           </button>
         ))}
@@ -832,13 +974,14 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
         <div className={styles.panelHead}>
           <h2 className={styles.panelTitle}>{SECTIONS.find((s) => s.id === section)?.label}</h2>
           {!phone ? (
-            <button type="button" className={styles.iconButton} aria-label="Hide panel" data-tip="Hide panel" onClick={() => { hidePanel(); document.getElementById(`tab-${section}`)?.focus(); }}>
-              <PanelLeftClose size={16} strokeWidth={1.75} aria-hidden="true" />
+            <button type="button" className={styles.iconButton} aria-label="Hide panel" data-tip="Hide panel" data-tip-side="bottom-end" onClick={() => { hidePanel(); document.getElementById(`tab-${section}`)?.focus(); }}>
+              <PanelRightClose size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
           ) : null}
         </div>
+        {section === "presets" ? <div className={styles.pinned}>{searchField}</div> : null}
         {section === "shape" ? shapeMenu : null}
-        <div ref={sectionsRef} className={styles.sections}>
+        <div ref={scrollFade} className={styles.sections}>
           <div key={section} className={styles.sectionBody}>{body[section]}</div>
         </div>
       </section>

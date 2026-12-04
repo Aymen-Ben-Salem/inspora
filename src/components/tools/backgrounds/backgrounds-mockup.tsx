@@ -27,6 +27,7 @@ import {
   Ellipsis,
   FlipHorizontal2,
   FlipVertical2,
+  ImagePlay,
   ImageUp,
   LayoutGrid,
   LocateFixed,
@@ -539,7 +540,33 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const creditLine = credits.map((c) => `${c.kind} ${c.title} by ${c.creator}`).join(" · ");
   const originalCredit = work && credits.find((c) => c.slug === work.slug);
   const original = work ? originals[work.slug] : undefined;
+  const originalThumb = original?.poster ?? (original?.type === "image" ? original.src : undefined);
   const shapeWork = look.after ? WORK_PRESETS.find((p) => p.slug === look.after) : undefined;
+
+  // When a creator's work comes into the design (by Remix, a preset, a palette, a shape or undo), the stage credits
+  // it for a few seconds, then the note fades; the tiles, the Shape note and every export keep the credit. A credit
+  // that only changes kind ("After" to "Started from") or drops away doesn't bring the note back.
+  const [creditSeen, setCreditSeen] = useState({ line: "", slugs: [] as string[] });
+  const [creditNote, setCreditNote] = useState({ text: "", shown: false });
+  if (creditLine !== creditSeen.line) {
+    const arrived = credits.some((c) => !creditSeen.slugs.includes(c.slug));
+    setCreditSeen({ line: creditLine, slugs: credits.map((c) => c.slug) });
+    setCreditNote((note) => (arrived ? { text: creditLine, shown: true } : !creditLine ? { ...note, shown: false } : note.shown ? { ...note, text: creditLine } : note));
+  }
+  useEffect(() => {
+    if (!creditNote.shown) return;
+    // Long enough to read: three seconds and a little more for each letter, seven at most.
+    const t = setTimeout(() => setCreditNote((note) => ({ ...note, shown: false })), Math.min(7000, 3000 + creditNote.text.length * 40));
+    return () => clearTimeout(t);
+  }, [creditNote]);
+  const originalButton = useRef<HTMLButtonElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  // The original takes the stage in place of its controls, so the focus goes with it, there and back.
+  const showOriginal = (on: boolean) => {
+    setViewOriginal(on);
+    if (on) setCreditNote((note) => ({ ...note, shown: false }));
+    requestAnimationFrame(() => (on ? backButton : originalButton).current?.focus());
+  };
 
   const choosePreset = (slug: string) => {
     edit({ ...presetDesign(slug, design) });
@@ -1098,11 +1125,30 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
               <p className={styles.originalCredit}>
                 <span><b>{work.title}</b> by {work.creator}</span>
                 <Link href={`/posts/${work.slug}` as Route}>Open on Inspora</Link>
-                <button type="button" className={styles.creditButton} onClick={() => setViewOriginal(false)}>Back to yours</button>
+                <button ref={backButton} type="button" className={styles.creditButton} onClick={() => showOriginal(false)}>Back to yours</button>
               </p>
             </div>
           ) : (
             <div className={styles.stageControls} role="group" aria-label="Playback">
+              {/* While the design is after a work, its original is one press away, next to play and full screen. */}
+              {work && originalCredit ? (
+                <button
+                  ref={originalButton}
+                  type="button"
+                  className={styles.originalThumb}
+                  aria-label={`View the original, ${work.title} by ${work.creator}`}
+                  data-tip={`View original: ${work.title} by ${work.creator}`}
+                  data-tip-side="top-end"
+                  onClick={() => showOriginal(true)}
+                >
+                  {originalThumb ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={originalThumb} alt="" />
+                  ) : (
+                    <ImagePlay size={15} strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                </button>
+              ) : null}
               <button type="button" aria-label={playing ? "Pause" : "Play"} data-tip={`${playing ? "Pause" : "Play"} · Space`} data-tip-side="top" onClick={togglePlay}>
                 <span className={styles.morph} data-on={playing}>
                   <Pause size={15} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
@@ -1119,20 +1165,10 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
               ) : null}
             </div>
           )}
-          {/* No caption row: the picture takes the space. A creator's work in the design is still credited, on the stage. */}
-          {creditLine && !viewOriginal && !fullscreen ? (
-            <div className={styles.stageCredit}>
-              <span>{creditLine}</span>
-              {originalCredit ? (
-                <button type="button" className={styles.creditButton} onClick={() => setViewOriginal(true)}>
-                  {original ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={original.poster ?? (original.type === "image" ? original.src : undefined)} alt="" />
-                  ) : null}
-                  View original
-                </button>
-              ) : null}
-            </div>
+          {/* No caption row: the picture takes the space. A creator's work coming into the design is credited here
+              for a few seconds; it keeps its words while it fades. Screen readers hear the credit from the line below. */}
+          {!viewOriginal && !fullscreen ? (
+            <p className={styles.stageCredit} data-show={creditNote.shown || undefined} aria-hidden="true">{creditNote.text}</p>
           ) : null}
           <p className={styles.srOnly} aria-live="polite">
             {edited ? `Edited from ${presetLabel(design.presetSlug)}` : presetLabel(design.presetSlug)}{creditLine ? `. ${creditLine}` : ""}

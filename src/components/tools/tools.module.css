@@ -128,9 +128,9 @@
 .rail button:hover, .rail button[aria-selected="true"] { color: var(--ink); }
 .rail button:active { transform: scale(0.94); }
 .rail button:focus-visible { outline: 2px solid var(--ink); outline-offset: 0; }
-/* Export, the one main action, waits at the rail's foot in an ink chip; open, it gets a ring instead of the
+/* Export, the one main action, follows the other tabs in an ink chip; open, it gets a ring instead of the
    gliding chip (which stays, faded, on the part of the design you were on). */
-.rail button[data-export] { margin-top: auto; color: var(--ink); }
+.rail button[data-export] { color: var(--ink); }
 .rail button[data-export] .railIcon { color: #fff; background: var(--ink); border-radius: 10px; transition: background-color 120ms ease, box-shadow 160ms ease; }
 @supports (corner-shape: superellipse(1.5)) {
   .rail button[data-export] .railIcon { border-radius: 13px; corner-shape: superellipse(1.5); }
@@ -476,8 +476,8 @@
 .originalCredit b { font-weight: 500; }
 .originalCredit a { flex: none; color: var(--ink); font-weight: 500; }
 
-/* A creator's work in the design is credited on the stage's corner, in the same frosted style as the controls;
-   house presets show nothing. */
+/* A creator's work coming into the design is credited on the stage's corner for a few seconds, in the same frosted
+   style as the controls, then fades; it never takes a press or a drag. House presets show nothing. */
 .stageCredit {
   position: absolute;
   left: 12px;
@@ -485,28 +485,35 @@
   z-index: 4;
   display: flex;
   align-items: center;
-  gap: 10px;
-  max-width: calc(100% - 120px);
+  max-width: calc(100% - 140px);
   min-height: 38px;
-  padding: 3px 3px 3px 12px;
+  margin: 0;
+  padding: 10px 12px;
   color: var(--ink);
   font-size: 12px;
+  line-height: 16px;
+  text-wrap: balance;
   background: rgb(255 255 255 / 0.74);
   border: 1px solid rgb(0 0 0 / 0.06);
   border-radius: 10px;
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.06);
   backdrop-filter: blur(16px) saturate(1.8);
   -webkit-backdrop-filter: blur(16px) saturate(1.8);
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 480ms ease, transform 480ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
 }
-.stageCredit > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stageCredit:not(:has(button)) { padding-right: 12px; }
+.stageCredit[data-show] { opacity: 1; transform: none; transition-duration: 240ms, 420ms; }
+/* While the design is after a work, a small picture of the original sits with play and full screen. */
+.stageControls .originalThumb img { width: 24px; height: 18px; object-fit: cover; border-radius: 4px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08); }
 .creditButton {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 8px;
   height: 30px;
-  padding: 0 10px 0 4px;
+  padding: 0 10px;
   color: var(--ink);
   font-size: 12px;
   font-weight: 500;
@@ -515,8 +522,6 @@
   cursor: pointer;
   transition: background-color 120ms ease, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.creditButton:not(:has(img)) { padding-left: 10px; }
-.creditButton img { width: 30px; height: 22px; object-fit: cover; border-radius: 4px; }
 .creditButton:hover { background: rgb(0 0 0 / 0.09); }
 .creditButton:active { transform: scale(0.95); }
 .creditButton:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -1279,7 +1284,6 @@
   .optionGrid[data-columns="small"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .rail button { width: auto; height: 54px; gap: 2px; padding: 6px 0 4px; font-size: 12px; line-height: 16px; }
   .railIcon { width: auto; height: 26px; }
-  .rail button[data-export] { margin-top: 0; }
   .rail button[data-export] .railIcon { width: 40px; border-radius: 9px; }
   .switcher button { height: 40px; font-size: 14px; }
   .switcherCount { font-size: 12px; line-height: 18px; }
@@ -1312,7 +1316,7 @@
   .customSize .frameHead { flex-basis: 100%; }
   .customSize input { width: 110px; }
   .creditButton { height: 40px; font-size: 13px; }
-  .stageCredit { left: 8px; bottom: 8px; max-width: calc(100% - 120px); }
+  .stageCredit { left: 8px; bottom: 8px; max-width: calc(100% - 132px); }
 }
 
 /* ---------- /tools index ---------- */

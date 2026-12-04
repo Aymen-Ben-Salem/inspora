@@ -1,9 +1,13 @@
 import type { Metadata } from "next";
 import type { Route } from "next";
+import type { ReactNode } from "react";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { SiteNavbar } from "@/components/site-navbar";
 import { LiveBackground } from "@/components/tools/backgrounds/stage";
+import { anyone, toolsFor } from "@/features/tools/access";
 import { presetDesign } from "@/features/tools/backgrounds/mockup-state";
+import { toolHref, type ToolSlug } from "@/features/tools/list";
 import styles from "@/components/tools/tools.module.css";
 
 export const metadata: Metadata = {
@@ -11,10 +15,16 @@ export const metadata: Metadata = {
   description: "Design tools from Inspora.",
 };
 
-// Lists finished tools only. During the mockup (ticket 01) Moving Backgrounds is shown so the flow can be reviewed.
-const cover = presetDesign("cherry-soda");
+// What each tool's card shows.
+const covers: Record<ToolSlug, ReactNode> = {
+  backgrounds: <LiveBackground design={{ ...presetDesign("cherry-soda"), speed: 0.5 }} playing />,
+};
 
+// Lists the tools access.ts serves here: Preview has every tool and tags unfinished ones "In progress";
+// the launched site lists finished tools only, and never an empty page of teasers.
 export default function ToolsPage() {
+  const tools = toolsFor(anyone);
+  if (tools.length === 0) notFound();
   return (
     <div className={styles.indexPage}>
       <SiteNavbar page="tools" />
@@ -22,13 +32,18 @@ export default function ToolsPage() {
         <h1>Tools</h1>
         <p>Make things for your own work, in Inspora’s style.</p>
         <div className={styles.toolGrid}>
-          <Link href={"/tools/backgrounds" as Route} className={styles.toolCard}>
-            <div className={styles.toolCardMedia}><LiveBackground design={{ ...cover, speed: 0.5 }} playing /></div>
-            <div>
-              <h2>Moving Backgrounds</h2>
-              <p>Looping backgrounds for heroes, cards and wallpapers. Export as image, video, code or a prompt.</p>
-            </div>
-          </Link>
+          {tools.map((tool) => (
+            <Link key={tool.slug} href={toolHref(tool) as Route} className={styles.toolCard}>
+              <div className={styles.toolCardMedia}>{covers[tool.slug]}</div>
+              <div>
+                <h2>
+                  {tool.name}
+                  {tool.finished ? null : <span className={styles.toolStatus}>In progress</span>}
+                </h2>
+                <p>{tool.summary}</p>
+              </div>
+            </Link>
+          ))}
         </div>
       </main>
     </div>

@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { notFound } from "next/navigation";
-import { isToolsPreviewEnabled } from "@/features/tools/preview";
+import { anyone, canUseTools } from "@/features/tools/access";
 
 export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-// Every /tools route is Preview-only until the tools launch with the MCP.
+// Preview only until the tools launch with the MCP. The proxy already answers 404 for /tools URLs this site
+// doesn't serve (a layout's notFound() alone answers 200 there); this is the second line for every page.
 export default function ToolsLayout({ children }: { children: ReactNode }) {
-  if (!isToolsPreviewEnabled()) notFound();
+  if (!canUseTools(anyone)) notFound();
   return children;
 }

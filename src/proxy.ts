@@ -3,6 +3,7 @@ import type { NextFetchEvent, NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
 import { getClerkAuthorizedParties, isClerkConfigured } from "@/auth/config";
+import { anyone, canOpenToolsPath } from "@/features/tools/access";
 
 const authorizedParties = getClerkAuthorizedParties();
 const withClerk = clerkMiddleware(
@@ -17,6 +18,13 @@ export default function proxy(request: NextRequest, event: NextFetchEvent) {
       return new NextResponse(null, { status: 404, headers: { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });
     }
     return NextResponse.next();
+  }
+  const { pathname } = request.nextUrl;
+  if (pathname === "/tools" || pathname.startsWith("/tools/")) {
+    // A tools URL this site doesn't serve gets the site's 404 page before anything renders (see access.ts).
+    if (!canOpenToolsPath(anyone, pathname)) return NextResponse.rewrite(new URL("/_tools-not-served", request.url));
+    // Tools pages don't read the session; only their Server Actions need Clerk.
+    if (!request.headers.has("next-action")) return NextResponse.next();
   }
   if (!isClerkConfigured()) return NextResponse.next();
 
@@ -35,6 +43,8 @@ export const config = {
     // Creator pages read the session for their claim/manage action, including
     // signed-out visits. Other public archives stay outside Clerk for cacheability.
     "/creators/:path*",
+    // Preview-only tools: the gate above, without Clerk.
+    "/tools/:path*",
     "/admin/:path*",
     "/admin-access-denied",
     "/sign-in/:path*",

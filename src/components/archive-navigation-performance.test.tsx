@@ -10,7 +10,9 @@ vi.mock("next/link", () => ({ default: ({ href, prefetch, children, ...props }: 
   return <a href={href} {...props}>{children}</a>;
 } }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(), usePathname: () => "/", useRouter: () => ({ push: vi.fn(), prefetch: vi.fn() }) }));
+vi.mock("./auth/public-auth-controls", () => ({ PublicAuthControls: () => null }));
 
+import { SiteNavbar } from "./site-navbar";
 import { SiteNavbarClient } from "./site-navbar-client";
 import { MobileNavigationOverlay } from "./mobile-navigation-overlay";
 import { LogoArchive } from "./logos/logo-archive";
@@ -41,6 +43,16 @@ it.each(["desktop", "mobile"])("shows the Tools section only when enabled in %s 
   const enabled = render(true);
   expect(enabled).toContain('href="/tools"');
   expect(enabled).toMatch(/Tools[\s\S]{0,220}>New<\/span>/);
+});
+
+it.each([["production", false], ["preview", true]] as const)("has a Tools entry in the %s site's navigation: %s", (environment, shown) => {
+  vi.stubEnv("VERCEL_ENV", environment);
+  vi.stubEnv("DATA_ENVIRONMENT", environment);
+  try {
+    expect(renderToStaticMarkup(<SiteNavbar />).includes('href="/tools"')).toBe(shown);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 it.each(["desktop", "mobile"])("fully prefetches the public archive tabs in %s navigation", (mode) => {

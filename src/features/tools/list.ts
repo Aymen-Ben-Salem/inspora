@@ -1,0 +1,27 @@
+/** Each tool's pages live at /tools/<slug>. Image Effects, Mockups and Motion join when their turn comes. */
+export type ToolSlug = "backgrounds";
+
+export type Tool = {
+  slug: ToolSlug;
+  name: string;
+  summary: string;
+  /**
+   * The tool works fully. The launched site lists and serves finished tools only; Preview also lists the
+   * unfinished ones, tagged "In progress", so the team can reach them (access.ts applies this).
+   */
+  finished: boolean;
+};
+
+/** Every tool, in the order /tools lists them. */
+export const TOOLS: readonly Tool[] = [
+  {
+    slug: "backgrounds",
+    name: "Moving Backgrounds",
+    summary: "Looping backgrounds for heroes, cards and wallpapers. Export as image, video, code or a prompt.",
+    finished: false, // until the quality pass (ticket 10)
+  },
+];
+
+export function toolHref(tool: Pick<Tool, "slug">) {
+  return `/tools/${tool.slug}`;
+}

@@ -1328,5 +1328,7 @@
 .toolCard:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
 .toolCardMedia { position: relative; aspect-ratio: 4 / 3; overflow: hidden; border-radius: var(--radius-surface); }
 .toolCard:hover .toolCardMedia { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08); }
-.toolCard h2 { margin: 0; font-size: 15px; font-weight: 500; }
+.toolCard h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 500; }
+/* Preview only: a tool still being built. */
+.toolStatus { padding: 4px 7px; border-radius: 6px; background: #ececec; color: var(--ink); font-size: 11px; font-weight: 500; line-height: 1; }
 .toolCard p { margin: 2px 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; }

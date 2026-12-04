@@ -1,0 +1,68 @@
+import { TOOLS, type Tool, type ToolSlug } from "./list";
+import { isToolsPreviewEnabled } from "./preview";
+
+/*
+ * The one place that decides who can use the tools. The proxy, every tools route, server action and API ask
+ * these functions, and nothing else decides access.
+ *
+ * Until the tools launch with the MCP they live on Preview only: anyone with the Preview link can use every
+ * tool, finished or not, and saving designs or making short share links needs an Inspora sign-in.
+ * Inspora Pro plugs in here at launch. Its rules for the tools aren't decided, so none are built.
+ *
+ * Pure, so client components can ask too, but only with the site their page passes down: the browser
+ * doesn't see the server's environment.
+ */
+
+/** Where this deployment serves the tools: Preview, or (once they launch) the launched site. */
+export type ToolsSite = "preview" | "launched";
+
+/** Who is asking. Server actions read the signed-in user from the session. */
+export type ToolsViewer = { userId: string | null };
+
+/**
+ * A visitor the request knows nothing about. Pages and the nav ask for `anyone`: they render the same for
+ * everyone and don't read the session (Clerk runs only where an account is needed, such as server actions).
+ */
+export const anyone: ToolsViewer = { userId: null };
+
+/** Null: this deployment serves no tools, so every /tools route 404s and the nav has no Tools entry. */
+export function toolsSite(env: Record<string, string | undefined> = process.env): ToolsSite | null {
+  // At launch the live site becomes "launched" here, together with the Pro rules below.
+  return isToolsPreviewEnabled(env) ? "preview" : null;
+}
+
+/** Whether the viewer can use the tools at all. */
+export function canUseTools(viewer: ToolsViewer, site: ToolsSite | null = toolsSite()): boolean {
+  // Pro plugs in here for the launched site; on Preview anyone with the link can use the tools.
+  return site !== null;
+}
+
+/** Whether the viewer can save designs and make short share links: both need an Inspora sign-in. */
+export function canSaveTools(viewer: ToolsViewer, site: ToolsSite | null = toolsSite()): boolean {
+  return canUseTools(viewer, site) && viewer.userId !== null;
+}
+
+/** The tools the viewer can open, in list order: every tool on Preview, finished ones on the launched site. */
+export function toolsFor(viewer: ToolsViewer, site: ToolsSite | null = toolsSite(), tools: readonly Tool[] = TOOLS): Tool[] {
+  if (!canUseTools(viewer, site)) return [];
+  return tools.filter((tool) => site === "preview" || tool.finished);
+}
+
+/** Whether the viewer can open this tool's pages; when not, they 404. */
+export function canUseTool(viewer: ToolsViewer, slug: ToolSlug, site: ToolsSite | null = toolsSite(), tools: readonly Tool[] = TOOLS): boolean {
+  return toolsFor(viewer, site, tools).some((tool) => tool.slug === slug);
+}
+
+/**
+ * Whether a /tools URL is served; other URLs aren't the tools' to decide. The proxy asks this before anything
+ * renders: under the site's root loading boundary a layout's notFound() still answers 200, with the page's
+ * content and title in the response (checked with a production build), so the layouts are only a second line.
+ */
+export function canOpenToolsPath(viewer: ToolsViewer, pathname: string, site: ToolsSite | null = toolsSite(), tools: readonly Tool[] = TOOLS): boolean {
+  const [start, section, slug] = pathname.split("/");
+  if (start !== "" || section !== "tools") return true;
+  if (!slug) return toolsFor(viewer, site, tools).length > 0; // never an empty /tools page
+  const tool = tools.find((candidate) => candidate.slug === slug);
+  // An unknown tool 404s anyway once the tools are on: no route matches it.
+  return tool ? canUseTool(viewer, tool.slug, site, tools) : canUseTools(viewer, site);
+}

@@ -1,11 +1,12 @@
+import { EFFECTS, type EffectModule } from "../effects";
 import type { BackgroundDesign, DrawResult } from "./design";
 import { BackgroundRenderer, supportsWebGL2 } from "./renderer";
 
 // Stills for tiles (presets, shapes, effects, the contact sheets): one hidden canvas and its renderer draw each
 // still, which is then copied into the tile's own 2D canvas, so a page full of tiles holds one WebGL context, not
-// one each. A small time budget per frame keeps a screen of tiles from blocking the page; a still whose programs
-// are still linking waits its turn while the others draw. While the GPU has dropped the context, stills wait for
-// it to come back.
+// one each (one per effects list: the improved effects sheet draws with its own). A small time budget per frame
+// keeps a screen of tiles from blocking the page; a still whose programs are still linking waits its turn while
+// the others draw. While the GPU has dropped a context, its stills wait for it to come back.
 
 /** How a tile shows its still. */
 export type StillView = {
@@ -19,15 +20,19 @@ export type StillView = {
    * sharply: a texture effect's tile, so its dots, lines and glyphs read at tile size.
    */
   loupe?: boolean;
+  /** The effects list to draw with: the improved effects sheet's. The site's own list otherwise. */
+  effects?: readonly EffectModule[];
 };
 
-type Job = { design: BackgroundDesign; target: HTMLCanvasElement; phase: number; view: StillView };
+type Painter = { canvas: HTMLCanvasElement; renderer: BackgroundRenderer };
+type Job = { design: BackgroundDesign; target: HTMLCanvasElement; phase: number; view: StillView; painter: Painter };
 
 const BUDGET_MS = 8;
 /** A loupe shows this share of the tile's width and height of the scaled frame, so it magnifies 2.5 times. */
 const LOUPE = 1 / 2.5;
 
-let shared: { canvas: HTMLCanvasElement; renderer: BackgroundRenderer | null } | null = null;
+/** The hidden canvas and renderer for each effects list; null where the browser gave no context. */
+const painters = new Map<readonly EffectModule[], Painter | null>();
 const queue: Job[] = [];
 let scheduled = false;
 /** Where a loupe's frame is read back to find its spot. */
@@ -84,15 +89,15 @@ function loupeSpot(source: HTMLCanvasElement): readonly [number, number] {
   return busiestSpot(g.getImageData(0, 0, width, height).data, width, height);
 }
 
-function drawJob(renderer: BackgroundRenderer, job: Job): DrawResult {
+function drawJob(job: Job): DrawResult {
   const { width, height } = job.target;
   const scale = job.view.scale ?? 1;
   const frameWidth = Math.round(width * scale);
   const frameHeight = Math.round(height * scale);
-  const result = renderer.draw(job.design, { width: frameWidth, height: frameHeight, phase: job.phase, frame: 0 });
+  const result = job.painter.renderer.draw(job.design, { width: frameWidth, height: frameHeight, phase: job.phase, frame: 0 });
   const g = job.target.getContext("2d");
   if (result !== "drawn" || !g) return result;
-  const source = shared!.canvas;
+  const source = job.painter.canvas;
   // read straight after the draw, while the WebGL canvas still holds its picture
   const spot = job.view.loupe ? loupeSpot(source) : null;
   if (spot) {
@@ -110,19 +115,25 @@ function drawJob(renderer: BackgroundRenderer, job: Job): DrawResult {
 
 function drain() {
   scheduled = false;
-  const renderer = shared?.renderer;
-  if (!renderer || renderer.lost) return;
   const started = performance.now();
+  let again = false;
   for (const job of queue.splice(0)) {
     if (!job.target.isConnected) continue;
-    if (performance.now() - started > BUDGET_MS) {
+    // a still whose context is lost waits in the queue; the context's return drains it
+    if (job.painter.renderer.lost) {
       queue.push(job);
       continue;
     }
-    const result = drawJob(renderer, job);
+    if (performance.now() - started > BUDGET_MS) {
+      queue.push(job);
+      again = true;
+      continue;
+    }
+    const result = drawJob(job);
     if (result === "waiting" || result === "lost") queue.push(job);
+    if (result === "waiting") again = true;
   }
-  if (queue.length) schedule();
+  if (again) schedule();
 }
 
 function schedule() {
@@ -137,16 +148,18 @@ function schedule() {
  */
 export function queueStill(design: BackgroundDesign, target: HTMLCanvasElement, phase = 0, view: StillView = {}): boolean {
   if (!supportsWebGL2()) return false;
-  if (!shared) {
+  const effects = view.effects ?? EFFECTS;
+  if (!painters.has(effects)) {
     const canvas = document.createElement("canvas");
-    const renderer = BackgroundRenderer.create(canvas);
+    const renderer = BackgroundRenderer.create(canvas, { effects });
     renderer?.onContextRestored(schedule);
-    shared = { canvas, renderer };
+    painters.set(effects, renderer ? { canvas, renderer } : null);
   }
-  if (!shared.renderer) return false;
+  const painter = painters.get(effects);
+  if (!painter) return false;
   const existing = queue.findIndex((job) => job.target === target);
   if (existing >= 0) queue.splice(existing, 1);
-  queue.push({ design, target, phase, view });
+  queue.push({ design, target, phase, view, painter });
   schedule();
   return true;
 }

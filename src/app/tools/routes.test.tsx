@@ -11,6 +11,7 @@ vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: { href: string; children: ReactNode }) => <a href={href} {...props}>{children}</a>,
 }));
 
+import BackgroundsDevLayout from "./backgrounds/dev/layout";
 import BackgroundsLayout from "./backgrounds/layout";
 import ToolsLayout from "./layout";
 import ToolsPage from "./page";
@@ -27,6 +28,7 @@ describe("/tools on production", () => {
     deployTo("production");
     expect(() => ToolsLayout({ children: null })).toThrow(NOT_FOUND);
     expect(() => BackgroundsLayout({ children: null })).toThrow(NOT_FOUND);
+    expect(() => BackgroundsDevLayout({ children: null })).toThrow(NOT_FOUND);
     expect(() => ToolsPage()).toThrow(NOT_FOUND);
   });
 
@@ -56,6 +58,7 @@ describe("/tools on Preview", () => {
     deployTo("preview");
     expect(ToolsLayout({ children: "tools" })).toBe("tools");
     expect(BackgroundsLayout({ children: "backgrounds" })).toBe("backgrounds");
+    expect(BackgroundsDevLayout({ children: "contact sheet" })).toBe("contact sheet");
   });
 
   it("lists Moving Backgrounds, tagged In progress until it's finished", () => {

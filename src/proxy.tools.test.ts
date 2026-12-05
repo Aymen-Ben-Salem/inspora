@@ -12,7 +12,7 @@ import proxy, { config } from "./proxy";
 const site = "https://www.inspora.design";
 const notServed = `${site}/_tools-not-served`;
 const event = {} as NextFetchEvent;
-const toolsUrls = ["/tools", "/tools/backgrounds", "/tools/backgrounds/s/abc", "/tools/backgrounds/embed", "/tools/unknown"];
+const toolsUrls = ["/tools", "/tools/backgrounds", "/tools/backgrounds/s/abc", "/tools/backgrounds/embed", "/tools/backgrounds/dev/looks", "/tools/unknown"];
 const get = (path: string) => proxy(new NextRequest(site + path), event);
 const serverAction = (path: string) => proxy(new NextRequest(site + path, { method: "POST", headers: { "next-action": "save-design" } }), event);
 const deployTo = (environment: "production" | "preview") => {

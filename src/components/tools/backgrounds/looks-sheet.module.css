@@ -1,0 +1,134 @@
+/* The looks contact sheet: Preview only, for the team to compare the renderer with Marko's build. */
+
+.sheet {
+  --pad: clamp(16px, 3.125vw, 45px);
+  width: 100%;
+  max-width: 1705px;
+  margin: 0 auto;
+  padding: 32px var(--pad) 96px;
+  color: var(--ink);
+}
+
+.head h1 { margin: 0; font-size: clamp(26px, 3vw, 36px); font-weight: 500; letter-spacing: -0.035em; }
+.head p { max-width: 640px; margin: 8px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
+
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 24px;
+  margin-top: 28px;
+  align-items: start;
+}
+
+.picture {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 28px rgb(0 0 0 / 0.08);
+  cursor: crosshair;
+  touch-action: pan-y pinch-zoom; /* a sideways drag moves the centre; an upward one still scrolls the page */
+}
+
+.live { position: absolute; inset: 0; }
+
+.centre {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+}
+
+.controls { display: flex; flex-direction: column; gap: 16px; }
+.controls h2 { margin: 0; font-size: 20px; font-weight: 500; letter-spacing: -0.02em; }
+.about { margin: 4px 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.credit { margin: 6px 0 0; font-size: 13px; color: var(--ink); }
+.credit a { color: inherit; }
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #f4f4f4;
+}
+.group h3 { margin: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
+
+.slider { display: grid; grid-template-columns: 76px minmax(0, 1fr) 36px; align-items: center; gap: 8px; font-size: 13px; }
+.slider input { width: 100%; accent-color: #161616; }
+.slider output { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+
+.button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
+  cursor: pointer;
+}
+.button:hover { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.25); }
+.button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.button[aria-pressed="true"] { background: #161616; color: #fff; box-shadow: none; }
+
+.swatches { display: flex; gap: 6px; }
+.swatches span { width: 24px; height: 24px; border-radius: 7px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08); }
+
+.readout { margin: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.gridHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 48px; }
+.gridHead h2 { margin: 0; font-size: 17px; font-weight: 500; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 20px 16px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tile canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 10px;
+}
+.tile[aria-pressed="true"] canvas { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #161616; }
+.tile:focus-visible { outline: none; }
+.tile:focus-visible canvas { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #161616; }
+.tileName { font-size: 14px; font-weight: 500; }
+.tileMeta { margin-top: -6px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+
+@media (max-width: 900px) {
+  .stage { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 520px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
+  .button { min-height: 44px; }
+  .slider { grid-template-columns: 64px minmax(0, 1fr) 36px; min-height: 44px; }
+}

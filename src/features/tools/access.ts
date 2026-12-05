@@ -54,15 +54,24 @@ export function canUseTool(viewer: ToolsViewer, slug: ToolSlug, site: ToolsSite 
 }
 
 /**
+ * Whether the viewer can open a tool's team pages under /tools/<slug>/dev (contact sheets and checks the team
+ * compares builds with): Preview only, even after the tool launches.
+ */
+export function canUseToolDevPages(viewer: ToolsViewer, slug: ToolSlug, site: ToolsSite | null = toolsSite(), tools: readonly Tool[] = TOOLS): boolean {
+  return site === "preview" && canUseTool(viewer, slug, site, tools);
+}
+
+/**
  * Whether a /tools URL is served; other URLs aren't the tools' to decide. The proxy asks this before anything
  * renders: under the site's root loading boundary a layout's notFound() still answers 200, with the page's
  * content and title in the response (checked with a production build), so the layouts are only a second line.
  */
 export function canOpenToolsPath(viewer: ToolsViewer, pathname: string, site: ToolsSite | null = toolsSite(), tools: readonly Tool[] = TOOLS): boolean {
-  const [start, section, slug] = pathname.split("/");
+  const [start, section, slug, page] = pathname.split("/");
   if (start !== "" || section !== "tools") return true;
   if (!slug) return toolsFor(viewer, site, tools).length > 0; // never an empty /tools page
   const tool = tools.find((candidate) => candidate.slug === slug);
   // An unknown tool 404s anyway once the tools are on: no route matches it.
-  return tool ? canUseTool(viewer, tool.slug, site, tools) : canUseTools(viewer, site);
+  if (!tool) return canUseTools(viewer, site);
+  return page === "dev" ? canUseToolDevPages(viewer, tool.slug, site, tools) : canUseTool(viewer, tool.slug, site, tools);
 }

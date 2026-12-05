@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anyone, canOpenToolsPath, canSaveTools, canUseTool, canUseTools, toolsFor, toolsSite } from "./access";
+import { anyone, canOpenToolsPath, canSaveTools, canUseTool, canUseToolDevPages, canUseTools, toolsFor, toolsSite } from "./access";
 import { TOOLS } from "./list";
 
 const signedIn = { userId: "user_123" };
@@ -68,6 +68,17 @@ describe("tools URLs, as the proxy asks before anything renders", () => {
     expect(canOpenToolsPath(anyone, "/tools", "launched", [backgrounds])).toBe(false);
     expect(canOpenToolsPath(anyone, "/tools/backgrounds/s/abc", "launched", [finishedBackgrounds])).toBe(true);
     expect(canOpenToolsPath(anyone, "/tools", "launched", [finishedBackgrounds])).toBe(true);
+  });
+
+  it("serves a tool's team pages (/dev) on Preview only, even once the tool is finished", () => {
+    const dev = "/tools/backgrounds/dev/looks";
+    expect(canUseToolDevPages(anyone, "backgrounds", "preview")).toBe(true);
+    expect(canOpenToolsPath(anyone, dev, "preview")).toBe(true);
+    expect(canUseToolDevPages(anyone, "backgrounds", "launched", [finishedBackgrounds])).toBe(false);
+    expect(canOpenToolsPath(anyone, dev, "launched", [finishedBackgrounds])).toBe(false);
+    expect(canOpenToolsPath(anyone, "/tools/backgrounds/s/abc", "launched", [finishedBackgrounds])).toBe(true);
+    expect(canUseToolDevPages(signedIn, "backgrounds", null)).toBe(false);
+    expect(canOpenToolsPath(signedIn, dev, null)).toBe(false);
   });
 
   it("leaves other URLs alone", () => {

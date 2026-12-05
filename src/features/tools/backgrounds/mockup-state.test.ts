@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
-import { historyReducer, initialHistory, sortEffects, stackEffect } from "./mockup-state";
-import { EFFECTS, HOUSE_PRESETS, LOOKS, WORK_PRESETS } from "./mockup-data";
+import { archivePalette } from "./color/archive-palettes";
+import { EFFECTS, LOOKS } from "./mockup-data";
+import { historyReducer, initialHistory, palettePatch, presetDesign, remixDesign, shuffledColours, sortEffects, stackEffect } from "./mockup-state";
+import { PRESETS } from "./presets";
 
 it("lands a slider drag as one undo step", () => {
   let state = initialHistory();
@@ -19,11 +21,39 @@ it("keeps effects in the catalogue order whatever order they are added", () => {
   expect(ids).toEqual(["reeds", "bloom", "grain"]);
 });
 
-it("carries only the kept looks, effects and presets", () => {
+it("opens on Folio and draws every preset with the mockup's looks and effects", () => {
   expect(LOOKS).toHaveLength(27);
   expect(EFFECTS).toHaveLength(29);
-  expect(HOUSE_PRESETS).toHaveLength(54);
-  expect(WORK_PRESETS).toHaveLength(34);
-  expect(WORK_PRESETS.some((p) => p.slug.startsWith("x-"))).toBe(false);
-  expect([...HOUSE_PRESETS, ...WORK_PRESETS].every((p) => LOOKS.some((l) => l.id === p.look))).toBe(true);
+  expect(initialHistory().present.presetSlug).toBe("folio");
+  for (const preset of PRESETS) {
+    const design = presetDesign(preset.id);
+    expect(LOOKS.some((l) => l.id === design.look), preset.id).toBe(true);
+    expect(design.effects.every((e) => EFFECTS.some((x) => x.id === e.id)), preset.id).toBe(true);
+  }
+});
+
+it("settles the credit after every edit: dropped for good once neither look nor colours are the work's, back on undo", () => {
+  let state = { ...initialHistory(), present: presetDesign("shader-dial") };
+  state = historyReducer(state, { type: "edit", patch: { look: "mesh" } });
+  expect(state.present.origin.preset).toBe("shader-dial");
+  state = historyReducer(state, { type: "edit", patch: { cols: ["#000000", "#ffffff"], locks: [false, false] } });
+  expect(state.present.origin.preset).toBeNull();
+  state = historyReducer(state, { type: "edit", patch: { look: "satin" } });
+  expect(state.present.origin.preset).toBeNull();
+  state = historyReducer(historyReducer(state, { type: "undo" }), { type: "undo" });
+  expect(state.present.origin.preset).toBe("shader-dial");
+});
+
+it("credits a palette while its colours stay, and Shuffle keeps locked colours", () => {
+  const design = presetDesign("folio");
+  let state = { ...initialHistory(), present: design };
+  state = historyReducer(state, { type: "edit", patch: palettePatch(archivePalette("7-8")!, design) });
+  expect(state.present.origin).toEqual({ preset: "folio", palette: "7-8" });
+  state = historyReducer(state, { type: "edit", patch: { locks: [true, false, false, false, false] } });
+  state = historyReducer(state, { type: "edit", patch: shuffledColours(state.present) });
+  expect(state.present.cols[0]).toBe("#0b252d");
+  expect(state.present.origin.palette).toBeNull();
+  const remixed = remixDesign(design, [archivePalette("ui-cards")!], () => 0.3);
+  expect(remixed.origin.palette).toBe("ui-cards");
+  expect(remixed.cols).toEqual(archivePalette("ui-cards")!.colours);
 });

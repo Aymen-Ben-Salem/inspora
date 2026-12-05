@@ -58,3 +58,34 @@ export function oklabToHex(lab: Oklab): string {
       .join("")
   );
 }
+
+/** A colour's chroma (how colourful it is) and hue angle in radians, from OKLab. */
+export const chromaOf = ([, a, b]: Oklab) => Math.hypot(a, b);
+export const hueOf = ([, a, b]: Oklab) => Math.atan2(b, a);
+
+const inGamut = (lab: Oklab) => oklabToLinear(lab).every((v) => v >= -1e-4 && v <= 1 + 1e-4);
+
+/**
+ * An OKLCH colour (lightness 0..1, chroma, hue in radians) as "#rrggbb". A colour sRGB can't show keeps its
+ * lightness and hue and loses chroma until it fits, so a light colour stays exactly as light: clipping each
+ * channel instead would darken it and turn its hue.
+ */
+export function oklchToHex(L: number, C: number, h: number): string {
+  // black and white have no chroma to give: the gamut check's tolerance would let a trace of one through
+  if (L <= 0) return "#000000";
+  if (L >= 1) return "#ffffff";
+  const lightness = L;
+  const at = (c: number): Oklab => [lightness, c * Math.cos(h), c * Math.sin(h)];
+  let chroma = Math.max(0, C);
+  if (!inGamut(at(chroma))) {
+    let low = 0;
+    let high = chroma;
+    for (let i = 0; i < 20; i++) {
+      const mid = (low + high) / 2;
+      if (inGamut(at(mid))) low = mid;
+      else high = mid;
+    }
+    chroma = low;
+  }
+  return oklabToHex(at(chroma));
+}

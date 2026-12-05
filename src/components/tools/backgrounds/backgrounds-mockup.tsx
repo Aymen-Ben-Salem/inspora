@@ -31,6 +31,8 @@ import {
   ImageUp,
   LayoutGrid,
   LocateFixed,
+  Lock,
+  LockOpen,
   Maximize,
   Minimize,
   Palette,
@@ -45,29 +47,37 @@ import {
   Shapes,
   Shuffle,
   Sparkles,
+  Trash2,
   Undo2,
   WandSparkles,
   X,
 } from "lucide-react";
-import { EFFECT_GROUPS, EFFECTS, HOUSE_PRESETS, LOOKS, REMIX_PALETTES, WORK_PRESETS } from "@/features/tools/backgrounds/mockup-data";
+import { ARCHIVE_PALETTES, type ArchivePalette } from "@/features/tools/backgrounds/color/archive-palettes";
+import { ImagePaletteError, paletteFromImage } from "@/features/tools/backgrounds/color/image-palette";
+import { MAX_COLOURS, MIN_COLOURS, type Swatches as SwatchSet, addColour, removeColour, reverseColours, setColour, toggleLock } from "@/features/tools/backgrounds/color/palette";
+import { type Credit, creditLine as lineOf, designCredits } from "@/features/tools/backgrounds/credits";
+import { type LookId, lookById } from "@/features/tools/backgrounds/looks";
+import { EFFECT_GROUPS, EFFECTS, LOOKS } from "@/features/tools/backgrounds/mockup-data";
 import {
   type Design,
   type Frame,
+  backgroundDesign,
   effectById,
   historyReducer,
   initialHistory,
+  palettePatch,
   presetDesign,
   remixDesign,
-  rgbToHex,
-  luminance,
-  shufflePalette,
+  shuffledColours,
   sortEffects,
   stackEffect,
 } from "@/features/tools/backgrounds/mockup-state";
+import { LISTED_HOUSE_PRESETS, WORK_PRESETS, presetById, sameAsPreset, workPreset } from "@/features/tools/backgrounds/presets";
+import { type Works, workHref } from "@/features/tools/backgrounds/presets/catalog-work";
 import { Group, Option, OptionGroup, Picker, Switcher, usePhone, useWide } from "../picker";
-import { ColourEditor } from "./colour-editor";
+import { ColourPicker } from "./colour-picker";
+import { CroppedMedia } from "./cropped-media";
 import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportKinds, ExportMore, ExportOptions } from "./export-panel";
-import type { Original } from "@/features/tools/backgrounds/originals";
 import { Stage, Still, paletteThumb } from "./stage";
 import styles from "../tools.module.css";
 
@@ -121,26 +131,11 @@ function moveRadio(event: ReactKeyboardEvent<HTMLElement>) {
 
 const frameName = (frame: Frame) => [...FRAMES, ...PLACEMENTS].find(([f]) => f === frame)?.[1] ?? frame.replace(":", " × ");
 
-type Credit = { kind: "After" | "Started from" | "Shape after" | "Colours from"; title: string; creator: string; slug: string };
-
-function creditsFor(design: Design): Credit[] {
-  const credits: Credit[] = [];
-  const work = WORK_PRESETS.find((p) => p.slug === design.presetSlug);
-  if (work) {
-    const sameLook = design.look === work.look;
-    const sameCols = design.cols.join() === work.cols.join();
-    if (sameLook || sameCols) credits.push({ kind: sameLook && sameCols ? "After" : "Started from", title: work.title, creator: work.creator, slug: work.slug });
-  }
-  const look = LOOKS.find((l) => l.id === design.look);
-  const shapeWork = look?.after ? WORK_PRESETS.find((p) => p.slug === look.after) : undefined;
-  if (shapeWork && shapeWork.slug !== work?.slug) credits.push({ kind: "Shape after", title: shapeWork.title, creator: shapeWork.creator, slug: shapeWork.slug });
-  const palette = design.palette ? REMIX_PALETTES.find((p) => p.slug === design.palette) : undefined;
-  if (palette && palette.cols.some((c) => design.cols.includes(c))) credits.push({ kind: "Colours from", title: palette.title, creator: `@${palette.handle}`, slug: palette.slug });
-  return credits;
-}
-
-function presetLabel(slug: string) {
-  return HOUSE_PRESETS.find((p) => p.slug === slug)?.title ?? WORK_PRESETS.find((p) => p.slug === slug)?.title ?? "Folio";
+/** A preset's name: Inspora's own, or the title of the work it was made after (from the catalog). */
+function presetLabel(id: string, works: Works) {
+  const preset = presetById(id);
+  if (!preset) return "Folio";
+  return preset.kind === "house" ? preset.name : (works[preset.post]?.title ?? "a work on Inspora");
 }
 
 // Searching the presets matches every word typed, ignoring case and accents, against a preset's name, its shape,
@@ -148,17 +143,24 @@ function presetLabel(slug: string) {
 const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const shapeName = (id: string) => LOOKS.find((l) => l.id === id)?.name ?? "";
 type PresetItem = { slug: string; title: string; by?: string; find: string };
-const PRESET_GROUPS: { label: string; items: PresetItem[] }[] = [
-  ...(["Studio", "Grain", "Bold"] as const).map((group) => ({
-    label: `Inspora · ${group}`,
-    items: HOUSE_PRESETS.filter((p) => p.shown && p.group === group).map((p) => ({ slug: p.slug, title: p.title, find: fold(`${p.title} ${shapeName(p.look)} ${group}`) })),
-  })),
-  {
-    label: "After works on Inspora",
-    items: WORK_PRESETS.map((p) => ({ slug: p.slug, title: p.title, by: p.creator, find: fold(`${p.title} ${p.creator} ${p.handle} ${shapeName(p.look)}`) })),
-  },
-];
-const PRESET_COUNT = PRESET_GROUPS.reduce((n, g) => n + g.items.length, 0);
+/** Inspora's listed presets in their groups, then the ones after works that are public now (the catalog says). */
+function presetGroupsFor(works: Works): { label: string; items: PresetItem[] }[] {
+  return [
+    ...(["Studio", "Grain", "Bold"] as const).map((group) => ({
+      label: `Inspora · ${group}`,
+      items: LISTED_HOUSE_PRESETS.filter((p) => p.group === group).map((p) => ({ slug: p.id, title: p.name, find: fold(`${p.name} ${shapeName(p.design.look)} ${group}`) })),
+    })),
+    {
+      label: "After works on Inspora",
+      items: WORK_PRESETS.flatMap((p) => {
+        const work = works[p.post];
+        if (!work) return [];
+        const { name, username } = work.creator;
+        return [{ slug: p.id, title: work.title, by: name, find: fold(`${work.title} ${name} ${username} ${shapeName(p.design.look)}`) }];
+      }),
+    },
+  ];
+}
 
 /** No visible scrollbar in a panel: a soft fade at the top or bottom says there is more to scroll to. */
 function scrollFade(node: HTMLElement | null) {
@@ -199,7 +201,10 @@ function readSaved(): SavedPreset[] {
   if (savedCache) return savedCache;
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "[]");
-    savedCache = Array.isArray(raw) ? raw.filter(isSavedPreset).map((p) => ({ ...p, design: { ...presetDesign(p.design.presetSlug), ...p.design } })) : [];
+    // Kept before ticket 05: Silk was "flow", and the design had no origin (it settles on the next change).
+    savedCache = Array.isArray(raw)
+      ? raw.filter(isSavedPreset).map((p) => ({ ...p, design: { ...presetDesign(p.design.presetSlug), ...p.design, look: p.design.look === "flow" ? "silk" : p.design.look } }))
+      : [];
   } catch {
     savedCache = [];
   }
@@ -229,11 +234,11 @@ function subscribeSaved(notify: () => void) {
 }
 /** What makes two designs look the same (the frame is the working size, not part of the look). */
 const designKey = (d: Design) =>
-  JSON.stringify([d.presetSlug, d.look, d.cols, d.size, d.warp, d.speed, d.extra, d.effects.map((e) => [e.id, e.a, e.b, e.modes]), d.mirrorX, d.mirrorY, d.centre, d.seed, d.palette]);
+  JSON.stringify([d.presetSlug, d.look, d.cols, d.size, d.warp, d.speed, d.extra, d.effects.map((e) => [e.id, e.a, e.b, e.modes]), d.mirrorX, d.mirrorY, d.centre, d.seed, d.origin?.preset, d.origin?.palette]);
 /** A saved design is named after its preset while it keeps the preset's shape, else after its shape: "Aurora", "Aurora 2". */
-function savedName(design: Design, saved: SavedPreset[]) {
-  const preset = HOUSE_PRESETS.find((p) => p.slug === design.presetSlug) ?? WORK_PRESETS.find((p) => p.slug === design.presetSlug);
-  const base = preset && preset.look === design.look ? preset.title : shapeName(design.look) || "Design";
+function savedName(design: Design, saved: SavedPreset[], works: Works) {
+  const preset = presetById(design.presetSlug);
+  const base = preset && preset.design.look === design.look && (preset.kind === "house" || works[preset.post]) ? presetLabel(preset.id, works) : shapeName(design.look) || "Design";
   const taken = new Set(saved.map((p) => p.name));
   let name = base;
   for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
@@ -299,19 +304,11 @@ function Swatches({ cols, small }: { cols: string[]; small?: boolean }) {
   );
 }
 
-async function coloursFromImage(file: File, count: number): Promise<string[]> {
-  const bitmap = await createImageBitmap(file);
-  const canvas = document.createElement("canvas");
-  canvas.width = 24;
-  canvas.height = 24;
-  const ctx = canvas.getContext("2d")!;
-  ctx.drawImage(bitmap, 0, 0, 24, 24);
-  const data = ctx.getImageData(0, 0, 24, 24).data;
-  const pixels: string[] = [];
-  for (let i = 0; i < data.length; i += 4) pixels.push(rgbToHex(data[i], data[i + 1], data[i + 2]));
-  pixels.sort((a, b) => luminance(a) - luminance(b));
-  return Array.from({ length: count }, (_, i) => pixels[Math.floor(((i + 0.5) / count) * pixels.length)]);
-}
+const IMAGE_TROUBLE: Record<ImagePaletteError["reason"], string> = {
+  "not-an-image": "That file isn't an image.",
+  unreadable: "That image couldn't be read.",
+  empty: "That image has no colours to take (it's all transparent).",
+};
 
 const REDUCED = "(prefers-reduced-motion: reduce)";
 function subscribeReducedMotion(notify: () => void) {
@@ -341,7 +338,7 @@ type Trial = { name: string; design: Design };
 /** A short message at the foot of the screen, sometimes with Undo. */
 type Toast = { text: string; undo?: () => void };
 
-export function BackgroundsMockup({ originals }: { originals: Record<string, Original> }) {
+export function BackgroundsMockup({ works }: { works: Works }) {
   const [history, dispatch] = useReducer(historyReducer, undefined, initialHistory);
   const design = history.present;
   const phone = usePhone();
@@ -435,10 +432,10 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   }, [design, saved]);
   const saveDesign = useCallback(() => {
     if (savedMatch) return say(`Already saved as “${savedMatch.name}”`);
-    const item: SavedPreset = { id: newId(), name: savedName(design, saved), design: { ...design } };
+    const item: SavedPreset = { id: newId(), name: savedName(design, saved, works), design: { ...design } };
     writeSaved([item, ...saved]);
     say(`Saved as “${item.name}”`);
-  }, [design, saved, savedMatch, say]);
+  }, [design, saved, savedMatch, say, works]);
   const removeSaved = useCallback((item: SavedPreset) => {
     const index = saved.findIndex((p) => p.id === item.id);
     writeSaved(saved.filter((p) => p.id !== item.id));
@@ -489,7 +486,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   }, [say]);
 
   const shuffle = useCallback(() => {
-    edit({ cols: shufflePalette(design), palette: null });
+    edit(shuffledColours(design));
     setActiveColour(null);
   }, [design, edit]);
 
@@ -532,16 +529,22 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
     return () => window.removeEventListener("keydown", onKey);
   }, [shuffle, saveDesign, step, toggleFullscreen, togglePlay]);
 
-  const credits = useMemo(() => creditsFor(design), [design]);
+  // The works credited come from the catalog: a preset or palette whose work isn't public isn't offered.
+  const presetGroupsAll = useMemo(() => presetGroupsFor(works), [works]);
+  const presetCount = presetGroupsAll.reduce((n, g) => n + g.items.length, 0);
+  const palettes = useMemo(() => ARCHIVE_PALETTES.filter((p) => works[p.post]), [works]);
+  const credits = useMemo(() => designCredits(backgroundDesign(design), design.origin, works), [design, works]);
   const look = LOOKS.find((l) => l.id === design.look) ?? LOOKS[0];
-  const work = WORK_PRESETS.find((p) => p.slug === design.presetSlug);
-  const preset = useMemo(() => presetDesign(design.presetSlug), [design.presetSlug]);
-  const edited = design.look !== preset.look || design.cols.join() !== preset.cols.join() || design.size !== preset.size || design.warp !== preset.warp || design.effects.length !== preset.effects.length;
-  const creditLine = credits.map((c) => `${c.kind} ${c.title} by ${c.creator}`).join(" · ");
-  const originalCredit = work && credits.find((c) => c.slug === work.slug);
-  const original = work ? originals[work.slug] : undefined;
+  const startedFrom = presetById(design.presetSlug);
+  const edited = !startedFrom || !sameAsPreset(backgroundDesign(design), startedFrom);
+  const creditLine = lineOf(credits);
+  // "View original" while the design is still after a work: its clip or picture, zoomed to the matched crop.
+  const after = workPreset(design.origin.preset);
+  const originalCredit = after && credits.find((c) => c.post === after.post && (c.kind === "After" || c.kind === "Started from"));
+  const work = originalCredit ? works[originalCredit.post] : undefined;
+  const original = work?.media ?? undefined;
   const originalThumb = original?.poster ?? (original?.type === "image" ? original.src : undefined);
-  const shapeWork = look.after ? WORK_PRESETS.find((p) => p.slug === look.after) : undefined;
+  const shapeCredit: Credit | undefined = credits.find((c) => c.kind === "Shape after");
 
   // When a creator's work comes into the design (by Remix, a preset, a palette, a shape or undo), the stage credits
   // it for a few seconds, then the note fades; the tiles, the Shape note and every export keep the credit. A credit
@@ -549,8 +552,8 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   const [creditSeen, setCreditSeen] = useState({ line: "", slugs: [] as string[] });
   const [creditNote, setCreditNote] = useState({ text: "", shown: false });
   if (creditLine !== creditSeen.line) {
-    const arrived = credits.some((c) => !creditSeen.slugs.includes(c.slug));
-    setCreditSeen({ line: creditLine, slugs: credits.map((c) => c.slug) });
+    const arrived = credits.some((c) => !creditSeen.slugs.includes(c.post));
+    setCreditSeen({ line: creditLine, slugs: credits.map((c) => c.post) });
     setCreditNote((note) => (arrived ? { text: creditLine, shown: true } : !creditLine ? { ...note, shown: false } : note.shown ? { ...note, text: creditLine } : note));
   }
   useEffect(() => {
@@ -575,14 +578,13 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   };
   const lookPatch = (id: string): Partial<Design> => ({ look: id, extra: LOOKS.find((l) => l.id === id)?.extra?.value ?? 0.5 });
   // A palette from an Inspora work replaces the colours (and their locks); its work is credited while they stay.
-  const palettePatch = (slug: string): Partial<Design> => {
-    const palette = REMIX_PALETTES.find((p) => p.slug === slug)!;
-    return { cols: [...palette.cols], locks: palette.cols.map(() => false), palette: slug };
-  };
-  const applyPalette = (slug: string) => {
-    edit(palettePatch(slug));
+  const applyPalette = (palette: ArchivePalette) => {
+    edit(palettePatch(palette, design));
     setActiveColour(null);
   };
+  // The swatches: add, remove, reverse, lock and pick keep each lock with its colour.
+  const swatchSet: SwatchSet = { colours: design.cols, locks: design.locks };
+  const editSwatches = (next: SwatchSet, live?: boolean) => edit({ cols: [...next.colours], locks: [...next.locks] }, live);
   const effectsWith = (id: string) => {
     const has = design.effects.some((e) => e.id === id);
     return has ? design.effects.filter((e) => e.id !== id) : sortEffects([...design.effects, stackEffect(id)]);
@@ -646,7 +648,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
   // Every preset stays mounted while searching, so its preview is drawn once; the ones that don't match hide.
   const words = fold(query).split(/\s+/).filter(Boolean);
   const searching = words.length > 0;
-  const presetGroups = PRESET_GROUPS.map((group) => {
+  const presetGroups = presetGroupsAll.map((group) => {
     const shown = searching ? group.items.filter((p) => words.every((w) => p.find.includes(w))) : group.items;
     return { ...group, shown, tabStop: shown[firstFocusable(shown, (x) => x.slug === design.presetSlug)]?.slug };
   });
@@ -737,7 +739,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
         options={[{ value: "inspora", label: "Inspora" }, { value: "saved", label: "Saved", count: saved.length }]}
       />
       {presetsView === "inspora" || saved.length ? (
-        <SearchField value={query} onChange={setQuery} inputRef={searchRef} placeholder={presetsView === "saved" ? "Search saved presets" : `Search ${PRESET_COUNT} presets`} />
+        <SearchField value={query} onChange={setQuery} inputRef={searchRef} placeholder={presetsView === "saved" ? "Search saved presets" : `Search ${presetCount} presets`} />
       ) : null}
     </div>
   );
@@ -774,7 +776,8 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
       <Picker open={shapeOpen} onClose={closeShape} title="Shapes" description="Every shape keeps your colours and settings." className={styles.popShapes} returnFocus={shapeTrigger} bare>
         <OptionGroup label={phone ? `${LOOKS.length} shapes` : `${LOOKS.length} shapes · hover to try one`} columns="menu" onPreviewEnd={endTrial}>
           {LOOKS.map((l, i) => {
-            const after = l.after ? WORK_PRESETS.find((p) => p.slug === l.after)?.creator : undefined;
+            const form = lookById(l.id as LookId).shapeAfter;
+            const after = form ? (works[form.post]?.creator.name ?? form.creator.name) : undefined;
             return (
               <Option
                 key={l.id}
@@ -811,7 +814,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
           <div className={styles.offer}>
             <Swatches cols={look.cols} small />
             <span>{look.name}’s own colours</span>
-            <button type="button" className={styles.textButton} onClick={() => edit({ cols: [...look.cols!], locks: look.cols!.map(() => false), palette: null })}>Use</button>
+            <button type="button" className={styles.textButton} onClick={() => edit({ cols: [...look.cols!], locks: look.cols!.map(() => false) })}>Use</button>
           </div>
         ) : null}
         <Group
@@ -853,7 +856,11 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
           </label>
         </Group>
         <p className={styles.note}>Drag the picture to move its centre, or focus the centre and use the arrow keys.</p>
-        {shapeWork ? <p className={styles.note}>Shape after <Link href={`/posts/${shapeWork.slug}` as Route}>{shapeWork.title}</Link> by {shapeWork.creator}</p> : null}
+        {shapeCredit ? (
+          <p className={styles.note}>
+            Shape after {shapeCredit.href ? <Link href={shapeCredit.href as Route}>{shapeCredit.title}</Link> : shapeCredit.title} by {shapeCredit.creator.name}
+          </p>
+        ) : null}
       </>
     ),
     colours: (
@@ -872,27 +879,41 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
                 onClick={() => setActiveColour(activeColour === i ? null : i)}
               />
             ))}
-            {design.cols.length < 6 ? (
-              <button type="button" className={`${styles.swatch} ${styles.addSwatch}`} aria-label="Add a colour" onClick={() => { edit({ cols: [...design.cols, design.cols.at(-1)!], locks: [...design.locks, false] }); setActiveColour(design.cols.length); }}>
+            {design.cols.length < MAX_COLOURS ? (
+              <button type="button" className={`${styles.swatch} ${styles.addSwatch}`} aria-label="Add a colour" onClick={() => { editSwatches(addColour(swatchSet)); setActiveColour(design.cols.length); }}>
                 <Plus size={16} aria-hidden="true" />
               </button>
             ) : null}
           </div>
           {activeColour !== null && design.cols[activeColour] ? (
-            <ColourEditor
-              key={`${activeColour}-${history.past.length}`}
+            <ColourPicker
               colour={design.cols[activeColour]}
-              locked={design.locks[activeColour]}
-              canRemove={design.cols.length > 2}
-              onLive={(hex) => edit({ cols: design.cols.map((c, i) => (i === activeColour ? hex : c)) }, true)}
+              onLive={(hex) => editSwatches(setColour(swatchSet, activeColour, hex), true)}
               onCommit={commit}
-              onToggleLock={() => edit({ locks: design.locks.map((l, i) => (i === activeColour ? !l : l)) })}
-              onRemove={() => { edit({ cols: design.cols.filter((_, i) => i !== activeColour), locks: design.locks.filter((_, i) => i !== activeColour) }); setActiveColour(null); }}
-            />
+            >
+              <button
+                type="button"
+                className={styles.iconButton}
+                aria-pressed={design.locks[activeColour]}
+                aria-label={design.locks[activeColour] ? "Unlock this colour" : "Lock this colour (Shuffle keeps it)"}
+                onClick={() => editSwatches(toggleLock(swatchSet, activeColour))}
+              >
+                {design.locks[activeColour] ? <Lock size={16} aria-hidden="true" /> : <LockOpen size={16} aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                className={styles.iconButton}
+                aria-label="Remove this colour"
+                disabled={design.cols.length <= MIN_COLOURS}
+                onClick={() => { editSwatches(removeColour(swatchSet, activeColour)); setActiveColour(null); }}
+              >
+                <Trash2 size={16} aria-hidden="true" />
+              </button>
+            </ColourPicker>
           ) : null}
           <div className={styles.actionRow}>
             <button type="button" className={styles.textButton} onClick={(e) => { turnIcon(e, 180); shuffle(); }}><Shuffle size={14} aria-hidden="true" />Shuffle <kbd>R</kbd></button>
-            <button type="button" className={styles.textButton} onClick={() => edit({ cols: [...design.cols].reverse(), locks: [...design.locks].reverse() })}><ArrowLeftRight size={14} aria-hidden="true" />Reverse</button>
+            <button type="button" className={styles.textButton} onClick={() => editSwatches(reverseColours(swatchSet))}><ArrowLeftRight size={14} aria-hidden="true" />Reverse</button>
             <button type="button" className={styles.textButton} onClick={() => imageInput.current?.click()}><ImageUp size={14} aria-hidden="true" />From image</button>
             <input
               ref={imageInput}
@@ -903,30 +924,37 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
                 const file = event.target.files?.[0];
                 event.target.value = "";
                 if (!file) return;
+                // Read here, on this device: the picture is never uploaded.
                 try {
-                  const cols = await coloursFromImage(file, design.cols.length);
-                  edit({ cols, locks: cols.map(() => false), palette: null });
+                  const cols = await paletteFromImage(file);
+                  edit({ cols, locks: cols.map(() => false) });
+                  setActiveColour(null);
                   say("Colours taken from your image. It never left this device.");
-                } catch { say("That image couldn't be read."); }
+                } catch (error) {
+                  say(error instanceof ImagePaletteError ? IMAGE_TROUBLE[error.reason] : IMAGE_TROUBLE.unreadable);
+                }
               }}
             />
           </div>
         </Group>
-        <OptionGroup label="From works on Inspora" count={REMIX_PALETTES.length} columns="palettes" onPreviewEnd={endTrial}>
-          {REMIX_PALETTES.map((p, i) => (
-            <Option
-              key={p.slug}
-              label={`${p.title}, colours by @${p.handle}`}
-              selected={design.palette === p.slug}
-              focusable={i === firstFocusable(REMIX_PALETTES, (x) => x.slug === design.palette)}
-              onPreview={() => tryOn(`${p.title}’s colours`, { ...design, ...palettePatch(p.slug) })}
-              onSelect={() => applyPalette(p.slug)}
-            >
-              <span className={styles.paletteStrip}>{p.cols.map((c, k) => <i key={k} style={{ background: c }} />)}</span>
-              <span className={styles.tileName}>{p.title}</span>
-              <span className={styles.tileMeta}>@{p.handle}</span>
-            </Option>
-          ))}
+        <OptionGroup label="From works on Inspora" count={palettes.length} columns="palettes" hidden={!palettes.length} onPreviewEnd={endTrial}>
+          {palettes.map((p, i) => {
+            const from = works[p.post];
+            return (
+              <Option
+                key={p.post}
+                label={`${from.title}, colours by @${from.creator.username}`}
+                selected={design.origin.palette === p.post}
+                focusable={i === firstFocusable(palettes, (x) => x.post === design.origin.palette)}
+                onPreview={() => tryOn(`${from.title}’s colours`, { ...design, ...palettePatch(p, design) })}
+                onSelect={() => applyPalette(p)}
+              >
+                <span className={styles.paletteStrip}>{p.colours.map((c, k) => <i key={k} style={{ background: c }} />)}</span>
+                <span className={styles.tileName}>{from.title}</span>
+                <span className={styles.tileMeta}>@{from.creator.username}</span>
+              </Option>
+            );
+          })}
         </OptionGroup>
       </>
     ),
@@ -1082,7 +1110,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
           </Picker>
         </div>
         <div className={styles.toolGroup} data-end>
-          <button type="button" className={styles.toolButton} data-icon aria-label="Remix: a new shape, colours and effects" data-tip="Remix: a new shape, colours and effects" data-tip-side="bottom-end" onClick={(e) => { turnIcon(e, 144); edit(remixDesign(design)); setActiveColour(null); }}><Sparkles size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+          <button type="button" className={styles.toolButton} data-icon aria-label="Remix: a new shape, colours and effects" data-tip="Remix: a new shape, colours and effects" data-tip-side="bottom-end" onClick={(e) => { turnIcon(e, 144); edit(remixDesign(design, palettes)); setActiveColour(null); }}><Sparkles size={16} strokeWidth={1.75} aria-hidden="true" /></button>
           <button type="button" className={styles.toolButton} data-icon aria-label="Shuffle colours" aria-keyshortcuts="R" data-tip="Shuffle colours · R" data-tip-side="bottom-end" onClick={(e) => { turnIcon(e, 180); shuffle(); }}><Shuffle size={16} strokeWidth={1.75} aria-hidden="true" /></button>
           <button
             ref={saveButton}
@@ -1114,30 +1142,25 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
           {trial && !fullscreen ? (
             <p className={styles.trying} aria-hidden="true">Trying <b>{trial.name}</b><span>Click to keep it</span></p>
           ) : null}
-          {viewOriginal && work ? (
-            <div className={styles.original} style={paletteThumb(work.cols)}>
-              {original?.type === "video" ? (
-                <video className={styles.originalMedia} src={original.src} poster={original.poster} autoPlay muted loop playsInline aria-label={original.alt} />
-              ) : original ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img className={styles.originalMedia} src={original.src} alt={original.alt} />
-              ) : null}
+          {viewOriginal && work && after ? (
+            <div className={styles.original} style={paletteThumb([...after.design.colours])}>
+              {original ? <CroppedMedia media={original} crop={after.crop} className={styles.originalMedia} /> : null}
               <p className={styles.originalCredit}>
-                <span><b>{work.title}</b> by {work.creator}</span>
-                <Link href={`/posts/${work.slug}` as Route}>Open on Inspora</Link>
+                <span><b>{work.title}</b> by {work.creator.name}</span>
+                <Link href={workHref(work.post) as Route}>Open on Inspora</Link>
                 <button ref={backButton} type="button" className={styles.creditButton} onClick={() => showOriginal(false)}>Back to yours</button>
               </p>
             </div>
           ) : (
             <div className={styles.stageControls} role="group" aria-label="Playback">
               {/* While the design is after a work, its original is one press away, next to play and full screen. */}
-              {work && originalCredit ? (
+              {work ? (
                 <button
                   ref={originalButton}
                   type="button"
                   className={styles.originalThumb}
-                  aria-label={`View the original, ${work.title} by ${work.creator}`}
-                  data-tip={`View original: ${work.title} by ${work.creator}`}
+                  aria-label={`View the original, ${work.title} by ${work.creator.name}`}
+                  data-tip={`View original: ${work.title} by ${work.creator.name}`}
                   data-tip-side="top-end"
                   onClick={() => showOriginal(true)}
                 >
@@ -1171,7 +1194,7 @@ export function BackgroundsMockup({ originals }: { originals: Record<string, Ori
             <p className={styles.stageCredit} data-show={creditNote.shown || undefined} aria-hidden="true">{creditNote.text}</p>
           ) : null}
           <p className={styles.srOnly} aria-live="polite">
-            {edited ? `Edited from ${presetLabel(design.presetSlug)}` : presetLabel(design.presetSlug)}{creditLine ? `. ${creditLine}` : ""}
+            {edited ? `Edited from ${presetLabel(design.presetSlug, works)}` : presetLabel(design.presetSlug, works)}{creditLine ? `. ${creditLine}` : ""}
           </p>
         </div>
       </div>

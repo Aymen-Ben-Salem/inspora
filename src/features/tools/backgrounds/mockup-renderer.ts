@@ -14,7 +14,7 @@ type Family = [mode: number, variant: number];
 // mode: 0 mesh, 1 silk, 2 curtains, 3 radial, 4 paper, 5 contours
 const LOOK_FAMILY: Record<string, Family> = {
   folio: [4, 0], dune: [4, 1], wash: [0, 0], frost: [0, 2], haze: [0, 0], mesh: [0, 0], bokeh: [0, 1],
-  flow: [1, 0], satin: [1, 0], ribbons: [1, 0], liquid: [1, 1], chrome: [1, 1], caustics: [1, 2], drift: [1, 3],
+  silk: [1, 0], satin: [1, 0], ribbons: [1, 0], liquid: [1, 1], chrome: [1, 1], caustics: [1, 2], drift: [1, 3],
   aurora: [2, 0], blinds: [2, 1], flame: [2, 2], beam: [2, 3],
   orb: [3, 0], horizon: [3, 1], halo: [3, 2], ring: [3, 3], eclipse: [3, 4], swirl: [3, 5], rays: [3, 6], edge: [3, 7],
   contours: [5, 0],

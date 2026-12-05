@@ -1,7 +1,14 @@
-// Editor state for the ticket 01 mockup. A typed reducer with undo/redo: a slider drag previews live
-// and lands as one history step when it is committed. Ticket 06 replaces the design shape with the
-// real renderer settings; the history mechanics are meant to carry over.
-import { EFFECTS, HOUSE_PRESETS, LOOKS, REMIX_PALETTES, WORK_PRESETS, type RemixPalette } from "./mockup-data";
+// Editor state for the mockup. A typed reducer with undo/redo: a slider drag previews live and lands as one history
+// step when it is committed. Ticket 05 brings the real presets, the OKLab colour model and the credit rules (the
+// design's origin settles after every change); ticket 06 replaces the design shape with the real renderer's
+// settings, and the history mechanics are meant to carry over.
+import { ARCHIVE_PALETTES, type ArchivePalette } from "./color/archive-palettes";
+import { swatches } from "./color/palette";
+import { shuffleColours } from "./color/shuffle";
+import { type Origin, settleOrigin } from "./credits";
+import { EFFECTS, LOOKS } from "./mockup-data";
+import { DEFAULT_PRESET, normaliseEffects, presetById } from "./presets";
+import type { BackgroundDesign } from "./renderer/design";
 
 export type Frame = "fill" | "16:9" | "4:3" | "1:1" | "4:5" | "9:16" | "hero" | "card" | "phone" | "xhead" | "signin" | "desktop" | `${number}:${number}`;
 export type StackedEffect = { id: string; a: number; b: number; modes: number[] };
@@ -20,7 +27,8 @@ export type Design = {
   centre: [number, number];
   frame: Frame;
   seed: number;
-  palette: string | null; // a Remix palette's work slug, credited while its colours stay
+  /** The preset and archive palette it came from, settled after every change: what its credits are for. */
+  origin: Origin;
 };
 
 export type History = { past: Design[]; present: Design; future: Design[]; draftBase: Design | null };
@@ -31,7 +39,6 @@ export type Action =
   | { type: "undo" }
   | { type: "redo" };
 
-const lookById = (id: string) => LOOKS.find((look) => look.id === id) ?? LOOKS[0];
 export const effectById = (id: string) => EFFECTS.find((effect) => effect.id === id) ?? EFFECTS[0];
 
 export function stackEffect(id: string, a?: number, b?: number): StackedEffect {
@@ -43,38 +50,55 @@ export function stackEffect(id: string, a?: number, b?: number): StackedEffect {
 export const sortEffects = (effects: StackedEffect[]) =>
   [...effects].sort((x, y) => EFFECTS.findIndex((e) => e.id === x.id) - EFFECTS.findIndex((e) => e.id === y.id));
 
-export function presetDesign(slug: string, keep?: Pick<Design, "frame" | "mirrorX" | "mirrorY">): Design {
-  const house = HOUSE_PRESETS.find((p) => p.slug === slug);
-  const work = WORK_PRESETS.find((p) => p.slug === slug);
-  const preset = house ?? work ?? HOUSE_PRESETS[0];
-  const look = lookById(preset.look);
+/** A preset as the mockup's design: its settings, the mirror off, the frame kept. */
+export function presetDesign(id: string, keep?: Pick<Design, "frame">): Design {
+  const preset = presetById(id) ?? DEFAULT_PRESET;
+  const { design } = preset;
   return {
-    presetSlug: preset.slug,
-    look: look.id,
-    cols: [...preset.cols],
-    locks: preset.cols.map(() => false),
-    size: 1,
-    warp: 0.4,
-    speed: 0.4,
-    extra: look.extra?.value ?? 0.5,
-    effects: preset.slug === "folio" || house?.group === "Grain" || house?.group === "Bold" ? [stackEffect("grain", 0.2)] : [],
-    mirrorX: keep?.mirrorX ?? false,
-    mirrorY: keep?.mirrorY ?? false,
-    centre: [0, 0],
+    presetSlug: preset.id,
+    look: design.look,
+    cols: [...design.colours],
+    locks: design.colours.map(() => false),
+    size: design.size,
+    warp: design.warp,
+    speed: design.speed,
+    extra: design.extra,
+    effects: sortEffects(normaliseEffects(design.effects).map((e) => ({ ...e, modes: [...e.modes] }))),
+    mirrorX: false,
+    mirrorY: false,
+    centre: [design.centre[0], design.centre[1]],
     frame: keep?.frame ?? "fill",
-    seed: 0,
-    palette: null,
+    seed: design.seed,
+    origin: { preset: preset.id, palette: null },
   };
 }
 
-export const initialHistory = (): History => ({ past: [], present: presetDesign("folio"), future: [], draftBase: null });
+/** The design as the renderer and the credit rules see it. */
+export function backgroundDesign(design: Design): BackgroundDesign {
+  return {
+    look: design.look as BackgroundDesign["look"],
+    colours: design.cols,
+    size: design.size,
+    warp: design.warp,
+    speed: design.speed,
+    extra: design.extra,
+    seed: design.seed,
+    centre: design.centre,
+    mirror: [design.mirrorX, design.mirrorY],
+    effects: design.effects,
+  };
+}
+
+export const initialHistory = (): History => ({ past: [], present: presetDesign(DEFAULT_PRESET.id), future: [], draftBase: null });
 
 const LIMIT = 100;
 
 export function historyReducer(state: History, action: Action): History {
   switch (action.type) {
     case "edit": {
-      const next = { ...state.present, ...action.patch };
+      // A credit lasts while the look or colours are still the work's; once gone it stays gone (undo brings it back).
+      const merged = { ...state.present, ...action.patch };
+      const next = { ...merged, origin: settleOrigin({ look: merged.look as BackgroundDesign["look"], colours: merged.cols }, merged.origin) };
       if (action.live) return { ...state, present: next, draftBase: state.draftBase ?? state.present };
       const base = state.draftBase ?? state.present;
       return { past: [...state.past, base].slice(-LIMIT), present: next, future: [], draftBase: null };
@@ -96,61 +120,42 @@ export function historyReducer(state: History, action: Action): History {
   }
 }
 
-// ---- colour helpers (stand-ins; ticket 05 brings OKLab palettes) ----
+// ---- the stand-in stage's text contrast (ticket 06 brings the real one) ----
 export function hexToRgb(hex: string): [number, number, number] {
   const n = Number.parseInt(hex.slice(1), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
-export const rgbToHex = (r: number, g: number, b: number) =>
-  "#" + [r, g, b].map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, "0")).join("");
 export function luminance(hex: string) {
   const [r, g, b] = hexToRgb(hex);
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 }
 export const isLightPalette = (cols: string[]) => cols.reduce((sum, c) => sum + luminance(c), 0) / cols.length > 0.62;
 
-export function hsvToHex(h: number, s: number, v: number) {
-  const f = (n: number) => {
-    const k = (n + h / 60) % 6;
-    return v - v * s * Math.max(0, Math.min(k, 4 - k, 1));
-  };
-  return rgbToHex(f(5) * 255, f(3) * 255, f(1) * 255);
-}
-export function hexToHsv(hex: string): [number, number, number] {
-  const [r, g, b] = hexToRgb(hex).map((v) => v / 255);
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
-  let h = 0;
-  if (d) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return [(h * 60 + 360) % 360, max ? d / max : 0, max];
+/** Shuffle: new colours for the unlocked swatches (OKLab, light palettes kept light). The palette's credit settles. */
+export function shuffledColours(design: Design, random = Math.random): Pick<Design, "cols" | "locks"> {
+  const next = shuffleColours({ colours: design.cols, locks: design.locks }, random);
+  return { cols: [...next.colours], locks: [...next.locks] };
 }
 
-export function shufflePalette(design: Design, random = Math.random): string[] {
-  const light = isLightPalette(design.cols);
-  const base = random() * 360;
-  const spread = 25 + random() * 70;
-  return design.cols.map((col, i) => {
-    if (design.locks[i]) return col;
-    const hue = (base + (i - design.cols.length / 2) * spread / design.cols.length * 2 + 360) % 360;
-    const value = light ? 0.86 + random() * 0.14 : 0.25 + (i / design.cols.length) * 0.7;
-    const sat = light ? 0.12 + random() * 0.3 : 0.45 + random() * 0.45;
-    return hsvToHex(hue, sat, value);
-  });
+/** An archive palette's colours, unlocked, credited to its work while they stay. */
+export function palettePatch(palette: ArchivePalette, design: Design): Partial<Design> {
+  const { colours, locks } = swatches(palette.colours);
+  return { cols: [...colours], locks: [...locks], origin: { preset: design.origin.preset, palette: palette.post } };
 }
 
-export function remixDesign(design: Design, random = Math.random): Design {
-  const palette: RemixPalette = REMIX_PALETTES[Math.floor(random() * REMIX_PALETTES.length)];
+/** Remix: a new shape, an archive palette (of the public ones) and effects. */
+export function remixDesign(design: Design, palettes: readonly ArchivePalette[] = ARCHIVE_PALETTES, random = Math.random): Design {
+  const palette = palettes.length ? palettes[Math.floor(random() * palettes.length)] : null;
   const look = LOOKS[Math.floor(random() * LOOKS.length)];
   const extras = ["grain", "bloom", "vignette", "halation", "reeds"];
   const extra = extras[Math.floor(random() * extras.length)];
   return {
     ...design,
+    ...(palette ? palettePatch(palette, design) : shuffledColours(design, random)),
     look: look.id,
-    cols: [...palette.cols],
-    locks: palette.cols.map(() => false),
     extra: look.extra?.value ?? 0.5,
     warp: Math.round((0.2 + random() * 0.6) * 100) / 100,
     effects: sortEffects(extra === "grain" ? [stackEffect("grain")] : [stackEffect(extra), stackEffect("grain", 0.2)]),
     seed: Math.floor(random() * 32),
-    palette: palette.slug,
   };
 }

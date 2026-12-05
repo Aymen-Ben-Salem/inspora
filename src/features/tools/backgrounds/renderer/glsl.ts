@@ -1,5 +1,5 @@
 // The GLSL every pass shares, and the small passes the renderer runs itself. A look module adds only its
-// scene(); an effect module (ticket 04) only its fx(). Each program is compiled on its own and stays small:
+// scene(); an effect module only its fx(). Each program is compiled on its own and stays small:
 // Windows' D3D compiler inlines every call, and one program holding many looks froze the browser (ticket 01).
 //
 // Colour: palettes reach the GPU in OKLab and blend there, so mid-tones don't go muddy. The look pass draws
@@ -143,12 +143,41 @@ void main() {
   outColor = storeLinear(max(scene(p), 0.));
 }`;
 
-/** An effect's fx(uv) reads the picture so far, and a blurred copy when it asks for one (ticket 04). */
+/** An effect's fx(uv) reads the picture so far, and a blurred copy when it asks for one; these helpers besides. */
 export const EFFECT_PRELUDE = `
 uniform sampler2D uSource;
 uniform sampler2D uBlur;
 uniform float uA, uB;        // the effect's two settings, 0..1
-uniform vec4 uModes;         // its mode choices
+uniform vec4 uModes;         // its mode choices: the first mode's option in x, the second's in y
+
+// The design's centre in the frame's units (x scaled by the aspect), as the looks have it.
+vec2 focus() { return uFocus * vec2(.5 * aspect(), .5); }
+// How far the first colour is a light paper ground rather than a dark one, 0..1.
+float paperGround() { return smoothstep(.62, .88, uCols[0].x); }
+// The palette's darkest and lightest colours by OKLab lightness, in sRGB: the inks and papers of print effects.
+vec3 paletteDark() {
+  vec3 c = uCols[0];
+  for (int i = 1; i < 6; i++) { if (float(i) >= uCount) break; if (uCols[i].x < c.x) c = uCols[i]; }
+  return linearToSrgb(oklabToLinear(c));
+}
+vec3 paletteLight() {
+  vec3 c = uCols[0];
+  for (int i = 1; i < 6; i++) { if (float(i) >= uCount) break; if (uCols[i].x > c.x) c = uCols[i]; }
+  return linearToSrgb(oklabToLinear(c));
+}
+// Which of n equal steps of the loop this moment is in, 0..n-1, for motion that jumps (a film's weave, a press's
+// beat). The end of the loop is its start again: a GPU's uPhase / TAU at 2pi can come out a hair under 1, so the
+// step is nudged a thousandth of itself.
+float loopStep(float n) { return mod(floor(uPhase / TAU * n + .001), n); }
+// How bright an sRGB colour looks (Rec. 601 weights, as print screens use).
+float brightness(vec3 c) { return dot(c, vec3(.299, .587, .114)); }
+// A hairline, in frame heights: one pixel of a 1080-line frame, and never less than a pixel, so a line keeps its
+// weight in a larger export.
+float hairline() { return max(1. / uRes.y, 1. / 1080.); }
+// Bayer's ordered-dither matrix, 0..63/64, from its textbook definition: the 2x2 matrix [0 2; 3 1], and each
+// doubling M2n(p) = 4 Mn(p mod n) + M2(p div n), so a cell's finest bits weigh most.
+float bayer2(vec2 p) { p = mod(floor(p), 2.); return 2. * abs(p.x - p.y) + p.y; }
+float bayer8(vec2 p) { p = floor(p); return (16. * bayer2(p) + 4. * bayer2(p * .5) + bayer2(p * .25)) / 64.; }
 `;
 
 /** Linear effects (glass, light, material, lens) work on light, before the tone pass. */
@@ -190,8 +219,10 @@ void main() {
 }`;
 
 /**
- * Mirror: the finished picture turned over, effects and all, so a mirrored pair meets exactly. Pixels are moved,
- * not filtered: a filtered read at texel centres still came out a step or two darker on an Intel GPU.
+ * Mirror: the finished picture turned over, effects, dither and all, so a mirrored pair meets exactly. It reads
+ * the finished picture from an 8-bit target, already dithered as the canvas would show it, and moves its pixels
+ * as they are: not filtered (a filtered read at texel centres still came out a step or two darker on an Intel
+ * GPU) and not dithered again, so the dither turns over with the picture.
  */
 export const FLIP = `
 uniform sampler2D uSource;
@@ -200,17 +231,29 @@ void main() {
   ivec2 p = ivec2(gl_FragCoord.xy), last = ivec2(uRes) - 1;
   if (uMirror.x > .5) p.x = last.x - p.x;
   if (uMirror.y > .5) p.y = last.y - p.y;
-  outColor = storeDisplay(texelFetch(uSource, p, 0).rgb);
+  outColor = vec4(texelFetch(uSource, p, 0).rgb, 1.);
 }`;
 
 // The blur pyramid, for effects that glow or frost: halve the picture level by level with a 13-tap filter,
 // then climb back up with a 3x3 tent, blending each level with the one below by uRadius. A soft threshold on
 // the first step keeps only light above it (bloom). Values are capped so one hot pixel can't flood a level.
-export const BLUR_DOWN = `
+// A display effect's blur (DISPLAY_PICTURE) reads and keeps the sRGB picture as it is: only linear light is
+// stored as a square root in 8 bits.
+const PICTURE_IO = `
+#ifdef DISPLAY_PICTURE
+vec3 loadPicture(vec4 t) { return t.rgb; }
+vec4 storePicture(vec3 c) { return vec4(c, 1.); }
+#else
+vec3 loadPicture(vec4 t) { return loadLinear(t); }
+vec4 storePicture(vec3 c) { return storeLinear(c); }
+#endif
+`;
+
+export const BLUR_DOWN = PICTURE_IO + `
 uniform sampler2D uSource;
 uniform vec2 uTexel;         // one texel of the level read
 uniform float uThreshold;    // 0: everything
-vec3 tap(vec2 uv) { return loadLinear(texture(uSource, uv)); }
+vec3 tap(vec2 uv) { return loadPicture(texture(uSource, uv)); }
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes, t = uTexel;
   vec3 c = tap(uv) * .125
@@ -223,21 +266,21 @@ void main() {
     soft = soft * soft / (4. * knee + 1e-4);
     c *= max(soft, bright - uThreshold) / max(bright, 1e-4);
   }
-  outColor = storeLinear(min(c, vec3(64.)));
+  outColor = storePicture(min(c, vec3(64.)));
 }`;
 
-export const BLUR_UP = `
+export const BLUR_UP = PICTURE_IO + `
 uniform sampler2D uSource;   // the smaller level, already blurred
 uniform sampler2D uLevel;    // this level, from the way down
 uniform vec2 uTexel;
 uniform float uRadius;       // 0: this level only .. 1: all of the smaller one
-vec3 tap(vec2 uv) { return loadLinear(texture(uSource, uv)); }
+vec3 tap(vec2 uv) { return loadPicture(texture(uSource, uv)); }
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes, t = uTexel;
   vec3 s = tap(uv) * 4.
     + (tap(uv + vec2(t.x, 0)) + tap(uv - vec2(t.x, 0)) + tap(uv + vec2(0, t.y)) + tap(uv - vec2(0, t.y))) * 2.
     + tap(uv + t) + tap(uv - t) + tap(uv + vec2(t.x, -t.y)) + tap(uv + vec2(-t.x, t.y));
-  outColor = storeLinear(mix(loadLinear(texture(uLevel, uv)), s / 16., uRadius));
+  outColor = storePicture(mix(loadPicture(texture(uLevel, uv)), s / 16., uRadius));
 }`;
 
 /** A fragment shader's full source: the version, compile-time switches, the prelude and the body. */

@@ -1,3 +1,4 @@
+import { changesEveryFrame } from "../effects";
 import { LOOKS } from "../looks";
 import { LOOP_SECONDS, TAU, type BackgroundDesign, type DrawResult } from "./design";
 import { BackgroundRenderer } from "./renderer";
@@ -5,7 +6,8 @@ import { FramePacer, ResolutionGovernor, backingSize, dprCap } from "./pacing";
 
 // Plays a design on a canvas on the page: sizes the canvas to its box (device pixels up to a cap), advances the
 // loop, paces frames to about 60 a second, lowers the resolution when frames run slow, and stops drawing when
-// the canvas is off-screen, the tab is hidden, or nothing moves. With reduced motion it starts paused.
+// the canvas is off-screen, the tab is hidden, or nothing moves (grain moves on a still loop). With reduced
+// motion it starts paused.
 //
 // attach() and detach() follow a React effect: the canvas keeps its player (and its context) while it is on
 // the page, even when the effect stops and starts again (a page Next keeps hidden for Back, Strict Mode); a
@@ -195,8 +197,9 @@ export class BackgroundPlayer {
     this.schedule();
   };
 
+  /** Whether frames keep coming: the loop moves, or an effect changes every frame (grain) even on a still loop. */
   private moving() {
-    return this.playing && this.design.speed > 0;
+    return this.playing && (this.design.speed > 0 || changesEveryFrame(this.design.effects));
   }
 
   private schedule() {

@@ -5,6 +5,7 @@ import { lookById } from "../looks";
 import type { Look } from "../looks/types";
 import type { BackgroundDesign, DrawResult, FrameRequest } from "./design";
 import { VERTEX } from "./glsl";
+import { GLYPH_FONT_URL, asciiCell, drawGlyphAtlas, glyphFontFamily } from "./glyphs";
 import { effectKey, effectSource, lookKey, lookSource, passKey, passSource, type LookVariant, type PassName } from "./programs";
 
 // The WebGL2 renderer: framework-free, so the Code export can carry it as it is (ticket 08).
@@ -15,9 +16,10 @@ import { effectKey, effectSource, lookKey, lookSource, passKey, passSource, type
 //   3. linear effects, in the effects list's order, each from one target into the other;
 //   4. when supersampling, each 2x2 block is averaged down to the frame;
 //   5. the tone pass maps light to sRGB, burning anything over 1 towards white;
-//   6. display effects, in order, on the sRGB picture;
+//   6. display effects, in order, on the sRGB picture at its final size;
 //   7. Mirror turns the finished picture over.
-// The last pass draws to the canvas with a 1-step dither so gradients don't band. Every program is small and
+// The last pass draws to the canvas with a 1-step dither so gradients don't band; with Mirror on, it draws the
+// finished, dithered picture into an 8-bit target that the flip copies as it is. Every program is small and
 // links in the background (KHR_parallel_shader_compile): a frame whose programs are still linking returns
 // "waiting" and the canvas keeps what it showed.
 //
@@ -36,8 +38,16 @@ type Program = {
 
 type Target = { texture: WebGLTexture; framebuffer: WebGLFramebuffer; width: number; height: number };
 
-/** Two targets of one size to draw back and forth, and the blur pyramid's levels once an effect asks for it. */
-type TargetSet = { width: number; height: number; a: Target; b: Target; down: Target[] | null; up: Target[] | null; used: number };
+/**
+ * Two targets of one size to draw back and forth, the blur pyramid's levels once an effect asks for it, and the
+ * finished picture in 8 bits once Mirror asks for it.
+ */
+type TargetSet = { width: number; height: number; a: Target; b: Target; down: Target[] | null; up: Target[] | null; finished: Target | null; used: number };
+
+/** The ASCII glyph atlas for one set, cell size and font, as a texture. */
+type Atlas = { texture: WebGLTexture; count: number; cell: { width: number; height: number } };
+/** How many glyph atlases a renderer keeps (a Size slider drawn through makes one per cell size). */
+const KEPT_ATLASES = 8;
 
 type Frame = {
   phase: number;
@@ -48,8 +58,17 @@ type Frame = {
   focus: [number, number];
 };
 
-type Samplers = { uSource?: WebGLTexture; uBlur?: WebGLTexture; uLevel?: WebGLTexture; uPrePass?: WebGLTexture };
-const UNITS: Record<keyof Samplers, number> = { uSource: 0, uBlur: 1, uLevel: 1, uPrePass: 2 };
+type Samplers = { uSource?: WebGLTexture; uBlur?: WebGLTexture; uLevel?: WebGLTexture; uPrePass?: WebGLTexture; uGlyphs?: WebGLTexture };
+const UNITS: Record<keyof Samplers, number> = { uSource: 0, uBlur: 1, uLevel: 1, uPrePass: 2, uGlyphs: 2 };
+
+type ActiveEffect = { effect: EffectModule; setting: EffectSetting };
+
+/** Whether this effect, set this way, reads the blur: some read it in one mode's option only (Torch's Frost). */
+function wantsBlur({ effect, setting }: ActiveEffect): boolean {
+  if (!effect.blur) return false;
+  const only = effect.blur.onlyWith;
+  return !only || (setting.modes[only.mode] ?? 0) === only.option;
+}
 
 export type RendererOptions = {
   /** Keep the picture readable after the frame is shown (an image export reading it back later). */
@@ -58,6 +77,8 @@ export type RendererOptions = {
   effects?: readonly EffectModule[];
   /** Draw as a device without float render targets does (8-bit pictures between passes): for tests. */
   forceTargets8bit?: boolean;
+  /** Where the ASCII effect's font is: the site's own copy of Inter unless the page says otherwise. */
+  glyphFontUrl?: string;
 };
 
 /** Above this many pixels a target set (an export's) is freed as soon as another size is drawn. */
@@ -91,6 +112,7 @@ export class BackgroundRenderer {
   private readonly gl: WebGL2RenderingContext;
   private readonly effects: readonly EffectModule[];
   private readonly force8bit: boolean;
+  private readonly glyphFontUrl: string;
   private parallel: KHR_parallel_shader_compile | null = null;
   private vertex: WebGLShader | null = null;
   private triangle: WebGLBuffer | null = null;
@@ -99,6 +121,7 @@ export class BackgroundRenderer {
   private programs = new Map<string, Program>();
   private sets: TargetSet[] = [];
   private preTarget: Target | null = null;
+  private atlases = new Map<string, Atlas>();
   private floatTargets = false;
   private clock = 0;
   private reported = new Set<string>();
@@ -123,6 +146,7 @@ export class BackgroundRenderer {
     this.gl = gl;
     this.effects = options.effects ?? EFFECTS;
     this.force8bit = options.forceTargets8bit ?? false;
+    this.glyphFontUrl = options.glyphFontUrl ?? GLYPH_FONT_URL;
     this.setUp();
     canvas.addEventListener("webglcontextlost", this.onLost as EventListener);
     canvas.addEventListener("webglcontextrestored", this.onRestored as EventListener);
@@ -179,6 +203,7 @@ export class BackgroundRenderer {
     this.programs.clear();
     this.sets = [];
     this.preTarget = null;
+    this.atlases.clear();
     this.warmLast = null;
     this.parallel = gl.getExtension("KHR_parallel_shader_compile");
     this.floatTargets = this.checkFloatTargets();
@@ -324,18 +349,24 @@ export class BackgroundRenderer {
     });
   }
 
+  /** The blur passes for an effect at this stage: a display effect's blur keeps sRGB as it is in 8 bits. */
+  private blurPasses(stage: EffectModule["stage"]): [PassName, PassName] {
+    return stage === "display" && !this.floatTargets ? ["blur-down-display", "blur-up-display"] : ["blur-down", "blur-up"];
+  }
+
   /** Every program a frame of this design needs, asked for together so they link side by side. */
   private programsFor(design: BackgroundDesign, supersample: 1 | 2) {
     const look = lookById(design.look);
     const keys: { key: string; entry: Program }[] = [];
-    const add = (key: string, entry: Program) => keys.push({ key, entry });
+    const add = (key: string, entry: Program) => {
+      if (!keys.some((known) => known.key === key)) keys.push({ key, entry });
+    };
     for (const variant of this.lookVariants(look)) add(lookKey(look, variant), this.lookProgram(look, variant));
     add(passKey("tone"), this.passProgram("tone"));
     if (supersample > 1) add(passKey("resolve"), this.passProgram("resolve"));
     const effects = this.activeEffects(design.effects);
-    if (effects.some(({ effect }) => effect.blur)) {
-      add(passKey("blur-down"), this.passProgram("blur-down"));
-      add(passKey("blur-up"), this.passProgram("blur-up"));
+    for (const active of effects) {
+      if (wantsBlur(active)) for (const pass of this.blurPasses(active.effect.stage)) add(passKey(pass), this.passProgram(pass));
     }
     for (const { effect } of effects) add(effectKey(effect), this.effectProgram(effect));
     if (design.mirror?.[0] || design.mirror?.[1]) add(passKey("flip"), this.passProgram("flip"));
@@ -343,7 +374,7 @@ export class BackgroundRenderer {
   }
 
   /** The design's effects that exist, in the effects list's order (the order they stack in). */
-  private activeEffects(settings: readonly EffectSetting[] | undefined) {
+  private activeEffects(settings: readonly EffectSetting[] | undefined): ActiveEffect[] {
     if (!settings?.length) return [];
     const on = new Map(settings.map((setting) => [setting.id, setting]));
     return this.effects.flatMap((effect) => {
@@ -354,11 +385,12 @@ export class BackgroundRenderer {
 
   // ---- targets --------------------------------------------------------------------------------------------
 
-  private target(width: number, height: number): Target {
+  /** A target to draw into: half-float where the context can, else 8-bit; `eightBit` asks for 8-bit anyway. */
+  private target(width: number, height: number, eightBit = false): Target {
     const { gl } = this;
     const texture = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    if (this.floatTargets) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    if (this.floatTargets && !eightBit) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null);
     else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -377,7 +409,7 @@ export class BackgroundRenderer {
   }
 
   private freeSet(set: TargetSet) {
-    [set.a, set.b, ...(set.down ?? []), ...(set.up ?? [])].forEach((target) => this.free(target));
+    [set.a, set.b, ...(set.down ?? []), ...(set.up ?? []), set.finished].forEach((target) => this.free(target));
   }
 
   /**
@@ -387,7 +419,7 @@ export class BackgroundRenderer {
   private targetSet(width: number, height: number, keep?: TargetSet): TargetSet {
     let set = this.sets.find((candidate) => candidate.width === width && candidate.height === height);
     if (!set) {
-      set = { width, height, a: this.target(width, height), b: this.target(width, height), down: null, up: null, used: 0 };
+      set = { width, height, a: this.target(width, height), b: this.target(width, height), down: null, up: null, finished: null, used: 0 };
       this.sets.push(set);
     }
     set.used = ++this.clock;
@@ -421,8 +453,11 @@ export class BackgroundRenderer {
     return location;
   }
 
-  /** One pass: `entry` draws into `to` (the canvas when null) at that size. */
-  private run(entry: Program, to: Target | null, width: number, height: number, frame: Frame, samplers: Samplers, set?: (entry: Program) => void) {
+  /**
+   * One pass: `entry` draws into `to` (the canvas when null) at that size. `finished`: this pass draws the
+   * finished picture (dithered as the screen shows it), on the canvas or in the target Mirror turns over.
+   */
+  private run(entry: Program, to: Target | null, width: number, height: number, frame: Frame, samplers: Samplers, set?: (entry: Program) => void, finished = to === null) {
     const { gl } = this;
     gl.bindFramebuffer(gl.FRAMEBUFFER, to ? to.framebuffer : null);
     gl.viewport(0, 0, width, height);
@@ -433,7 +468,7 @@ export class BackgroundRenderer {
     gl.uniform3fv(this.uniform(entry, "uCols"), frame.colours);
     gl.uniform1f(this.uniform(entry, "uCount"), frame.count);
     gl.uniform2f(this.uniform(entry, "uFocus"), frame.focus[0], frame.focus[1]);
-    gl.uniform1f(this.uniform(entry, "uOutput"), to ? 0 : 1);
+    gl.uniform1f(this.uniform(entry, "uOutput"), finished ? 1 : 0);
     gl.uniform1f(this.uniform(entry, "uDither"), frame.dither);
     // Every unit gets a texture: the ones this pass reads, the blank one elsewhere, so the target being drawn
     // is never also bound where the program samples it.
@@ -451,7 +486,7 @@ export class BackgroundRenderer {
   }
 
   /** A blurred copy of `source` at half its size: down the pyramid with the threshold, then back up. */
-  private blur(set: TargetSet, source: Target, frame: Frame, threshold: number, radius: number): Target {
+  private blur(set: TargetSet, source: Target, frame: Frame, threshold: number, radius: number, stage: EffectModule["stage"]): Target {
     if (!set.down || !set.up) {
       set.down = [];
       set.up = [];
@@ -464,8 +499,9 @@ export class BackgroundRenderer {
         if (Math.min(w, h) < 12) break;
       }
     }
-    const down = this.programs.get(passKey("blur-down"))!;
-    const up = this.programs.get(passKey("blur-up"))!;
+    const [downPass, upPass] = this.blurPasses(stage);
+    const down = this.programs.get(passKey(downPass))!;
+    const up = this.programs.get(passKey(upPass))!;
     let previous = source;
     set.down.forEach((level, i) => {
       const from = previous;
@@ -485,6 +521,43 @@ export class BackgroundRenderer {
       low = set.up[i];
     }
     return low;
+  }
+
+  /**
+   * The glyph atlas for ASCII as set, in a frame this tall: drawn the first time a set, cell size and font are
+   * asked for. Null while its font is loading (a few seconds at most) or without a 2D canvas.
+   */
+  private glyphAtlas(setting: EffectSetting, frameHeight: number): Atlas | null {
+    const family = glyphFontFamily(this.glyphFontUrl);
+    if (family === null) return null;
+    const cell = asciiCell(setting.a, frameHeight);
+    const set = setting.modes[0] ?? 0;
+    const key = `${set}:${cell.width}x${cell.height}:${family}`;
+    const kept = this.atlases.get(key);
+    if (kept) {
+      this.atlases.delete(key); // most recently used last
+      this.atlases.set(key, kept);
+      return kept;
+    }
+    const drawn = drawGlyphAtlas(set, cell, family);
+    if (!drawn) return null;
+    const { gl } = this;
+    const texture = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, drawn.canvas);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const atlas: Atlas = { texture, count: drawn.count, cell: drawn.cell };
+    this.atlases.set(key, atlas);
+    for (const [oldKey, old] of this.atlases) {
+      if (this.atlases.size <= KEPT_ATLASES) break;
+      gl.deleteTexture(old.texture);
+      this.atlases.delete(oldKey);
+    }
+    return atlas;
   }
 
   /**
@@ -514,6 +587,15 @@ export class BackgroundRenderer {
     const look = lookById(design.look);
     const width = Math.max(1, Math.round(request.width));
     const height = Math.max(1, Math.round(request.height));
+    const effects = this.activeEffects(design.effects);
+    // ASCII's glyphs are drawn for the final frame's height, once their font is in
+    const atlases = new Map<EffectModule, Atlas>();
+    for (const { effect, setting } of effects) {
+      if (!effect.glyphs) continue;
+      const atlas = this.glyphAtlas(setting, height);
+      if (!atlas) return "waiting";
+      atlases.set(effect, atlas);
+    }
     const W = width * ss;
     const H = height * ss;
     if (this.canvas.width !== width || this.canvas.height !== height) {
@@ -521,7 +603,6 @@ export class BackgroundRenderer {
       this.canvas.height = height;
     }
     const frame = this.frameValues(design, request);
-    const effects = this.activeEffects(design.effects);
     const linear = effects.filter(({ effect }) => effect.stage === "linear");
     const display = effects.filter(({ effect }) => effect.stage === "display");
     const flip = Boolean(design.mirror?.[0] || design.mirror?.[1]);
@@ -555,17 +636,23 @@ export class BackgroundRenderer {
     this.run(this.programs.get(lookKey(look, variant))!, current, W, H, frame, preTexture ? { uPrePass: preTexture } : {}, lookUniforms);
 
     // 3. linear effects
-    const effectPass = ({ effect, setting }: { effect: EffectModule; setting: EffectSetting }, to: Target | null) => {
-      const blurred = effect.blur
-        ? this.blur(set, current, frame, effect.blur.threshold, effect.blur.radius[0] + (effect.blur.radius[1] - effect.blur.radius[0]) * setting.b)
-        : null;
+    const effectPass = (active: ActiveEffect, to: Target | null, finished = to === null) => {
+      const { effect, setting } = active;
+      const blur = effect.blur && wantsBlur(active) ? effect.blur : null;
+      const blurred = blur ? this.blur(set, current, frame, blur.threshold, blur.radius[0] + (blur.radius[1] - blur.radius[0]) * setting.b, effect.stage) : null;
+      const atlas = atlases.get(effect);
       const size = to ?? { width, height };
-      this.run(this.programs.get(effectKey(effect))!, to, size.width, size.height, frame, { uSource: current.texture, ...(blurred ? { uBlur: blurred.texture } : {}) }, (entry) => {
+      const samplers: Samplers = { uSource: current.texture, ...(blurred ? { uBlur: blurred.texture } : {}), ...(atlas ? { uGlyphs: atlas.texture } : {}) };
+      this.run(this.programs.get(effectKey(effect))!, to, size.width, size.height, frame, samplers, (entry) => {
         gl.uniform1f(this.uniform(entry, "uA"), setting.a);
         gl.uniform1f(this.uniform(entry, "uB"), setting.b);
         const m = setting.modes;
         gl.uniform4f(this.uniform(entry, "uModes"), m[0] ?? 0, m[1] ?? 0, m[2] ?? 0, m[3] ?? 0);
-      });
+        if (atlas) {
+          gl.uniform1f(this.uniform(entry, "uGlyphCount"), atlas.count);
+          gl.uniform2f(this.uniform(entry, "uCell"), atlas.cell.width, atlas.cell.height);
+        }
+      }, finished);
     };
     for (const pass of linear) {
       effectPass(pass, spare);
@@ -580,17 +667,21 @@ export class BackgroundRenderer {
       spare = lo.b;
     }
 
-    // 5. tone, 6. display effects, 7. mirror; the last of them draws to the canvas
-    const toneToCanvas = display.length === 0 && !flip;
-    this.run(this.programs.get(passKey("tone"))!, toneToCanvas ? null : spare, width, height, frame, { uSource: current.texture });
-    if (!toneToCanvas) swap();
+    // 5. tone, 6. display effects, 7. mirror. The last of tone and the display effects draws the finished
+    // picture: on the canvas, or with Mirror on into an 8-bit target the flip copies to the canvas as it is.
+    const toFlip = flip ? (set.finished ??= this.target(width, height, true)) : null;
+    if (display.length === 0) this.run(this.programs.get(passKey("tone"))!, toFlip, width, height, frame, { uSource: current.texture }, undefined, true);
+    else {
+      this.run(this.programs.get(passKey("tone"))!, spare, width, height, frame, { uSource: current.texture });
+      swap();
+    }
     display.forEach((pass, i) => {
-      const toCanvas = i === display.length - 1 && !flip;
-      effectPass(pass, toCanvas ? null : spare);
-      if (!toCanvas) swap();
+      const last = i === display.length - 1;
+      effectPass(pass, last ? toFlip : spare, last);
+      if (!last) swap();
     });
-    if (flip) {
-      this.run(this.programs.get(passKey("flip"))!, null, width, height, frame, { uSource: current.texture }, (entry) => {
+    if (toFlip) {
+      this.run(this.programs.get(passKey("flip"))!, null, width, height, frame, { uSource: toFlip.texture }, (entry) => {
         gl.uniform2f(this.uniform(entry, "uMirror"), design.mirror?.[0] ? 1 : 0, design.mirror?.[1] ? 1 : 0);
       });
     }
@@ -637,6 +728,7 @@ export class BackgroundRenderer {
       }
       this.sets.forEach((set) => this.freeSet(set));
       this.free(this.preTarget);
+      for (const atlas of this.atlases.values()) gl.deleteTexture(atlas.texture);
       if (this.vertex) gl.deleteShader(this.vertex);
       gl.deleteBuffer(this.triangle);
       gl.deleteVertexArray(this.vao);
@@ -645,6 +737,7 @@ export class BackgroundRenderer {
     this.programs.clear();
     this.sets = [];
     this.preTarget = null;
+    this.atlases.clear();
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 }

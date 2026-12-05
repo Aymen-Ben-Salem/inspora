@@ -10,9 +10,18 @@ import {
 
 /** single: the look on its own. pre-pass / with-pre-pass: a look with a pre-pass draws its field, then reads it. */
 export type LookVariant = "single" | "pre-pass" | "with-pre-pass";
-export type PassName = "tone" | "resolve" | "flip" | "blur-down" | "blur-up";
+/** The display blur keeps the sRGB picture as it is; with float targets the linear blur does the same work. */
+export type PassName = "tone" | "resolve" | "flip" | "blur-down" | "blur-up" | "blur-down-display" | "blur-up-display";
 
-const PASSES: Record<PassName, string> = { tone: TONE, resolve: RESOLVE, flip: FLIP, "blur-down": BLUR_DOWN, "blur-up": BLUR_UP };
+const PASSES: Record<PassName, { body: string; defines?: string[] }> = {
+  tone: { body: TONE },
+  resolve: { body: RESOLVE },
+  flip: { body: FLIP },
+  "blur-down": { body: BLUR_DOWN },
+  "blur-up": { body: BLUR_UP },
+  "blur-down-display": { body: BLUR_DOWN, defines: ["DISPLAY_PICTURE"] },
+  "blur-up-display": { body: BLUR_UP, defines: ["DISPLAY_PICTURE"] },
+};
 
 const switches = (targets8bit: boolean, ...more: string[]) => [...(targets8bit ? ["TARGETS_8BIT"] : []), ...more];
 
@@ -33,5 +42,5 @@ export function effectSource(effect: EffectModule, targets8bit: boolean) {
 export const passKey = (pass: PassName) => `pass:${pass}`;
 
 export function passSource(pass: PassName, targets8bit: boolean) {
-  return fragment(PASSES[pass], switches(targets8bit));
+  return fragment(PASSES[pass].body, switches(targets8bit, ...(PASSES[pass].defines ?? [])));
 }

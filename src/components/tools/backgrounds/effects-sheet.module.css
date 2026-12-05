@@ -1,0 +1,36 @@
+/* The effects contact sheet: what it adds to the looks sheet's styles. Preview only, for the team. */
+
+.select { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 13px; }
+.select select {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
+}
+
+.stackRow { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; background: #fff; }
+.stackHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; }
+.stackHead strong { font-weight: 500; }
+.modeLabel { min-width: 68px; color: var(--muted); font-size: 12px; }
+
+.group { margin-top: 40px; }
+.group h2 { margin: 0; font-size: 17px; font-weight: 500; }
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(204px, 1fr));
+  gap: 20px 16px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.tiles canvas { aspect-ratio: 3 / 2; }
+
+@media (max-width: 520px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
+  .select select { min-height: 44px; }
+}

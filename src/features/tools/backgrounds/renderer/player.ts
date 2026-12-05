@@ -1,4 +1,4 @@
-import { changesEveryFrame, type EffectModule } from "../effects";
+import { changesEveryFrame } from "../effects";
 import { LOOKS } from "../looks";
 import { LOOP_SECONDS, TAU, type BackgroundDesign, type DrawResult } from "./design";
 import { BackgroundRenderer } from "./renderer";
@@ -26,8 +26,6 @@ export type PlayerOptions = {
   respectReducedMotion?: boolean;
   /** Link every other look in idle time, so switching later draws at once (the editor). */
   warmOtherLooks?: boolean;
-  /** The effects list to draw with, fixed when the canvas first attaches: the improved effects sheet passes its own. */
-  effects?: readonly EffectModule[];
 };
 
 export type PlayerStats = {
@@ -39,8 +37,6 @@ export type PlayerStats = {
   height: number;
   status: PlayerStatus;
   playing: boolean;
-  /** Where in the loop, 0..2π. */
-  phase: number;
 };
 
 const players = new WeakMap<HTMLCanvasElement, BackgroundPlayer>();
@@ -86,7 +82,7 @@ export class BackgroundPlayer {
   static attach(canvas: HTMLCanvasElement, design: BackgroundDesign, options: PlayerOptions = {}): BackgroundPlayer | null {
     let player = players.get(canvas);
     if (!player) {
-      const renderer = BackgroundRenderer.create(canvas, { effects: options.effects });
+      const renderer = BackgroundRenderer.create(canvas);
       if (!renderer) return null;
       player = new BackgroundPlayer(canvas, renderer, design);
       players.set(canvas, player);
@@ -173,7 +169,7 @@ export class BackgroundPlayer {
   }
 
   stats(): PlayerStats {
-    return { frames: this.frames, scale: this.governor.scale, width: this.size[0], height: this.size[1], status: this.status, playing: this.playing, phase: this.phase };
+    return { frames: this.frames, scale: this.governor.scale, width: this.size[0], height: this.size[1], status: this.status, playing: this.playing };
   }
 
   /** Draw again from here, timing afresh: after a start, a hidden tab, a scroll back on screen or a lost context. */

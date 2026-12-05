@@ -2,7 +2,6 @@
 
 import type { CSSProperties, Ref } from "react";
 import { useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
-import type { EffectModule } from "@/features/tools/backgrounds/effects";
 import { BackgroundPlayer, supportsWebGL2, type BackgroundDesign, type PlayerStats, type PlayerStatus } from "@/features/tools/backgrounds/renderer";
 
 /** A still of the palette in plain CSS: shown behind the canvas while it links, and instead of it without WebGL2. */
@@ -45,22 +44,19 @@ const LOST_FOR_GOOD_MS = 3000;
  * A live background: the renderer's player on a canvas, with the palette in CSS behind it until the first frame
  * and instead of it where WebGL2 is missing or a shader fails. The canvas (and its context) stays while the
  * component is on the page, including while Next keeps the page hidden for Back. `className` positions and sizes
- * the box (absolute or relative); the canvas fills it. `effects`, the effects list to draw with (the improved
- * effects sheet's), is fixed for the canvas's life.
+ * the box (absolute or relative); the canvas fills it.
  */
 export function LiveCanvas({
   design,
   playing,
   className,
   warmOtherLooks = false,
-  effects,
   handle,
 }: {
   design: BackgroundDesign;
   playing: boolean;
   className?: string;
   warmOtherLooks?: boolean;
-  effects?: readonly EffectModule[];
   handle?: Ref<LiveCanvasHandle>;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -89,7 +85,7 @@ export function LiveCanvas({
       setStatus(next);
       if (next === "lost") lostTimer = setTimeout(() => setGeneration((g) => g + 1), LOST_FOR_GOOD_MS);
     };
-    const attached = BackgroundPlayer.attach(node, latest.current.design, { onStatus, warmOtherLooks, effects });
+    const attached = BackgroundPlayer.attach(node, latest.current.design, { onStatus, warmOtherLooks });
     if (!attached) {
       onStatus("failed"); // no context for this canvas (the browser's limit, or a GPU it won't use)
       return;
@@ -102,7 +98,7 @@ export function LiveCanvas({
       player.current = null;
       attached.detach();
     };
-  }, [generation, webgl, warmOtherLooks, effects]);
+  }, [generation, webgl, warmOtherLooks]);
 
   useEffect(() => {
     player.current?.set(design);

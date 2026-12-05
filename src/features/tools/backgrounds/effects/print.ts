@@ -138,9 +138,22 @@ export const halftone: EffectModule = {
   b: null,
   modes: [{ label: "Ink", options: ["CMYK", "Mono", "Colour"] }],
   loupe: true,
-  // Printed in dots on turned screens: four process inks at their classic angles, one ink on the palette's
-  // paper, or coloured dots on a dark ground. A dot's area is the ink's share of its cell, so tones keep their value.
+  // Printed in dots on turned screens: four process inks at their classic angles, one ink on the palette's paper,
+  // or coloured dots on a dark ground. The dots grow round, join in a checkerboard at half and close to white
+  // holes, then print solid; each covers exactly its ink's share of its cell, so tones keep their value.
   glsl: /* glsl */ `
+// When each point of a cell inks, 0 at the dot's middle to 1 at the cell's corners: a cosine dot, ranked by the
+// share of the cell that inks before it (fitted to within 3e-6), so inking where rank < v covers v of the cell.
+float inkRank(vec2 d) {
+  float p = cos(TAU * d.x) + cos(TAU * d.y), t = min(abs(p) * .5, 1.), l = log(max(t, 1e-6));
+  float share = t * (.9707 - .40459 * l + t * (.03735 + .01998 * l - .00805 * t));
+  return .5 - .5 * sign(p) * share;
+}
+
+// The radius, in pixels, that a round shape of area a (in square pixels) needs with a one-pixel soft edge: the edge
+// inks pi/12 square pixels of its own beyond a radius of half a pixel, less below it.
+float edgeRadius(float a) { return a >= 1.0471976 ? sqrt(a / 3.14159265 - 1. / 12.) : pow(3. * a / 3.14159265, 1. / 3.) - .5; }
+
 // how much of this pixel one screen inks; the colour at its cell's centre comes back in col
 float dotScreen(vec2 fc, float ang, float cell, int ink, out vec3 col) {
   float cs = cos(ang), sn = sin(ang);
@@ -149,9 +162,16 @@ float dotScreen(vec2 fc, float ang, float cell, int ink, out vec3 col) {
   col = clamp(source((transpose(R) * ctr) / uRes), 0., 1.);
   float k = 1. - max(col.r, max(col.g, col.b));
   vec3 cmy = (1. - col - k) / max(1. - k, 1e-3);
-  float v = ink == 0 ? cmy.x : ink == 1 ? cmy.y : ink == 2 ? cmy.z : ink == 3 ? k : ink == 4 ? 1. - brightness(col) : brightness(col);
-  float rad = sqrt(clamp(v, 0., 1.) / 3.14159265) * cell;
-  return smoothstep(rad + .75, rad - .75, length(q - ctr));
+  float v = clamp(ink == 0 ? cmy.x : ink == 1 ? cmy.y : ink == 2 ? cmy.z : ink == 3 ? k : ink == 4 ? 1. - brightness(col) : brightness(col), 0., 1.);
+  float rank = inkRank((q - ctr) / cell);
+  // The edge is a pixel soft, measured in a radius-like coordinate (the root of the rank) from the middle of a dot,
+  // or of a hole once the dots have joined; both are measured here, outside the per-cell choice. A soft edge round
+  // a round shape inks a ring of its own, so while the shape is round its radius is set for the area with the ring.
+  float sd = sqrt(rank), sh = sqrt(1. - rank);
+  float wd = max(length(vec2(dFdx(sd), dFdy(sd))), 1e-4), wh = max(length(vec2(dFdx(sh), dFdy(sh))), 1e-4);
+  float m = min(v, 1. - v);
+  float r = mix(sqrt(m), edgeRadius(m * cell * cell) * 1.7724539 / cell, clamp((.5 - m) * 5., 0., 1.));
+  return v < .5 ? clamp((r - sd) / wd + .5, 0., 1.) : 1. - clamp((r - sh) / wh + .5, 0., 1.);
 }
 
 vec3 fx(vec2 uv) {

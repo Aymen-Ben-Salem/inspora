@@ -168,3 +168,44 @@ describe("Bayer's matrix", () => {
     expect(EFFECT_PRELUDE).toContain("return (16. * bayer2(p) + 4. * bayer2(p * .5) + bayer2(p * .25)) / 64.;");
   });
 });
+
+describe("the Halftone", () => {
+  const glsl = effectById("halftone")!.glsl;
+
+  it("ranks a cell's points so that inking where rank < v covers exactly v of the cell", () => {
+    // the fit as the shader has it, with the shader's own numbers
+    const fit = glsl.match(/t \* \(([.\d]+) - ([.\d]+) \* l \+ t \* \(([.\d]+) \+ ([.\d]+) \* l - ([.\d]+) \* t\)\)/);
+    expect(fit).not.toBeNull();
+    const [c0, c1, c2, c3, c4] = fit!.slice(1).map(Number);
+    const rank = (x: number, y: number) => {
+      const p = Math.cos(2 * Math.PI * x) + Math.cos(2 * Math.PI * y);
+      const t = Math.min(Math.abs(p) * 0.5, 1);
+      const l = Math.log(Math.max(t, 1e-6));
+      return 0.5 - 0.5 * Math.sign(p) * t * (c0 - c1 * l + t * (c2 + c3 * l - c4 * t));
+    };
+    const n = 500;
+    const ranks = new Float64Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) ranks[j * n + i] = rank((i + 0.5) / n - 0.5, (j + 0.5) / n - 0.5);
+    ranks.sort();
+    for (let v = 0.02; v < 1; v += 0.04) {
+      let below = 0;
+      while (below < ranks.length && ranks[below] < v) below++;
+      expect(Math.abs(below / ranks.length - v), `v = ${v.toFixed(2)}`).toBeLessThan(0.002);
+    }
+  });
+
+  it("sizes a round dot for its area with the soft edge's own ink", () => {
+    // the shader's edgeRadius(), run as it is written
+    const body = glsl.match(/float edgeRadius\(float a\) \{ return ([^;]+); \}/);
+    expect(body).not.toBeNull();
+    const edgeRadius = new Function("a", `return ${body![1].replace(/\bsqrt\(/g, "Math.sqrt(").replace(/\bpow\(/g, "Math.pow(")};`) as (a: number) => number;
+    // a round dot with a one-pixel linear edge, coverage clamp(r - distance + 1/2), summed in rings
+    const inked = (r: number) => {
+      let area = 0;
+      const step = 1e-4;
+      for (let d = step / 2; d < r + 0.5; d += step) area += 2 * Math.PI * d * Math.min(1, Math.max(0, r - d + 0.5)) * step;
+      return area;
+    };
+    for (const a of [0.05, 0.3, 1, Math.PI / 3, 2, 8, 40]) expect(inked(edgeRadius(a)), `a = ${a}`).toBeCloseTo(a, 3);
+  });
+});

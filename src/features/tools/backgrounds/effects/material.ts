@@ -13,19 +13,27 @@ export const mercury: EffectModule = {
   b: { label: "Picture", value: 0.1 },
   modes: [{ label: "Metal", options: ["Palette", "Silver", "Gold"] }],
   blur: { threshold: 0, radius: [0.55, 0.9], light: true },
-  // The picture's forms melted into polished liquid metal: its light becomes the metal's height, which reflects
-  // a studio of soft strip lights in your own darkest and lightest colours (or silver, or gold).
+  // The picture's forms melted into polished liquid metal: its light becomes the metal's height, which reflects a
+  // studio in your own darkest and lightest colours (or silver, or gold): a sky over a sharp horizon, a dark
+  // floor, strip lights that circle once a loop and a small key light. Where the picture is light the metal shows
+  // the sky, where it is dark the floor, so its light and dark survive the melt. Broad slow swells keep even a flat
+  // look liquid; at a glancing angle the metal reflects more, so its edges brighten.
   glsl: /* glsl */ `
-// the metal's height: the picture's light, with a slow ripple so even a flat look is liquid
-float surface(vec2 uv) { float l = luma(blurred(uv)); return l / (1. + l) + .06 * fbm3(uv * vec2(aspect(), 1.) * 3.5 + orbit(1., .3)); }
+// the metal's height: the picture's light, with broad slow swells so even a flat look is liquid
+float surface(vec2 uv) { float l = luma(blurred(uv)); return l / (1. + l) + .08 * fbm3(uv * vec2(aspect(), 1.) * 1.4 + orbit(1., .3)); }
 
-// the studio round the metal; it turns once a loop, so the highlights flow even over a calm look
-vec3 studio(vec3 r, vec3 lo, vec3 hi, float strength) {
-  float c = cos(uPhase), s = sin(uPhase);
-  vec2 d = mat2(c, -s, s, c) * r.xy;
-  float strips = smoothstep(.1, 0., abs(d.y - .38) - .07) + .8 * smoothstep(.08, 0., abs(d.y + .45) - .04) + .5 * smoothstep(.06, 0., abs(d.x - .55) - .03);
-  vec3 sky = mix(lo, hi * .7, smoothstep(-.7, .9, d.y));
-  return sky * (.35 + .65 * r.z) + hi * strength * strips;
+// The studio, by the reflected ray (y up, z towards the viewer). w: about a pixel's change in the ray, so the
+// horizon and the strips' edges stay smooth however steep the metal. horizon: how far below eye level the horizon
+// sits (above it when negative), so flat metal shows sky or floor.
+vec3 studio(vec3 r, vec3 lo, vec3 hi, float lights, float w, float horizon) {
+  float up = r.y + horizon;
+  vec3 sky = hi * mix(1.15, .45, smoothstep(0., .9, up)); // brightest along the horizon
+  vec3 ground = lo * mix(.35, 1.6, smoothstep(-.7, 0., up)); // the floor lifts towards it
+  float above = smoothstep(-w, w, up), edge = max(.02, w), cs = cos(uPhase), sn = sin(uPhase);
+  vec2 d = mat2(cs, -sn, sn, cs) * r.xy; // the strip lights circle the view once a loop
+  float strips = smoothstep(.08 + edge, .08, abs(d.y - .26)) + .7 * smoothstep(.08 + edge, .08, abs(d.x + .32)) + .5 * smoothstep(.064 + edge, .064, abs(d.y + .44));
+  vec2 k = r.xy - vec2(-.38, .46); // the key light, high on the left
+  return mix(ground, sky, above) + hi * lights * (2.6 * strips * above + 5. * exp(-dot(k, k) * 60.));
 }
 
 vec3 fx(vec2 uv) {
@@ -34,12 +42,18 @@ vec3 fx(vec2 uv) {
   vec2 slope = vec2(surface(uv + e.xy) - surface(uv - e.xy), surface(uv + e.yx) - surface(uv - e.yx)) / (2. * e.x);
   vec3 n = normalize(vec3(-slope * mix(.25, 1.1, uA), 1.));
   vec3 r = reflect(vec3(0., 0., -1.), n);
-  float paper = paperGround(), strength = mix(1.7, .55, paper);
-  vec3 lo = srgbToLinear(paletteDark()) * mix(1., .12, paper), hi = srgbToLinear(paletteLight()); // a pale palette is still a metal: its darkest colour goes deep
-  if (uModes.x > .5) { lo = vec3(.015); hi = uModes.x > 1.5 ? vec3(1., .72, .36) : vec3(.92); strength = 1.7; }
+  float paper = paperGround(), lights = mix(1., .45, paper);
+  vec3 lo = srgbToLinear(paletteDark()) * mix(1., .12, paper), hi = srgbToLinear(paletteLight()), metal = vec3(1.);
+  if (uModes.x > .5) { lo = vec3(.03); hi = vec3(.9); lights = 1.; metal = uModes.x > 1.5 ? vec3(1., .74, .34) : vec3(.96); }
+  // the horizon below eye level where the picture is light, so flat metal there shows sky, and above it where the
+  // picture is dark, so it shows the floor; on a paper ground, all sky
+  float horizon = mix(mix(-.12, .3, smoothstep(.1, .45, h)), .3, paper);
+  float w = clamp(fwidth(r.y + horizon), 1e-3, .2);
   float curve = clamp(length(slope) * .05, 0., 1.);
-  vec3 c = vec3(studio(r + vec3(.04, 0., 0.) * curve, lo, hi, strength).r, studio(r, lo, hi, strength).g, studio(r - vec3(.04, 0., 0.) * curve, lo, hi, strength).b);
-  c *= .6 + .5 * h;
+  vec3 c = vec3(studio(r + vec3(.03, 0., 0.) * curve, lo, hi, lights, w, horizon).r, studio(r, lo, hi, lights, w, horizon).g, studio(r - vec3(.03, 0., 0.) * curve, lo, hi, lights, w, horizon).b);
+  float glance = pow(1. - n.z, 1.2);
+  c *= mix(metal * .85, vec3(1.25), glance); // the metal's own colour face on, brighter and whiter at a glancing angle
+  c *= .75 + .35 * h;
   return mix(c, source(uv), uB * .8);
 }`,
 };

@@ -11,11 +11,18 @@ export const bloom: EffectModule = {
   a: { label: "Strength", value: 0.45 },
   b: { label: "Radius", value: 0.5 },
   modes: [],
-  blur: { threshold: 0.8, radius: [0.3, 0.96] },
+  blur: { threshold: 0.45, radius: [0.3, 0.96] },
   tile: { a: 1, b: 0.85 },
-  // The brightest light spills into a soft glow. On a light paper ground it is held back, or the page burns white.
+  // The brighter light spills into a soft glow, which lands where there is room for it: on the darker picture
+  // round a light, not over the light itself or a light picture. It fills the headroom a colour has left without
+  // passing it, so a colour keeps its hue and nothing burns to white that wasn't white.
   glsl: /* glsl */ `
-vec3 fx(vec2 uv) { return source(uv) + blurred(uv) * mix(.3, 3., uA * uA) * (1. - .8 * paperGround()); }`,
+vec3 fx(vec2 uv) {
+  vec3 c = source(uv), glow = blurred(uv) * mix(.4, 3.5, uA * uA) * (1. - .5 * paperGround());
+  float room = 1. - smoothstep(.1, .8, luma(c));
+  float head = clamp(1. - max(c.r, max(c.g, c.b)), 0., 1.), peak = max(glow.r, max(glow.g, glow.b));
+  return c + glow * room * head / max(peak + head, 1e-4);
+}`,
 };
 
 export const halation: EffectModule = {
@@ -26,16 +33,21 @@ export const halation: EffectModule = {
   a: { label: "Strength", value: 0.5 },
   b: { label: "Projector", value: 0.4 },
   modes: [],
-  blur: { threshold: 0.35, radius: [0.2, 0.7] },
-  // Lights bleed a warm red glow, as on motion-picture film; Projector makes the frame weave and flicker in its
-  // gate, 48 jumps a loop.
+  blur: { threshold: 0.25, radius: [0.1, 0.25] },
+  // On motion-picture film, light that passes through the emulsion bounces off the film's base into its red layer:
+  // a tight red-orange fringe round the lights, on the darker picture beside them, never a wash over the lights.
+  // Only light with red in it bounces back, so a blue light barely halates. Projector makes the frame weave and
+  // flicker in its gate, 48 jumps a loop.
   glsl: /* glsl */ `
 vec3 fx(vec2 uv) {
   float beat = loopStep(48.);
   vec2 weave = (hash22(vec2(beat, 7.)) - .5) * .0012 * uB;
-  vec3 c = source(uv + weave), h = blurred(uv + weave);
-  vec3 tint = mix(vec3(1., .2, .05), vec3(1., .55, .22), smoothstep(0., .4, luma(h)));
-  c += h * tint * mix(.8, 5., uA * uA) * (1. - .7 * paperGround());
+  vec3 c = source(uv + weave);
+  float s = blurred(uv + weave).r * mix(2., 10., uA * uA) * (1. - .6 * paperGround());
+  vec3 glow = s * mix(vec3(1., .16, .03), vec3(1., .45, .14), smoothstep(.2, 1.2, s)); // red, orange where strong
+  float room = 1. - smoothstep(0., .3, luma(c));
+  float head = clamp(1. - max(c.r, max(c.g, c.b)), 0., 1.), peak = max(glow.r, max(glow.g, glow.b));
+  c += glow * room * head / max(peak + head, 1e-4);
   return c * (1. + .035 * uB * (hash12(vec2(beat, 3.)) - .5));
 }`,
 };

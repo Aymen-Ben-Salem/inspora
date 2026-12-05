@@ -74,7 +74,7 @@ describe("tools URLs, as the proxy asks before anything renders", () => {
     expect(canUseToolDevPages(anyone, "backgrounds", "preview")).toBe(true);
     expect(canUseToolDevPages(anyone, "backgrounds", "launched", [finishedBackgrounds])).toBe(false);
     expect(canUseToolDevPages(signedIn, "backgrounds", null)).toBe(false);
-    for (const dev of ["/tools/backgrounds/dev/looks", "/tools/backgrounds/dev/effects", "/tools/backgrounds/dev/effects/improved"]) {
+    for (const dev of ["/tools/backgrounds/dev/looks", "/tools/backgrounds/dev/effects"]) {
       expect(canOpenToolsPath(anyone, dev, "preview"), dev).toBe(true);
       expect(canOpenToolsPath(anyone, dev, "launched", [finishedBackgrounds]), dev).toBe(false);
       expect(canOpenToolsPath(signedIn, dev, null), dev).toBe(false);

@@ -1,37 +1,5 @@
 /* The effects contact sheet: what it adds to the looks sheet's styles. Preview only, for the team. */
 
-.title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
-
-/* Current | Improved */
-.tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: #f4f4f4; }
-.tabs a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 0 14px;
-  border-radius: 9px;
-  color: var(--ink);
-  font-size: 13px;
-  text-decoration: none;
-}
-.tabs a:hover { background: rgb(0 0 0 / 0.06); }
-.tabs a:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.tabs a[aria-current="page"] { background: #161616; color: #fff; }
-
-.badge {
-  display: inline-block;
-  margin-left: 8px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: #161616;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.3;
-  vertical-align: 1px;
-}
-.note { margin-top: -4px; color: var(--ink); font-size: 12px; line-height: 1.4; }
-
 .select { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 13px; }
 .select select {
   min-height: 32px;
@@ -65,5 +33,4 @@
 @media (max-width: 520px) {
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
   .select select { min-height: 44px; }
-  .tabs a { min-height: 44px; }
 }

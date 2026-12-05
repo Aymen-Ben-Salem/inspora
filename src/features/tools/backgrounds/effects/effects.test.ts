@@ -89,6 +89,19 @@ describe("the effects' GLSL", () => {
     }
   });
 
+  it("keeps a blur's light alone for the effects that read only its light", () => {
+    const light = EFFECTS.filter((effect) => effect.blur?.light);
+    expect(light.map((effect) => effect.id).sort()).toEqual(["engrave", "isolines", "mercury", "relief"]);
+    for (const effect of light) {
+      // every read of the blur goes through luma() or brightness(): the 16-bit light is all these effects get
+      const reads = effect.glsl.split("blurred(").length - 1;
+      const throughLight = ["luma(blurred(", "brightness(clamp(blurred("].reduce((n, read) => n + effect.glsl.split(read).length - 1, 0);
+      expect(reads, effect.id).toBeGreaterThan(0);
+      expect(throughLight, effect.id).toBe(reads);
+      expect(effect.blur!.threshold, effect.id).toBe(0);
+    }
+  });
+
   it("reads the blur exactly when it asks for one, and only the modes it has", () => {
     for (const effect of EFFECTS) {
       expect(/\bblurred\(/.test(effect.glsl), effect.id).toBe(Boolean(effect.blur));

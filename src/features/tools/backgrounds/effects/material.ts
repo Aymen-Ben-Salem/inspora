@@ -12,7 +12,7 @@ export const mercury: EffectModule = {
   a: { label: "Depth", value: 0.5 },
   b: { label: "Picture", value: 0.1 },
   modes: [{ label: "Metal", options: ["Palette", "Silver", "Gold"] }],
-  blur: { threshold: 0, radius: [0.55, 0.9] },
+  blur: { threshold: 0, radius: [0.55, 0.9], light: true },
   // The picture's forms melted into polished liquid metal: its light becomes the metal's height, which reflects
   // a studio of soft strip lights in your own darkest and lightest colours (or silver, or gold).
   glsl: /* glsl */ `
@@ -79,7 +79,7 @@ export const relief: EffectModule = {
   a: { label: "Depth", value: 0.5 },
   b: { label: "Softness", value: 0.4 },
   modes: [{ label: "Press", options: ["Blind", "Inked", "Foil"] }],
-  blur: { threshold: 0, radius: [0.2, 0.5] },
+  blur: { threshold: 0, radius: [0.2, 0.5], light: true },
   // The picture pressed into thick paper: its light is the paper's height, lit by a low sun that circles once a
   // loop, so hills turn to hollows and back. Blind is bare paper; Inked keeps the picture's colour; Foil stamps
   // the brightest forms in gold.

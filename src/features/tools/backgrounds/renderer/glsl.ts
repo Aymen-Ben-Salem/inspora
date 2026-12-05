@@ -123,6 +123,13 @@ vec4 storeLinear(vec3 c) { return vec4(c, 1.); }
 vec3 loadLinear(vec4 t) { return t.rgb; }
 vec4 storeDisplay(vec3 c) { return vec4(c + ditherNoise() * uOutput * uDither / 255., 1.); }
 #endif
+#ifdef BLUR_LIGHT
+// Without float targets, a blur read only for its light (a height or contour field) keeps the light alone, in
+// 16 bits over two 8-bit channels: whole 255ths in red, the rest in green. Both filter linearly, so a filtered
+// read decodes to the filtered light, and slopes stay smooth where 8 bits would give noise or steps.
+vec4 storeLight16(float v) { float x = clamp(v, 0., 1.) * 255., whole = floor(x); return vec4(whole / 255., x - whole, 0., 1.); }
+float loadLight16(vec4 t) { return t.r + t.g / 255.; }
+#endif
 `;
 
 /** What a look's scene() can use besides the prelude: its settings, the seed and the centre. */
@@ -183,7 +190,11 @@ float bayer8(vec2 p) { p = floor(p); return (16. * bayer2(p) + 4. * bayer2(p * .
 /** Linear effects (glass, light, material, lens) work on light, before the tone pass. */
 export const EFFECT_LINEAR_IO = `
 vec3 source(vec2 uv) { return loadLinear(texture(uSource, uv)); }
+#ifdef BLUR_LIGHT
+vec3 blurred(vec2 uv) { return vec3(loadLight16(texture(uBlur, uv)) * 4.); } // its light alone, up to 4
+#else
 vec3 blurred(vec2 uv) { return loadLinear(texture(uBlur, uv)); }
+#endif
 `;
 export const EFFECT_LINEAR_MAIN = `
 void main() { outColor = storeLinear(fx(gl_FragCoord.xy / uRes)); }`;
@@ -191,7 +202,11 @@ void main() { outColor = storeLinear(fx(gl_FragCoord.xy / uRes)); }`;
 /** Display effects (print and screen) work on the finished sRGB picture, after the tone pass. */
 export const EFFECT_DISPLAY_IO = `
 vec3 source(vec2 uv) { return texture(uSource, uv).rgb; }
+#ifdef BLUR_LIGHT
+vec3 blurred(vec2 uv) { return vec3(loadLight16(texture(uBlur, uv))); } // its brightness alone
+#else
 vec3 blurred(vec2 uv) { return texture(uBlur, uv).rgb; }
+#endif
 `;
 export const EFFECT_DISPLAY_MAIN = `
 void main() { outColor = storeDisplay(fx(gl_FragCoord.xy / uRes)); }`;
@@ -238,7 +253,9 @@ void main() {
 // then climb back up with a 3x3 tent, blending each level with the one below by uRadius. A soft threshold on
 // the first step keeps only light above it (bloom). Values are capped so one hot pixel can't flood a level.
 // A display effect's blur (DISPLAY_PICTURE) reads and keeps the sRGB picture as it is: only linear light is
-// stored as a square root in 8 bits.
+// stored as a square root in 8 bits. A blur read only for its light (BLUR_LIGHT, without float targets) takes the
+// picture's light on the first step down (brightness on the sRGB picture, luminance on light, kept up to 4) and
+// keeps that light in 16 bits at every level.
 const PICTURE_IO = `
 #ifdef DISPLAY_PICTURE
 vec3 loadPicture(vec4 t) { return t.rgb; }
@@ -247,13 +264,30 @@ vec4 storePicture(vec3 c) { return vec4(c, 1.); }
 vec3 loadPicture(vec4 t) { return loadLinear(t); }
 vec4 storePicture(vec3 c) { return storeLinear(c); }
 #endif
+#ifdef BLUR_LIGHT
+uniform float uFromPicture;  // 1 on the first step down, which reads the picture itself
+#ifdef DISPLAY_PICTURE
+float lightOf(vec3 c) { return dot(c, vec3(.299, .587, .114)); }
+const float LIGHT_RANGE = 1.;
+#else
+float lightOf(vec3 c) { return luma(c); }
+const float LIGHT_RANGE = 4.;
+#endif
+vec3 loadLevel(vec4 t) { return vec3(loadLight16(t) * LIGHT_RANGE); }
+vec4 storeLevel(vec3 c) { return storeLight16(c.r / LIGHT_RANGE); }
+vec3 loadInput(vec4 t) { return uFromPicture > .5 ? vec3(lightOf(loadPicture(t))) : loadLevel(t); }
+#else
+vec3 loadLevel(vec4 t) { return loadPicture(t); }
+vec4 storeLevel(vec3 c) { return storePicture(c); }
+vec3 loadInput(vec4 t) { return loadPicture(t); }
+#endif
 `;
 
 export const BLUR_DOWN = PICTURE_IO + `
 uniform sampler2D uSource;
 uniform vec2 uTexel;         // one texel of the level read
 uniform float uThreshold;    // 0: everything
-vec3 tap(vec2 uv) { return loadPicture(texture(uSource, uv)); }
+vec3 tap(vec2 uv) { return loadInput(texture(uSource, uv)); }
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes, t = uTexel;
   vec3 c = tap(uv) * .125
@@ -266,7 +300,7 @@ void main() {
     soft = soft * soft / (4. * knee + 1e-4);
     c *= max(soft, bright - uThreshold) / max(bright, 1e-4);
   }
-  outColor = storePicture(min(c, vec3(64.)));
+  outColor = storeLevel(min(c, vec3(64.)));
 }`;
 
 export const BLUR_UP = PICTURE_IO + `
@@ -274,13 +308,13 @@ uniform sampler2D uSource;   // the smaller level, already blurred
 uniform sampler2D uLevel;    // this level, from the way down
 uniform vec2 uTexel;
 uniform float uRadius;       // 0: this level only .. 1: all of the smaller one
-vec3 tap(vec2 uv) { return loadPicture(texture(uSource, uv)); }
+vec3 tap(vec2 uv) { return loadLevel(texture(uSource, uv)); }
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes, t = uTexel;
   vec3 s = tap(uv) * 4.
     + (tap(uv + vec2(t.x, 0)) + tap(uv - vec2(t.x, 0)) + tap(uv + vec2(0, t.y)) + tap(uv - vec2(0, t.y))) * 2.
     + tap(uv + t) + tap(uv - t) + tap(uv + vec2(t.x, -t.y)) + tap(uv + vec2(-t.x, t.y));
-  outColor = storePicture(mix(loadPicture(texture(uLevel, uv)), s / 16., uRadius));
+  outColor = storeLevel(mix(loadLevel(texture(uLevel, uv)), s / 16., uRadius));
 }`;
 
 /** A fragment shader's full source: the version, compile-time switches, the prelude and the body. */

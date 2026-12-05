@@ -5,7 +5,10 @@ import { LOOKS, lookById } from "../looks";
 import { FLIP } from "./glsl";
 import { effectSource, lookSource, passSource, type LookVariant, type PassName } from "./programs";
 
-const PASSES: PassName[] = ["tone", "resolve", "flip", "blur-down", "blur-up", "blur-down-display", "blur-up-display"];
+const PASSES: PassName[] = [
+  "tone", "resolve", "flip", "blur-down", "blur-up", "blur-down-display", "blur-up-display",
+  "blur-down-light", "blur-up-light", "blur-down-light-display", "blur-up-light-display",
+];
 const VARIANTS: LookVariant[] = ["single", "pre-pass", "with-pre-pass"];
 const linearEffect: EffectModule = {
   id: "test-linear",
@@ -67,6 +70,42 @@ describe("program sources", () => {
     expect(passSource("blur-down-display", true).split("\n").slice(0, 3)).toEqual(["#version 300 es", "#define TARGETS_8BIT", "#define DISPLAY_PICTURE"]);
     expect(passSource("blur-up-display", false)).toContain("#define DISPLAY_PICTURE");
     expect(passSource("blur-down", true)).not.toContain("#define DISPLAY_PICTURE");
+  });
+
+  it("give an effect that reads only the blur's light that light in 16 bits, without float targets only", () => {
+    const byId = (id: string) => EFFECTS.find((effect) => effect.id === id)!;
+    for (const id of ["mercury", "relief", "isolines", "engrave"]) {
+      expect(effectSource(byId(id), true), id).toContain("#define BLUR_LIGHT");
+      expect(effectSource(byId(id), false), id).not.toContain("#define BLUR_LIGHT");
+    }
+    for (const id of ["bloom", "drops", "torch"]) expect(effectSource(byId(id), true), id).not.toContain("#define BLUR_LIGHT");
+    expect(passSource("blur-down-light-display", true).split("\n").slice(0, 4)).toEqual(["#version 300 es", "#define TARGETS_8BIT", "#define DISPLAY_PICTURE", "#define BLUR_LIGHT"]);
+    expect(passSource("blur-up-light", true)).not.toContain("#define DISPLAY_PICTURE");
+    expect(passSource("blur-down", true)).not.toContain("#define BLUR_LIGHT");
+  });
+
+  it("store 16 bits of light in two 8-bit channels that filter to the filtered light", () => {
+    const glsl = passSource("blur-down-light", true);
+    expect(glsl).toContain("vec4 storeLight16(float v) { float x = clamp(v, 0., 1.) * 255., whole = floor(x); return vec4(whole / 255., x - whole, 0., 1.); }");
+    expect(glsl).toContain("float loadLight16(vec4 t) { return t.r + t.g / 255.; }");
+    // the same in JavaScript, each channel landing in 8 bits as a GPU stores it
+    const byte = (f: number) => Math.round(Math.min(1, Math.max(0, f)) * 255) / 255;
+    const store = (v: number) => {
+      const x = Math.min(1, Math.max(0, v)) * 255;
+      const whole = Math.floor(x);
+      return [byte(whole / 255), byte(x - whole)];
+    };
+    const load = ([r, g]: number[]) => r + g / 255;
+    let worst = 0;
+    for (let i = 0; i <= 2000; i++) {
+      const v = i / 2000;
+      const w = (i % 37) / 36; // a filtered read between two neighbouring texels
+      const a = store(v);
+      const b = store(Math.min(1, v + 0.0137));
+      const filtered = load([a[0] * (1 - w) + b[0] * w, a[1] * (1 - w) + b[1] * w]);
+      worst = Math.max(worst, Math.abs(load(a) - v), Math.abs(filtered - (v * (1 - w) + Math.min(1, v + 0.0137) * w)));
+    }
+    expect(worst).toBeLessThan(1e-5); // 16 bits; 8 would be 2e-3
   });
 
   it("turn the finished picture over as it is: Mirror adds no dither of its own", () => {

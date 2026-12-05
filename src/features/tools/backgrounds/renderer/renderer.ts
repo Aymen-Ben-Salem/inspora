@@ -349,9 +349,15 @@ export class BackgroundRenderer {
     });
   }
 
-  /** The blur passes for an effect at this stage: a display effect's blur keeps sRGB as it is in 8 bits. */
-  private blurPasses(stage: EffectModule["stage"]): [PassName, PassName] {
-    return stage === "display" && !this.floatTargets ? ["blur-down-display", "blur-up-display"] : ["blur-down", "blur-up"];
+  /**
+   * The blur passes for an effect. In 8 bits a display effect's blur keeps sRGB as it is, and an effect that reads
+   * only the blur's light gets the light alone, in 16 bits (in 8 its slopes and contours turn to noise or steps).
+   */
+  private blurPasses(effect: EffectModule): [PassName, PassName] {
+    if (this.floatTargets) return ["blur-down", "blur-up"];
+    const display = effect.stage === "display";
+    if (effect.blur?.light) return display ? ["blur-down-light-display", "blur-up-light-display"] : ["blur-down-light", "blur-up-light"];
+    return display ? ["blur-down-display", "blur-up-display"] : ["blur-down", "blur-up"];
   }
 
   /** Every program a frame of this design needs, asked for together so they link side by side. */
@@ -366,7 +372,7 @@ export class BackgroundRenderer {
     if (supersample > 1) add(passKey("resolve"), this.passProgram("resolve"));
     const effects = this.activeEffects(design.effects);
     for (const active of effects) {
-      if (wantsBlur(active)) for (const pass of this.blurPasses(active.effect.stage)) add(passKey(pass), this.passProgram(pass));
+      if (wantsBlur(active)) for (const pass of this.blurPasses(active.effect)) add(passKey(pass), this.passProgram(pass));
     }
     for (const { effect } of effects) add(effectKey(effect), this.effectProgram(effect));
     if (design.mirror?.[0] || design.mirror?.[1]) add(passKey("flip"), this.passProgram("flip"));
@@ -486,7 +492,7 @@ export class BackgroundRenderer {
   }
 
   /** A blurred copy of `source` at half its size: down the pyramid with the threshold, then back up. */
-  private blur(set: TargetSet, source: Target, frame: Frame, threshold: number, radius: number, stage: EffectModule["stage"]): Target {
+  private blur(set: TargetSet, source: Target, frame: Frame, threshold: number, radius: number, effect: EffectModule): Target {
     if (!set.down || !set.up) {
       set.down = [];
       set.up = [];
@@ -499,7 +505,7 @@ export class BackgroundRenderer {
         if (Math.min(w, h) < 12) break;
       }
     }
-    const [downPass, upPass] = this.blurPasses(stage);
+    const [downPass, upPass] = this.blurPasses(effect);
     const down = this.programs.get(passKey(downPass))!;
     const up = this.programs.get(passKey(upPass))!;
     let previous = source;
@@ -508,6 +514,7 @@ export class BackgroundRenderer {
       this.run(down, level, level.width, level.height, frame, { uSource: from.texture }, (entry) => {
         this.gl.uniform2f(this.uniform(entry, "uTexel"), 1 / from.width, 1 / from.height);
         this.gl.uniform1f(this.uniform(entry, "uThreshold"), i === 0 ? threshold : 0);
+        this.gl.uniform1f(this.uniform(entry, "uFromPicture"), i === 0 ? 1 : 0); // light blurs only
       });
       previous = level;
     });
@@ -639,7 +646,7 @@ export class BackgroundRenderer {
     const effectPass = (active: ActiveEffect, to: Target | null, finished = to === null) => {
       const { effect, setting } = active;
       const blur = effect.blur && wantsBlur(active) ? effect.blur : null;
-      const blurred = blur ? this.blur(set, current, frame, blur.threshold, blur.radius[0] + (blur.radius[1] - blur.radius[0]) * setting.b, effect.stage) : null;
+      const blurred = blur ? this.blur(set, current, frame, blur.threshold, blur.radius[0] + (blur.radius[1] - blur.radius[0]) * setting.b, effect) : null;
       const atlas = atlases.get(effect);
       const size = to ?? { width, height };
       const samplers: Samplers = { uSource: current.texture, ...(blurred ? { uBlur: blurred.texture } : {}), ...(atlas ? { uGlyphs: atlas.texture } : {}) };

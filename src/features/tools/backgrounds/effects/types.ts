@@ -39,9 +39,11 @@ export type EffectModule = {
   modes: readonly EffectMode[];
   /**
    * Asks for a blurred copy of its input (uBlur): a soft threshold (0 keeps everything), how far the blur
-   * reaches at its second setting's 0 and 1, and, when only one option of a mode reads it, that option.
+   * reaches at its second setting's 0 and 1, and, when only one option of a mode reads it, that option. `light`:
+   * it reads only the copy's light, as a height or contour field (through luma() or brightness()), so without
+   * float targets the blur keeps the light alone, in 16 bits: in 8, its slopes and contours turn to noise or steps.
    */
-  blur?: { threshold: number; radius: readonly [atZero: number, atOne: number]; onlyWith?: { mode: number; option: number } };
+  blur?: { threshold: number; radius: readonly [atZero: number, atOne: number]; onlyWith?: { mode: number; option: number }; light?: true };
   /** A texture effect (cells, dots, lines): its picker tile shows a patch of the frame magnified, so it reads. */
   loupe?: boolean;
   /** Settings its picker tile uses instead of the defaults: a quiet effect wouldn't show on a small picture. */

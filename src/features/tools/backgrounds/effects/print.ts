@@ -16,7 +16,7 @@ export const engrave: EffectModule = {
     { label: "Field", options: ["Note", "Waves", "Rings"] },
     { label: "Ink", options: ["Note", "Spot", "Plate"] },
   ],
-  blur: { threshold: 0, radius: [0.12, 0.35] },
+  blur: { threshold: 0, radius: [0.12, 0.35], light: true },
   loupe: true,
   // The picture redrawn as line engraving, as on a banknote: dark is thick line, light thin; the lines lift over
   // the bright forms and flow along, two whole line spacings a loop; a second set crosses the darks.
@@ -110,7 +110,7 @@ export const isolines: EffectModule = {
   a: { label: "Lines", value: 0.45 },
   b: { label: "Dim", value: 0.5 },
   modes: [{ label: "Ink", options: ["Over", "Paper", "Night"] }],
-  blur: { threshold: 0, radius: [0.12, 0.4] },
+  blur: { threshold: 0, radius: [0.12, 0.4], light: true },
   loupe: true,
   // The picture traced as a map: every level of its light a fine contour line, every fifth heavier, the levels
   // flowing outward five a loop so heavy lines land on heavy lines.

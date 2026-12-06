@@ -144,6 +144,8 @@ describe("Embed", () => {
     const [comment, iframe, rest] = embed.split("\n");
     expect(comment.startsWith("<!-- ")).toBe(true);
     expect(comment.match(/-->/g)).toHaveLength(1);
+    // without a parent that isolates, a z-index of -1 would put it behind that parent's own colour
+    expect(comment).toContain("give that element position: relative and isolation: isolate.");
     expect(iframe).toBe(
       '<iframe src="https://preview.example/tools/backgrounds/embed#AbC_d-1" title="Moving background: Silk" aria-hidden="true" tabindex="-1" loading="lazy" style="position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;z-index:-1"></iframe>',
     );

@@ -277,7 +277,8 @@ export function embedUrl(origin: string, code: string, choice: EmbedChoice, star
 /** One <iframe> line for the embed page (after a comment line with the credits). */
 export function embedCode(parts: CodeDesign, origin: string, choice: EmbedChoice): string {
   const credits = parts.credits.map((c) => `${c.kind.toLowerCase()} ${c.title} by @${c.creator.username}`).join(", ");
-  const comment = `Moving background: ${parts.name}${credits ? `, ${credits}` : ""}. Made with Inspora Moving Backgrounds: ${designUrl(parts.code)}`;
+  // where it goes, as the React component says: a parent that holds it behind its content, never behind its colour
+  const comment = `Moving background: ${parts.name}${credits ? `, ${credits}` : ""}. Put the iframe first inside the element it fills, and give that element position: relative and isolation: isolate. Made with Inspora Moving Backgrounds: ${designUrl(parts.code)}`;
   const src = embedUrl(origin, parts.code, choice, parts.start);
   return `<!-- ${htmlCommentText(comment)} -->
 <iframe src="${attribute(src)}" title="${attribute(`Moving background: ${parts.name}`)}" aria-hidden="true" tabindex="-1" loading="lazy" style="position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;z-index:-1"></iframe>

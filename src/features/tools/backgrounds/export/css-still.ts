@@ -1,7 +1,7 @@
 import type { LookId } from "../looks/types";
 import type { BackgroundDesign } from "../renderer/design";
 
-// A still of a design in CSS gradients: the whole of the CSS export, and what exported code and the embed show under
+// A still of a design in CSS gradients: the whole of the CSS export, and what exported code and the stage show under
 // the canvas while its shaders link, and instead of it where WebGL2 is missing. Each look gets its own recipe for
 // its form (a sphere, a ring, flames from the bottom edge, rays from a point, light through a blind…) in the
 // design's colours, around its centre, turned over as its mirror turns the picture. Effects aren't drawn. Only

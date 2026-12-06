@@ -38,10 +38,7 @@ export type ExportChoice = {
   gifFps: "15" | "20" | "25";
   colours: "64" | "128" | "256";
   loops: "1" | "2" | "3" | "4";
-  code: "html" | "react" | "css" | "embed";
-  /** The embed's options: one still frame (?still), and drawn at 1× pixels to spare the battery (?dpr=1). */
-  embedStill: boolean;
-  embedDpr1: boolean;
+  code: "html" | "react" | "css";
   where: Placement;
 };
 
@@ -60,8 +57,6 @@ export const EXPORT_DEFAULT: ExportChoice = {
   colours: "256",
   loops: "1",
   code: "html",
-  embedStill: false,
-  embedDpr1: false,
   where: "Hero",
 };
 

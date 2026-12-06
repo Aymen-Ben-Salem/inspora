@@ -682,8 +682,8 @@ export function BackgroundsEditor({ works }: { works: Works }) {
   const creditLine = lineOf(credits);
   const stagePhase = useCallback(() => stageHandle.current?.phase() ?? 0, []);
   const exporter = useExport({ design, choice: exportChoice, credits, open: section === "export", phase: stagePhase, stageRatio, say });
-  // Code and prompts start where the stage is paused (what a still embed and a reduced-motion visitor see); while
-  // it plays, at the loop's start.
+  // Code and prompts start where the stage is paused (what a reduced-motion visitor sees); while it plays, at the
+  // loop's start.
   const codeStart = useCallback(() => (playing ? 0 : stagePhase() / TAU), [playing, stagePhase]);
   const codeExporter = useCodeExport({
     design,
@@ -1223,7 +1223,7 @@ export function BackgroundsEditor({ works }: { works: Works }) {
     ),
     export: () => (
       <>
-        <ExportOptions design={design} credits={creditLine} choice={exportChoice} onChange={setExportChoice} exporter={exporter} code={codeExporter} follow={followPointer} stageRatio={stageRatio} />
+        <ExportOptions design={design} credits={creditLine} choice={exportChoice} onChange={setExportChoice} exporter={exporter} code={codeExporter} stageRatio={stageRatio} />
         {/* Phones pin only the main action, so the short panel keeps room for the choices; the rest follow them. */}
         {phone ? <ExportMore choice={exportChoice} exporter={exporter} code={codeExporter} onCopyLink={copyLink} /> : null}
       </>

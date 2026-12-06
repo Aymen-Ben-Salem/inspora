@@ -3,7 +3,7 @@ import type { Credit } from "../credits";
 import { EFFECTS } from "../effects";
 import { LOOKS } from "../looks";
 import type { BackgroundDesign } from "../renderer/design";
-import { type CodeDesign, cssCode, designShaders, embedCode, embedUrl, htmlCode, jsCommentText, jsValue, needsGlyphFont, reactCode, shadersSource, templateLiteral } from "./code";
+import { type CodeDesign, cssCode, designShaders, htmlCode, jsCommentText, jsValue, needsGlyphFont, reactCode, shadersSource, templateLiteral } from "./code";
 
 const raul: Credit = { kind: "After", post: "shader-dial", title: "Shader Dial", creator: { name: "Raul", username: "raul_dronca" }, href: "/posts/shader-dial" };
 // a title written to break out of whatever it lands in
@@ -135,25 +135,5 @@ describe("CSS", () => {
     expect(css).toContain(".moving-background {\n  background:\n    ");
     expect(css.trimEnd().endsWith("#11356f;\n}")).toBe(true);
     expect(css).toContain("After Shader Dial by @raul_dronca");
-  });
-});
-
-describe("Embed", () => {
-  it("is one iframe line after a comment with the credits", () => {
-    const embed = embedCode(parts({ credits: [raul, hostile] }), "https://preview.example", { still: false, dpr1: false });
-    const [comment, iframe, rest] = embed.split("\n");
-    expect(comment.startsWith("<!-- ")).toBe(true);
-    expect(comment.match(/-->/g)).toHaveLength(1);
-    // without a parent that isolates, a z-index of -1 would put it behind that parent's own colour
-    expect(comment).toContain("give that element position: relative and isolation: isolate.");
-    expect(iframe).toBe(
-      '<iframe src="https://preview.example/tools/backgrounds/embed#AbC_d-1" title="Moving background: Silk" aria-hidden="true" tabindex="-1" loading="lazy" style="position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;z-index:-1"></iframe>',
-    );
-    expect(rest).toBe("");
-  });
-
-  it("asks for a still at the stage's moment, and for 1× pixels", () => {
-    expect(embedUrl("https://x.test", "C0de", { still: true, dpr1: true }, 0.25)).toBe("https://x.test/tools/backgrounds/embed?still&dpr=1&at=0.25#C0de");
-    expect(embedUrl("https://x.test", "C0de", { still: false, dpr1: true }, 0.25)).toBe("https://x.test/tools/backgrounds/embed?dpr=1#C0de");
   });
 });

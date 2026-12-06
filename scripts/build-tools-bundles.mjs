@@ -2,7 +2,6 @@
 // public/tools/backgrounds/scripts/ (generated, not committed):
 //   runtime.min.js  the renderer that exported HTML and React carry, as the global InsporaBackground (minified)
 //   runtime.js      the same, readable, for the prompt's .md file
-//   embed.js        the embed page's player, with every look and effect and the link decoder
 // Run by `npm run build` (prebuild), the guarded Preview build and `npm run dev` (which keeps them up to date).
 // `--watch` keeps rebuilding as the sources change.
 import { build, context } from "esbuild";
@@ -26,11 +25,10 @@ const common = {
   logLevel: "warning",
 };
 
-/** The three bundles, as esbuild options. */
+/** The two bundles, as esbuild options. */
 export const BUNDLES = [
   { ...common, entryPoints: [source("runtime.ts")], outfile: resolve(BUNDLE_DIR, "runtime.min.js"), format: "iife", globalName: "InsporaBackground", minify: true },
   { ...common, entryPoints: [source("runtime.ts")], outfile: resolve(BUNDLE_DIR, "runtime.js"), format: "iife", globalName: "InsporaBackground", minify: false },
-  { ...common, entryPoints: [source("embed.ts")], outfile: resolve(BUNDLE_DIR, "embed.js"), format: "iife", minify: true },
 ];
 
 /** Builds the bundles once, or keeps rebuilding them with `watch`; returns a stop function when watching. */

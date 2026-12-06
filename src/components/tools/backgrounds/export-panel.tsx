@@ -1,6 +1,6 @@
 "use client";
 
-import { Copy, Download, ExternalLink, Link2, Share, X } from "lucide-react";
+import { Copy, Download, Link2, Share, X } from "lucide-react";
 import type { Design } from "@/features/tools/backgrounds/editor-state";
 import { type ExportChoice, type ExportKind } from "@/features/tools/backgrounds/export/choice";
 import { loopSeconds } from "@/features/tools/backgrounds/export/clip";
@@ -52,20 +52,7 @@ const CODE_NOTE: Record<ExportChoice["code"], string> = {
   html: "A page of its own, the background behind its content. It runs on its own: the renderer and this design’s shaders are in the file, nothing loads from Inspora.",
   react: "A component that fills the element it’s in. Give that element position: relative and isolation: isolate. The renderer and shaders are in the file.",
   css: "A still of the design in CSS gradients, without its motion or effects: for places that can’t run WebGL, or as a placeholder.",
-  embed: "One line that shows the background from this site in an iframe, behind your content.",
 };
-
-function SwitchRow({ label, hint, checked, onChange }: { label: string; hint: string; checked: boolean; onChange: (checked: boolean) => void }) {
-  return (
-    <label className={styles.switchRow}>
-      <span>{label}<small>{hint}</small></span>
-      <span className={styles.switch}>
-        <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-        <i aria-hidden="true" />
-      </span>
-    </label>
-  );
-}
 
 /** Image, Video, Code or Prompt: kept at the top of the panel while the choices under it scroll. */
 export function ExportKinds({ value, onChange }: { value: ExportKind; onChange: (kind: ExportKind) => void }) {
@@ -80,7 +67,6 @@ export function ExportOptions({
   onChange,
   exporter,
   code,
-  follow,
   stageRatio,
 }: {
   design: Design;
@@ -89,8 +75,6 @@ export function ExportOptions({
   onChange: (choice: ExportChoice) => void;
   exporter: Exporter;
   code: CodeExporter;
-  /** The stage follows the pointer: HTML and React do too, the embed can't. */
-  follow: boolean;
   stageRatio: number;
 }) {
   const set = (patch: Partial<ExportChoice>) => onChange({ ...choice, ...patch });
@@ -176,15 +160,8 @@ export function ExportOptions({
       {choice.kind === "code" ? (
         <>
           <Group title="Format">
-            <Segmented bare label="Format" value={choice.code} options={[["html", "HTML"], ["react", "React"], ["css", "CSS"], ["embed", "Embed"]]} onChange={(code) => set({ code })} />
+            <Segmented bare label="Format" value={choice.code} options={[["html", "HTML"], ["react", "React"], ["css", "CSS"]]} onChange={(code) => set({ code })} />
             <p className={styles.note}>{CODE_NOTE[choice.code]}</p>
-            {choice.code === "embed" ? (
-              <>
-                <SwitchRow label="Still" hint="One frame, the one on the stage while it’s paused." checked={choice.embedStill} onChange={(embedStill) => set({ embedStill })} />
-                <SwitchRow label="Spare the battery" hint="Drawn at 1× pixels: softer on sharp screens." checked={choice.embedDpr1} onChange={(embedDpr1) => set({ embedDpr1 })} />
-                {follow ? <p className={styles.note}>An embed can’t follow the pointer: the page it’s on keeps the pointer to itself. HTML and React follow it.</p> : null}
-              </>
-            ) : null}
           </Group>
           <Group title="Preview">
             <pre className={styles.code} tabIndex={0} aria-label="Code preview"><code>{code.preview}</code></pre>
@@ -210,7 +187,6 @@ export function ExportOptions({
 /** The chosen export's second action and a link to the design: under the main action, or on phones after the choices. */
 export function ExportMore({ choice, exporter, code, onCopyLink }: { choice: ExportChoice; exporter: Exporter; code: CodeExporter; onCopyLink: () => void }) {
   const busy = exporter.job.state === "working";
-  const embed = choice.kind === "code" && choice.code === "embed";
   return (
     <div className={styles.footRow}>
       {/* a pair has no single picture to copy; a clip has no second action */}
@@ -219,8 +195,7 @@ export function ExportMore({ choice, exporter, code, onCopyLink }: { choice: Exp
           Copy image
         </button>
       ) : choice.kind === "code" || choice.kind === "prompt" ? (
-        <button type="button" className={styles.textButton} disabled={!embed && (!code.ready || code.blocked !== null)} onClick={code.more}>
-          {embed ? <ExternalLink size={14} aria-hidden="true" /> : null}
+        <button type="button" className={styles.textButton} disabled={!code.ready || code.blocked !== null} onClick={code.more}>
           {code.second}
         </button>
       ) : (

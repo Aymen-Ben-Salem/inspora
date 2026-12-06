@@ -4,17 +4,16 @@ import { EFFECTS } from "../effects";
 import { lookById } from "../looks";
 import { type EffectProgram, type LookProgram, effectProgram, lookProgram } from "../renderer/catalog";
 import type { BackgroundDesign } from "../renderer/design";
-import { embedQuery } from "../standalone/embed-request";
 import { cssStill } from "./css-still";
 
-// The Code export: a design as a page of its own (HTML), a React component, a still in CSS, or one <iframe> line
-// for the embed page. HTML and React carry the renderer the editor draws with (public/tools/backgrounds/scripts/
-// runtime.min.js, bundled from the same modules) and only this design's shaders, so they run with nothing loaded
-// from Inspora and draw what the stage draws. Every kind names the design's credits in a comment. Text from the
-// catalog (titles, names) is escaped for wherever it lands: an HTML comment, a JS comment, a string or a
-// template literal.
+// The Code export: a design as a page of its own (HTML), a React component, or a still in CSS. HTML and React carry
+// the renderer the editor draws with (public/tools/backgrounds/scripts/runtime.min.js, bundled from the same
+// modules) and only this design's shaders, so they run with nothing loaded from Inspora and draw what the stage
+// draws. There is no hosted embed (user, 2026-12-06): every view of a page using one would load from Inspora's
+// servers. Every kind names the design's credits in a comment. Text from the catalog (titles, names) is escaped
+// for wherever it lands: an HTML comment, a JS comment, a string or a template literal.
 
-export type CodeKind = "html" | "react" | "css" | "embed";
+export type CodeKind = "html" | "react" | "css";
 
 export type CodeDesign = {
   design: BackgroundDesign;
@@ -36,9 +35,6 @@ export type CodeRuntime = {
   /** The font as a data: URL and its licence, when the design has the ASCII effect on. */
   font?: { url: string; licence: string } | null;
 };
-
-/** The embed page's options. */
-export type EmbedChoice = { still: boolean; dpr1: boolean };
 
 /** The shaders a design draws with: its look's, and those of the effects it has on, in the order they stack. */
 export function designShaders(design: Pick<BackgroundDesign, "look" | "effects">): { look: LookProgram; effects: EffectProgram[] } {
@@ -268,36 +264,18 @@ ${cssLayers(cssStill(parts.design), "    ")};
 `;
 }
 
-/** The embed page's address for the design. */
-export function embedUrl(origin: string, code: string, choice: EmbedChoice, start: number): string {
-  const query = embedQuery({ still: choice.still, dpr: choice.dpr1 ? 1 : undefined, at: choice.still ? start : undefined });
-  return `${origin}/tools/backgrounds/embed${query}#${code}`;
-}
-
-/** One <iframe> line for the embed page (after a comment line with the credits). */
-export function embedCode(parts: CodeDesign, origin: string, choice: EmbedChoice): string {
-  const credits = parts.credits.map((c) => `${c.kind.toLowerCase()} ${c.title} by @${c.creator.username}`).join(", ");
-  // where it goes, as the React component says: a parent that holds it behind its content, never behind its colour
-  const comment = `Moving background: ${parts.name}${credits ? `, ${credits}` : ""}. Put the iframe first inside the element it fills, and give that element position: relative and isolation: isolate. Made with Inspora Moving Backgrounds: ${designUrl(parts.code)}`;
-  const src = embedUrl(origin, parts.code, choice, parts.start);
-  return `<!-- ${htmlCommentText(comment)} -->
-<iframe src="${attribute(src)}" title="${attribute(`Moving background: ${parts.name}`)}" aria-hidden="true" tabindex="-1" loading="lazy" style="position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;z-index:-1"></iframe>
-`;
-}
-
 /** The chosen kind's code. */
-export function exportCode(kind: CodeKind, parts: CodeDesign, files: CodeRuntime, origin: string, embed: EmbedChoice): string {
+export function exportCode(kind: CodeKind, parts: CodeDesign, files: CodeRuntime): string {
   if (kind === "html") return htmlCode(parts, files);
   if (kind === "react") return reactCode(parts, files);
-  if (kind === "css") return cssCode(parts);
-  return embedCode(parts, origin, embed);
+  return cssCode(parts);
 }
 
-/** HTML and React carry the renderer; CSS and Embed don't. */
+/** HTML and React carry the renderer; CSS doesn't. */
 export const carriesRuntime = (kind: CodeKind) => kind === "html" || kind === "react";
 
-/** The file's extension and type for each kind that downloads. */
-export const CODE_FILE: Record<Exclude<CodeKind, "embed">, { ext: string; type: string }> = {
+/** Each kind's file extension and type. */
+export const CODE_FILE: Record<CodeKind, { ext: string; type: string }> = {
   html: { ext: "html", type: "text/html" },
   react: { ext: "tsx", type: "text/plain" },
   css: { ext: "css", type: "text/css" },

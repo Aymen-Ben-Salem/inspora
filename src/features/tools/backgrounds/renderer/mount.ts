@@ -3,8 +3,7 @@ import { TAU, type BackgroundDesign } from "./design";
 import { BackgroundPlayer, type PlayerStatus } from "./player";
 import { supportsWebGL2 } from "./renderer";
 
-// A background on a page of its own, with no framework: exported code (HTML, React) and the embed page play a
-// design with this. It is the player the editor's stage runs, with what a page needs around it: where the loop
+// A background on a page of its own, with no framework: exported code (HTML, React) plays a design with this. It is the player the editor's stage runs, with what a page needs around it: where the loop
 // starts, a still frame, pointer-follow, a sharpness cap, a canvas hidden while its shaders fail (the CSS still
 // behind it shows), and a new canvas when the GPU never gives a dropped context back.
 

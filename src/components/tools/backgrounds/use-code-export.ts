@@ -5,7 +5,7 @@ import { encodeDesign } from "@/features/tools/backgrounds/code/link";
 import type { Credit } from "@/features/tools/backgrounds/credits";
 import type { Design } from "@/features/tools/backgrounds/editor-state";
 import type { ExportChoice } from "@/features/tools/backgrounds/export/choice";
-import { CODE_FILE, type CodeDesign, type CodeRuntime, carriesRuntime, embedUrl, exportCode, needsGlyphFont } from "@/features/tools/backgrounds/export/code";
+import { CODE_FILE, type CodeDesign, type CodeRuntime, carriesRuntime, exportCode, needsGlyphFont } from "@/features/tools/backgrounds/export/code";
 import { download } from "@/features/tools/backgrounds/export/deliver";
 import { codeFileName } from "@/features/tools/backgrounds/export/names";
 import { promptFile, promptText } from "@/features/tools/backgrounds/export/prompt";
@@ -17,7 +17,7 @@ import { GLYPH_FONT_URL } from "@/features/tools/backgrounds/renderer/glyphs";
 
 // The Code and Prompt tabs' engine: the files exported code carries (the renderer, bundled from the editor's own
 // modules by scripts/build-tools-bundles.mjs, and the ASCII font when that effect is on), fetched once when one of
-// the tabs opens; the chosen code or prompt; and copying, downloading or opening it.
+// the tabs opens; the chosen code or prompt; and copying or downloading it.
 
 const SCRIPTS = "/tools/backgrounds/scripts";
 const FONT_LICENCE_URL = "/tools/backgrounds/fonts/OFL.txt";
@@ -83,7 +83,7 @@ export type CodeExporter = {
   blocked: string | null;
   /** What the main action hands over is ready. */
   ready: boolean;
-  /** The second action: Download, Open (the embed page) or Download .md. */
+  /** The second action: Download, or Download .md for the prompt. */
   second: string;
   copy: () => void;
   more: () => void;
@@ -128,8 +128,6 @@ export function useCodeExport({
     [design],
   );
   const code = useMemo(() => encodeDesign(design), [design]);
-  const embed = useMemo(() => ({ still: choice.embedStill, dpr1: choice.embedDpr1 }), [choice.embedStill, choice.embedDpr1]);
-  const origin = typeof window === "undefined" ? "" : window.location.origin;
 
   /** The code or prompt, starting at `at`: the preview leaves the renderer and the font out. */
   const make = useCallback(
@@ -141,22 +139,21 @@ export function useCodeExport({
       };
       const parts: CodeDesign = { design: picture, name, credits, code, start: at, follow };
       if (kind === "prompt") return what === "file" ? promptFile({ ...parts, where: choice.where }, files) : promptText({ ...parts, where: choice.where });
-      return exportCode(kind, parts, files, origin, embed);
+      return exportCode(kind, parts, files);
     },
-    [picture, name, credits, code, follow, kind, choice.where, runtime, font, licence, origin, embed],
+    [picture, name, credits, code, follow, kind, choice.where, runtime, font, licence],
   );
 
   // the preview starts where the stage is now; the actions take the moment they run
   const at = open ? start() : 0;
   const preview = useMemo(() => (open ? make(at, "preview") : ""), [open, make, at]);
-  const fileBytes = useMemo(() => (open && ready && kind !== "embed" ? new Blob([make(at, "file")]).size : null), [open, ready, kind, make, at]);
+  const fileBytes = useMemo(() => (open && ready ? new Blob([make(at, "file")]).size : null), [open, ready, make, at]);
 
   const about = fileBytes === null ? "about …" : `about ${fileSizeText(fileBytes)}`;
   const summary = {
     html: `One HTML file · ${about}`,
     react: `One React component · ${about}`,
     css: `CSS gradients · ${about}`,
-    embed: choice.embedStill ? "One line · a still frame" : "One line · it plays from this site",
     prompt: `${preview.split("\n").length} lines · the .md is ${about}`,
   }[kind];
   const blocked = failed ? "The renderer couldn’t be loaded, so this can’t be made right now. Check the connection and try again." : null;
@@ -165,30 +162,26 @@ export function useCodeExport({
     if (!ready) return;
     try {
       await navigator.clipboard.writeText(make(start(), "copy"));
-      say(kind === "prompt" ? "Prompt copied. Paste it into your coding agent." : kind === "embed" ? "Embed code copied." : "Code copied.");
+      say(kind === "prompt" ? "Prompt copied. Paste it into your coding agent." : "Code copied.");
     } catch {
-      say(kind === "embed" ? "Couldn’t copy here: select the code in the preview and copy it." : "Couldn’t copy here. Download saves it as a file instead.");
+      say("Couldn’t copy here. Download saves it as a file instead.");
     }
   }, [ready, make, start, kind, say]);
 
   const more = useCallback(() => {
-    if (kind === "embed") {
-      window.open(embedUrl(origin, code, embed, start()), "_blank", "noopener");
-      return;
-    }
     if (!ready) return;
     const { ext, type } = kind === "prompt" ? { ext: "md", type: "text/markdown" } : CODE_FILE[kind];
     const file = new File([make(start(), "file")], codeFileName({ design, credits, ext, suffix: kind === "prompt" ? "prompt" : undefined }), { type: `${type};charset=utf-8` });
     download(file);
     say(`Saved ${file.name}`);
-  }, [kind, origin, code, embed, start, ready, make, design, credits, say]);
+  }, [kind, start, ready, make, design, credits, say]);
 
   return {
     preview,
     summary,
     blocked,
     ready,
-    second: kind === "embed" ? "Open" : kind === "prompt" ? "Download .md" : "Download",
+    second: kind === "prompt" ? "Download .md" : "Download",
     copy: () => void copy(),
     more,
   };

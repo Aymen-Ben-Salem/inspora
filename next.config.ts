@@ -16,8 +16,7 @@ const remoteImageHostnames = [
   hostnameFromUrl(process.env.R2_PUBLIC_BASE_URL),
 ].filter((hostname): hostname is string => Boolean(hostname));
 
-// The tools refuse to be framed by other sites. The embed page is the exception: it exists to be framed, and its
-// route sends its own policy (src/app/tools/backgrounds/embed/route.ts).
+// The tools refuse to be framed by other sites (the site itself may frame them).
 const refuseFraming = [
   { key: "X-Frame-Options", value: "SAMEORIGIN" },
   { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
@@ -48,8 +47,8 @@ const nextConfig: NextConfig = {
           { key: "Content-Security-Policy", value: `frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://inspora-mcp-pilot.aymenbensalem-3lsi.workers.dev https://mcp.inspora.design${process.env.RELEASE_REHEARSAL_TARGET === "pro-fixture" && process.env.VERCEL_ENV === "preview" ? ` ${proRehearsal.mcpOrigin}` : ""}` },
         ],
       },
-      { source: "/tools", headers: refuseFraming },
-      { source: "/tools/:path((?!backgrounds/embed$).*)", headers: refuseFraming },
+      // `/tools` itself and every page under it
+      { source: "/tools/:path*", headers: refuseFraming },
       {
         source: "/sponsor/dashboard/:path*",
         headers: [

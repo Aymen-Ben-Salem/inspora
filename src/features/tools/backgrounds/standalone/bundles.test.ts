@@ -40,12 +40,3 @@ describe("the runtime exported code carries", () => {
     expect(typeof scope.InsporaBackground?.play).toBe("function");
   }, 30_000);
 });
-
-describe("the embed page's player", () => {
-  it("draws every look and effect, and keeps the MIT notice", async () => {
-    const code = await bundle("embed.js");
-    for (const look of LOOKS) expect(holds(code, look.glsl), look.id).toBe(true);
-    for (const effect of EFFECTS) expect(holds(code, effect.glsl), effect.id).toBe(true);
-    expect(code).toContain("Copyright (c) 2014 David Hoskins.");
-  }, 30_000);
-});

@@ -21,7 +21,7 @@ export function PolicyPage({ policy }: { policy: SitePolicy }) {
         </nav>
         {policy.sections.map((section) => (
           <section key={section.id} aria-labelledby={`policy-${section.id}`} className="mt-12 border-t border-black/10 pt-8">
-            <h2 id={`policy-${section.id}`} className="text-2xl font-normal tracking-[-0.03em]">{section.title}</h2>
+            <h2 id={`policy-${section.id}`} className="scroll-mt-28 text-2xl font-normal tracking-[-0.03em]">{section.title}</h2>
             <div className="mt-5 space-y-5 text-[16px] leading-[1.7] text-[#777]">
               {section.paragraphs.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
             </div>

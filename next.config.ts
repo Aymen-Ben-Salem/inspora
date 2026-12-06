@@ -29,9 +29,20 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     return [
+      // Only the site itself may show its pages in a frame (against clickjacking). This rule comes first
+      // because a later rule that sets the same header wins: the MCP pages below refuse every frame.
+      // A header a route sends itself wins over both.
+      {
+        source: "/(.*)",
+        headers: [
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+        ],
+      },
       {
         source: "/connect/mcp/:path*",
         headers: [
+          { key: "X-Frame-Options", value: "DENY" },
           { key: "Cache-Control", value: "private, no-store, max-age=0" },
           { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
           { key: "Referrer-Policy", value: "same-origin" },

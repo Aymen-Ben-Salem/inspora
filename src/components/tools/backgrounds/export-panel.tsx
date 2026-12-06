@@ -1,54 +1,20 @@
 "use client";
 
-import { Copy, Download, Link2 } from "lucide-react";
+import { Copy, Download, Link2, Share, X } from "lucide-react";
 import type { Design } from "@/features/tools/backgrounds/editor-state";
 import { effectById } from "@/features/tools/backgrounds/effects";
-import { type Frame, frameRatio } from "@/features/tools/backgrounds/frames";
+import { type ExportChoice, type ExportKind } from "@/features/tools/backgrounds/export/choice";
+import { loopSeconds } from "@/features/tools/backgrounds/export/clip";
+import { durationText, imageSizes, videoResolutions } from "@/features/tools/backgrounds/export/sizes";
 import { lookById } from "@/features/tools/backgrounds/looks";
 import { Group, Switcher } from "../picker";
 import styles from "../tools.module.css";
+import type { Exporter } from "./use-export";
 
 // Export lives in the right sidebar: the rail's last tab shows these choices in the panel, so the picture stays in
 // view while you choose, and the main action sits at the panel's foot under a line saying what you'll get.
 
-export type ExportKind = "image" | "video" | "code" | "prompt";
-type ImageFormat = "png" | "jpg" | "webp";
-type VideoFormat = "mp4" | "webm" | "gif";
-type Quality = "low" | "medium" | "high" | "max";
-export type ExportChoice = {
-  kind: ExportKind;
-  format: ImageFormat;
-  layout: "one" | "mirror" | "turn" | "split";
-  size: number;
-  video: VideoFormat;
-  shape: "frame" | "9:16" | "4:5" | "1:1" | "16:9";
-  resolution: "720" | "1080" | "1440" | "2160";
-  fps: "24" | "30" | "60";
-  quality: Quality;
-  gifWidth: "480" | "640" | "800" | "1080";
-  gifFps: "15" | "20" | "25";
-  colours: "64" | "128" | "256";
-  loops: "1" | "2" | "3" | "4";
-  code: "html" | "react" | "css" | "embed";
-  where: "Section" | "Page" | "Hero" | "Card" | "Sign-in";
-};
-export const EXPORT_DEFAULT: ExportChoice = {
-  kind: "image",
-  format: "png",
-  layout: "one",
-  size: 0,
-  video: "mp4",
-  shape: "frame",
-  resolution: "1080",
-  fps: "30",
-  quality: "high",
-  gifWidth: "480",
-  gifFps: "20",
-  colours: "256",
-  loops: "1",
-  code: "html",
-  where: "Hero",
-};
+export { EXPORT_DEFAULT, type ExportChoice, type ExportKind } from "@/features/tools/backgrounds/export/choice";
 
 const KINDS: { value: ExportKind; label: string }[] = [
   { value: "image", label: "Image" },
@@ -56,93 +22,14 @@ const KINDS: { value: ExportKind; label: string }[] = [
   { value: "code", label: "Code" },
   { value: "prompt", label: "Prompt" },
 ];
-const FORMAT_NAME: Record<ImageFormat | VideoFormat, string> = { png: "PNG", jpg: "JPG", webp: "WebP", mp4: "MP4", webm: "WebM", gif: "GIF" };
-
-const SIZES: Partial<Record<Frame, [number, number, string][]>> = {
-  hero: [[1920, 1080, "Full HD"], [2560, 1440, "QHD"], [3840, 2160, "4K"]],
-  card: [[1012, 638, "Card"], [2024, 1276, "2×"], [3036, 1914, "3×"]],
-  phone: [[1320, 2868, "iPhone wallpaper"], [1290, 2796, "iPhone Max"], [1080, 2340, "Android"]],
-  xhead: [[1500, 500, "X header"], [3000, 1000, "2×"], [4500, 1500, "3×"]],
-  signin: [[1440, 900, "Laptop"], [1920, 1200, "Desktop"], [2880, 1800, "2×"]],
-  desktop: [[2560, 1600, "MacBook"], [2880, 1800, "Retina"], [5120, 3200, "5K"]],
-  "16:9": [[1920, 1080, "Full HD"], [2560, 1440, "QHD"], [3840, 2160, "4K"]],
-  "4:3": [[1600, 1200, "Slide"], [2400, 1800, "Large"], [3200, 2400, "XL"]],
-  "1:1": [[1080, 1080, "Post"], [2048, 2048, "Large"], [4096, 4096, "XL"]],
-  "4:5": [[1080, 1350, "Portrait post"], [1600, 2000, "Large"], [2160, 2700, "XL"]],
-  "9:16": [[1080, 1920, "Story, phone"], [1440, 2560, "Large"], [2160, 3840, "4K"]],
+const FORMAT_NAME: Record<string, string> = { png: "PNG", jpg: "JPG", webp: "WebP", mp4: "MP4", webm: "WebM", gif: "GIF" };
+const RESOLUTION_NAME: Record<string, string> = { "720": "720p", "1080": "1080p", "1440": "1440p", "2160": "4K" };
+const PAIR_NOTE: Record<ExportChoice["layout"], string | null> = {
+  one: null,
+  mirror: "Two images for one post on X: the second is the first turned over, so the pair meets in the middle.",
+  turn: "Two images for one post on X: the second is the first turned half round.",
+  split: "Two images for one post on X: one wide picture, cut in two.",
 };
-const FILL_SIZES: [number, number, string][] = [[1920, 1080, "Standard"], [2880, 1620, "Large"], [3840, 2160, "4K"], [1200, 630, "Link preview"], [1080, 1920, "Story"]];
-const PAIR_SIZES: [number, number, string][] = [[1050, 1200, "Standard"], [1400, 1600, "Large"], [2100, 2400, "XL"]];
-
-function imageSizes(design: Design, choice: ExportChoice) {
-  const sizes = choice.layout !== "one" ? PAIR_SIZES : SIZES[design.frame] ?? FILL_SIZES;
-  return { sizes, size: Math.min(choice.size, sizes.length - 1) };
-}
-
-// A clip loops without a seam when it holds whole loops of the design: every look repeats after 12 units of its
-// clock, which Speed runs (12 s at speed 1; Folio's 0.4 makes a 30-second loop). Clips stay within a minute.
-const LOOP_UNITS = 12;
-const LONGEST_CLIP = 60;
-const loopSeconds = (design: Design) => LOOP_UNITS / design.speed;
-/** How many loops a clip can hold: one always, more while the clip stays within a minute. */
-function loopCounts(design: Design) {
-  const loop = loopSeconds(design);
-  return (["1", "2", "3", "4"] as const).filter((n) => n === "1" || Number(n) * loop <= LONGEST_CLIP);
-}
-const seconds = (s: number) => (s >= 90 ? `${(s / 60).toFixed(1).replace(/\.0$/, "")} min` : s < 10 ? `${s.toFixed(1).replace(/\.0$/, "")} s` : `${Math.round(s)} s`);
-
-/** The clip's pixel size: its shorter side at the resolution (even, for video encoders), or a GIF's width. */
-function videoSize(design: Design, choice: ExportChoice): [number, number] {
-  const ratio = (choice.shape === "frame" ? frameRatio(design.frame) : frameRatio(choice.shape)) ?? 16 / 9;
-  if (choice.video === "gif") {
-    const width = Number(choice.gifWidth);
-    return [width, Math.round(width / ratio)];
-  }
-  const short = Number(choice.resolution);
-  const even = (n: number) => Math.round(n / 2) * 2;
-  return ratio >= 1 ? [even(short * ratio), short] : [short, even(short / ratio)];
-}
-
-// Rough file sizes until exports are built (ticket 07 measures a short sample encode instead). Video: bits per pixel
-// per frame by quality, WebM a third smaller than MP4; GIF: bytes per pixel per frame by colours.
-const BITS_PER_PIXEL: Record<Quality, number> = { low: 0.04, medium: 0.07, high: 0.1, max: 0.15 };
-const GIF_BYTES_PER_PIXEL: Record<ExportChoice["colours"], number> = { "64": 0.2, "128": 0.25, "256": 0.3 };
-const IMAGE_BYTES_PER_PIXEL: Record<ImageFormat, number> = { png: 1.6, jpg: 0.25, webp: 0.15 };
-const fileSize = (bytes: number) => {
-  const mb = bytes / 1e6;
-  if (mb >= 1000) return `${(mb / 1000).toFixed(1)} GB`;
-  if (mb >= 10) return `${Math.round(mb)} MB`;
-  if (mb >= 1) return `${mb.toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
-};
-
-/** Everything the chosen video comes to: its size, frame rate, length and about how big the file is. */
-function videoPlan(design: Design, choice: ExportChoice) {
-  const [width, height] = videoSize(design, choice);
-  const counts = loopCounts(design);
-  const loops = Math.min(Number(choice.loops), counts.length);
-  const length = loopSeconds(design) * loops;
-  const gif = choice.video === "gif";
-  const fps = Number(gif ? choice.gifFps : choice.fps);
-  const frames = width * height * fps * length;
-  const bytes = gif ? frames * GIF_BYTES_PER_PIXEL[choice.colours] : (frames * BITS_PER_PIXEL[choice.quality] * (choice.video === "webm" ? 0.67 : 1)) / 8;
-  return { width, height, fps, length, bytes, counts, loops };
-}
-
-/** One line over the main button saying what you'll get; nothing for code and prompts, or a video at speed 0. */
-function exportSummary(design: Design, choice: ExportChoice): string | null {
-  if (choice.kind === "image") {
-    const { sizes, size } = imageSizes(design, choice);
-    const [w, h] = sizes[size];
-    const about = fileSize(w * h * IMAGE_BYTES_PER_PIXEL[choice.format]);
-    return choice.layout === "one" ? `${w}×${h} · about ${about}` : `${w}×${h} ×2 · about ${about} each`;
-  }
-  if (choice.kind === "video" && design.speed > 0) {
-    const plan = videoPlan(design, choice);
-    return `${plan.width}×${plan.height} · ${plan.fps} fps · ${seconds(plan.length)} · about ${fileSize(plan.bytes)}`;
-  }
-  return null;
-}
 
 function Segmented<T extends string>({ label, value, options, onChange, bare }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void; bare?: boolean }) {
   const buttons = (
@@ -185,9 +72,23 @@ export function ExportKinds({ value, onChange }: { value: ExportKind; onChange: 
 }
 
 /** The choices for the chosen kind of export. */
-export function ExportOptions({ design, credits, choice, onChange }: { design: Design; credits: string; choice: ExportChoice; onChange: (choice: ExportChoice) => void }) {
+export function ExportOptions({
+  design,
+  credits,
+  choice,
+  onChange,
+  exporter,
+  stageRatio,
+}: {
+  design: Design;
+  credits: string;
+  choice: ExportChoice;
+  onChange: (choice: ExportChoice) => void;
+  exporter: Exporter;
+  stageRatio: number;
+}) {
   const set = (patch: Partial<ExportChoice>) => onChange({ ...choice, ...patch });
-  const { sizes, size } = imageSizes(design, choice);
+  const { image, clip, limits } = exporter;
   const look = lookById(design.look);
   const codeSample: Record<ExportChoice["code"], string> = {
     html: `<!doctype html>\n<!-- Moving background: ${look.name} -->\n<canvas id="bg"></canvas>\n<script type="module">\n  // the exact renderer and shaders, no Inspora dependency\n</script>`,
@@ -196,7 +97,11 @@ export function ExportOptions({ design, credits, choice, onChange }: { design: D
     embed: `<iframe src="https://inspora.design/tools/backgrounds/embed#…" title="Moving background" loading="lazy"></iframe>`,
   };
   const gif = choice.video === "gif";
-  const plan = design.speed > 0 ? videoPlan(design, choice) : null;
+  // a phone or tablet makes the smaller sizes only
+  const fewerSizes = limits.touch && image.sizes.length < imageSizes(design.frame, choice.layout, stageRatio).length;
+  const resolutions = videoResolutions(limits).map((r) => [String(r) as ExportChoice["resolution"], RESOLUTION_NAME[r]] as const);
+  const resolution = resolutions.some(([r]) => r === choice.resolution) ? choice.resolution : resolutions[resolutions.length - 1][0];
+  const loop = loopSeconds(design.speed);
 
   return (
     <>
@@ -205,21 +110,23 @@ export function ExportOptions({ design, credits, choice, onChange }: { design: D
           <Group title="File">
             <Segmented label="Format" value={choice.format} options={[["png", "PNG"], ["jpg", "JPG"], ["webp", "WebP"]]} onChange={(format) => set({ format })} />
             <Segmented label="For X" value={choice.layout} options={[["one", "One"], ["mirror", "Mirror"], ["turn", "Turn"], ["split", "Split"]]} onChange={(layout) => set({ layout, size: 0 })} />
+            {PAIR_NOTE[choice.layout] ? <p className={styles.note}>{PAIR_NOTE[choice.layout]}</p> : null}
           </Group>
           <Group title="Size">
             <div className={styles.sizeList} role="radiogroup" aria-label="Size">
-              {sizes.map(([w, h, name], i) => (
-                <button key={`${w}x${h}`} type="button" role="radio" aria-checked={i === size} onClick={() => set({ size: i })}>
-                  <span>{name}</span>
-                  <span>{w} × {h}{choice.layout !== "one" ? " ×2" : ""}</span>
+              {image.sizes.map((size, i) => (
+                <button key={`${size.width}x${size.height}`} type="button" role="radio" aria-checked={i === image.index} onClick={() => set({ size: i })}>
+                  <span>{size.label}</span>
+                  <span>{size.width} × {size.height}{choice.layout !== "one" ? " ×2" : ""}</span>
                 </button>
               ))}
             </div>
+            {fewerSizes ? <p className={styles.note}>Larger sizes are made on a computer.</p> : null}
           </Group>
         </>
       ) : null}
       {choice.kind === "video" ? (
-        !plan ? (
+        !clip ? (
           <p className={styles.note}>Speed is 0, so there is nothing to record. <button type="button" className={styles.link} onClick={() => set({ kind: "image" })}>Export an image instead</button></p>
         ) : (
           <>
@@ -232,12 +139,16 @@ export function ExportOptions({ design, credits, choice, onChange }: { design: D
                   <Segmented label="Colours" value={choice.colours} options={[["64", "64"], ["128", "128"], ["256", "256"]]} onChange={(colours) => set({ colours })} />
                   <p className={styles.note}>
                     A GIF holds 256 colours at most, so gradients are dithered to stay smooth.
-                    {plan.bytes > 10e6 ? " Over 10 MB it's too big for GitHub and heavy for email: a higher Speed (a shorter loop), a smaller width or 15 fps makes it lighter." : " For emails, READMEs and pages where video won't play."}
+                    {exporter.gifTooBig ? " Over 10 MB it's too big for GitHub and heavy for email: a higher Speed (a shorter loop), a smaller width or 15 fps makes it lighter." : " For emails, READMEs and pages where video won't play."}
                   </p>
                 </>
+              ) : clip.method === "record" ? (
+                <p className={styles.note}>
+                  This browser can’t encode video frame by frame, so the clip is recorded as it plays: WebM, 30 fps, up to 2560 px wide. Keep this tab open while it records.
+                </p>
               ) : (
                 <>
-                  <Segmented label="Resolution" value={choice.resolution} options={[["720", "720p"], ["1080", "1080p"], ["1440", "1440p"], ["2160", "4K"]]} onChange={(resolution) => set({ resolution })} />
+                  <Segmented label="Resolution" value={resolution} options={resolutions} onChange={(resolution) => set({ resolution })} />
                   <Segmented label="Frame rate" value={choice.fps} options={[["24", "24"], ["30", "30"], ["60", "60"]]} onChange={(fps) => set({ fps })} />
                   <Segmented label="Quality" value={choice.quality} options={[["low", "Low"], ["medium", "Medium"], ["high", "High"], ["max", "Max"]]} onChange={(quality) => set({ quality })} />
                   <p className={styles.note}>{choice.video === "webm" ? "WebM makes a smaller file for websites. " : ""}High keeps gradients free of bands; lower makes a smaller file.</p>
@@ -246,13 +157,18 @@ export function ExportOptions({ design, credits, choice, onChange }: { design: D
             </Group>
             <Group title="Clip">
               <Segmented label="Shape" value={choice.shape} options={[["frame", "Frame"], ["9:16", "Story"], ["4:5", "Post"], ["1:1", "Square"], ["16:9", "Wide"]]} onChange={(shape) => set({ shape })} />
-              {plan.counts.length > 1 ? (
-                <Segmented label="Length" value={String(plan.loops) as ExportChoice["loops"]} options={plan.counts.map((n) => [n, seconds(loopSeconds(design) * Number(n))] as const)} onChange={(loops) => set({ loops })} />
+              {clip.counts.length > 1 ? (
+                <Segmented
+                  label="Length"
+                  value={String(clip.loops) as ExportChoice["loops"]}
+                  options={clip.counts.map((n) => [String(n) as ExportChoice["loops"], durationText(loop * n)] as const)}
+                  onChange={(loops) => set({ loops })}
+                />
               ) : null}
               <p className={styles.note}>
-                {plan.counts.length > 1
+                {clip.counts.length > 1
                   ? "Whole loops, so the clip ends where it starts. Speed sets how long a loop takes."
-                  : `One loop takes ${seconds(plan.length)} at this speed, so that's the clip. A higher Speed makes it shorter.`}
+                  : `One loop takes ${durationText(loop)} at this speed, so that's the clip. A higher Speed makes it shorter.`}
               </p>
             </Group>
           </>
@@ -288,11 +204,24 @@ export function ExportOptions({ design, credits, choice, onChange }: { design: D
 const SECOND: Record<ExportKind, string | null> = { image: "Copy image", video: null, code: "Download", prompt: "Download .md" };
 
 /** The chosen export's second action and a link to the design: under the main action, or on phones after the choices. */
-export function ExportMore({ choice, onInert, onCopyLink }: { choice: ExportChoice; onInert: (what: string) => void; onCopyLink: () => void }) {
-  const second = SECOND[choice.kind];
+export function ExportMore({ choice, exporter, onInert, onCopyLink }: { choice: ExportChoice; exporter: Exporter; onInert: (what: string) => void; onCopyLink: () => void }) {
+  // a pair has no single picture to copy
+  const second = choice.kind === "image" && choice.layout !== "one" ? null : SECOND[choice.kind];
+  const busy = exporter.job.state === "working";
   return (
     <div className={styles.footRow}>
-      {second ? <button type="button" className={styles.textButton} onClick={() => onInert(second)}>{second}</button> : <span />}
+      {second ? (
+        <button
+          type="button"
+          className={styles.textButton}
+          disabled={choice.kind === "image" && (busy || exporter.blocked !== null)}
+          onClick={() => (choice.kind === "image" ? exporter.copy() : onInert(second))}
+        >
+          {second}
+        </button>
+      ) : (
+        <span />
+      )}
       <button type="button" className={styles.textButton} onClick={onCopyLink}><Link2 size={14} aria-hidden="true" />Copy link</button>
     </div>
   );
@@ -300,31 +229,82 @@ export function ExportMore({ choice, onInert, onCopyLink }: { choice: ExportChoi
 
 /**
  * The panel's foot: a line saying what you'll get, the chosen export's main action, then its second one and a link
- * to the design. Phones pass `more={false}` and show those after the choices instead, so the short panel keeps room.
+ * to the design. While an export runs, its progress and Cancel take their place; once saved, "Save again". Phones
+ * pass `more={false}` and show the second row after the choices instead, so the short panel keeps room.
  */
-export function ExportActions({ design, choice, onInert, onCopyLink, more = true }: { design: Design; choice: ExportChoice; onInert: (what: string) => void; onCopyLink: () => void; more?: boolean }) {
+export function ExportActions({ choice, exporter, onInert, onCopyLink, more = true }: { choice: ExportChoice; exporter: Exporter; onInert: (what: string) => void; onCopyLink: () => void; more?: boolean }) {
+  const { job } = exporter;
+  const format = choice.kind === "image" ? choice.format : exporter.clipFormat;
   const main = {
-    image: { label: `Download ${FORMAT_NAME[choice.format]}`, icon: Download },
-    video: { label: `Download ${FORMAT_NAME[choice.video]}`, icon: Download },
+    image: { label: `Download ${FORMAT_NAME[format]}`, icon: Download },
+    video: { label: `Download ${FORMAT_NAME[format]}`, icon: Download },
     code: { label: "Copy code", icon: Copy },
     prompt: { label: "Copy prompt", icon: Copy },
   }[choice.kind];
   const Icon = main.icon;
-  const summary = exportSummary(design, choice);
+  const exportable = choice.kind === "image" || choice.kind === "video";
+  const moreRow = more ? <ExportMore choice={choice} exporter={exporter} onInert={onInert} onCopyLink={onCopyLink} /> : null;
+
+  if (job.state === "working") {
+    const percent = job.progress === null ? null : Math.round(job.progress * 100);
+    return (
+      <div className={styles.panelFoot}>
+        <p className={styles.exportSummary} role="status">{percent === null ? `${job.label}…` : `${job.label} · ${percent}%`}</p>
+        {percent !== null ? (
+          <div className={styles.exportProgress} role="progressbar" aria-label="Export progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+            <i style={{ width: `${percent}%` }} />
+          </div>
+        ) : null}
+        <button type="button" className={styles.secondary} onClick={exporter.cancel}>
+          <X size={15} strokeWidth={1.75} aria-hidden="true" />
+          Cancel
+        </button>
+        {moreRow}
+      </div>
+    );
+  }
+
+  if (job.state === "done" && job.outcome === "needs-tap") {
+    return (
+      <div className={styles.panelFoot}>
+        <p id="export-summary" className={styles.exportSummary}>Ready. Save opens the share sheet, where Save to Photos keeps it.</p>
+        <button type="button" className={styles.primary} aria-describedby="export-summary" onClick={exporter.saveAgain}>
+          <Share size={15} strokeWidth={1.75} aria-hidden="true" />
+          Save {FORMAT_NAME[format]}
+        </button>
+        {moreRow}
+      </div>
+    );
+  }
+
+  const summary = !exportable
+    ? null
+    : exporter.blocked
+      ? exporter.blocked
+      : job.state === "failed"
+        ? job.message
+        : exporter.summary;
+  const saved = job.state === "done" ? (job.files.length > 1 ? "Saved both images" : job.outcome === "dismissed" ? "Not saved yet" : `Saved ${job.files[0].name}`) : null;
   return (
     <div className={styles.panelFoot}>
-      {summary ? <p id="export-summary" className={styles.exportSummary}>{summary}</p> : null}
+      {saved ? (
+        <p className={styles.exportSummary} data-saved>
+          <span>{saved}</span> · <button type="button" className={styles.link} onClick={exporter.saveAgain}>{job.state === "done" && job.outcome === "dismissed" ? "Save" : "Save again"}</button>
+        </p>
+      ) : summary ? (
+        <p id="export-summary" className={styles.exportSummary} data-problem={exporter.blocked !== null || job.state === "failed" || undefined}>{summary}</p>
+      ) : null}
       <button
         type="button"
         className={styles.primary}
-        disabled={choice.kind === "video" && design.speed === 0}
-        aria-describedby={summary ? "export-summary" : undefined}
-        onClick={() => onInert(main.label)}
+        disabled={(choice.kind === "video" && !exporter.clip) || (exportable && exporter.blocked !== null)}
+        aria-describedby={summary && !saved ? "export-summary" : undefined}
+        onClick={() => (exportable ? exporter.run() : onInert(main.label))}
       >
         <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
         {main.label}
       </button>
-      {more ? <ExportMore choice={choice} onInert={onInert} onCopyLink={onCopyLink} /> : null}
+      {moreRow}
     </div>
   );
 }

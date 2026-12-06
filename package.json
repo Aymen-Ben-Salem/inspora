@@ -41,8 +41,10 @@
     "@jsquash/webp": "1.5.0",
     "@neondatabase/serverless": "1.1.0",
     "drizzle-orm": "0.45.2",
+    "gifenc": "1.0.3",
     "gsap": "3.15.0",
     "lucide-react": "1.59.0",
+    "mp4-muxer": "5.2.2",
     "next": "16.2.11",
     "posthog-js": "1.414.0",
     "qrcode.react": "4.2.0",
@@ -50,6 +52,7 @@
     "react-dom": "19.2.8",
     "sharp": "0.35.3",
     "stripe": "23.0.0",
+    "webm-muxer": "5.1.4",
     "zod": "4.4.3"
   },
   "devDependencies": {

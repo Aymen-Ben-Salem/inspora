@@ -1,7 +1,7 @@
 "use client";
 
-import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
-import { useEffect, useRef, useState } from "react";
+import type { CSSProperties, KeyboardEvent, PointerEvent, Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Design } from "@/features/tools/backgrounds/editor-state";
 import { isLightPalette } from "@/features/tools/backgrounds/effects";
 import { type Frame, frameRatio } from "@/features/tools/backgrounds/frames";
@@ -107,6 +107,9 @@ const DOUBLE_TAP_PX = 30;
 /** A press that moves further than this is a drag, not a tap. */
 const TAP_SLOP_PX = 6;
 
+/** What the editor reads from the stage: where the loop is now (an export starts there). */
+export type StageHandle = { phase(): number };
+
 type Press = { id: number; grab: [number, number]; x: number; y: number; moved: boolean; onHandle: boolean };
 type Glide = { from: [number, number]; to: [number, number]; start: number; raf: number; then: (() => void) | null };
 
@@ -118,6 +121,8 @@ export function Stage({
   home,
   onCentre,
   onCentreCommit,
+  controls,
+  onShape,
 }: {
   design: Design;
   playing: boolean;
@@ -130,6 +135,10 @@ export function Stage({
   /** A move of the centre; `live` ones are part of a drag, landed by onCentreCommit. */
   onCentre: (centre: [number, number], live: boolean) => void;
   onCentreCommit: () => void;
+  /** Read by the editor: where the loop is now. */
+  controls?: Ref<StageHandle>;
+  /** The picture's shape on screen, width over height, whenever it changes (Fill exports take it). */
+  onShape?: (ratio: number) => void;
 }) {
   const area = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -140,13 +149,31 @@ export function Stage({
   const glide = useRef<Glide | null>(null);
   const lastTap = useRef<{ time: number; x: number; y: number } | null>(null);
   const pendingCommit = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const latest = useRef({ centre: design.centre, home, onCentre, onCentreCommit });
+  const latest = useRef({ centre: design.centre, home, onCentre, onCentreCommit, onShape });
   const [dragging, setDragging] = useState(false);
   const [measured, setMeasured] = useState<{ key: string; inks: Inks } | null>(null);
 
   useEffect(() => {
-    latest.current = { centre: design.centre, home, onCentre, onCentreCommit };
+    latest.current = { centre: design.centre, home, onCentre, onCentreCommit, onShape };
   });
+
+  useImperativeHandle(controls, () => ({ phase: () => canvas.current?.phase() ?? 0 }), []);
+
+  // The picture's shape, to a thousandth, for exports at Fill.
+  useEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    let last = 0;
+    const measure = new ResizeObserver(() => {
+      if (!node.clientWidth || !node.clientHeight) return;
+      const ratio = Math.round((node.clientWidth / node.clientHeight) * 1000) / 1000;
+      if (ratio === last) return;
+      last = ratio;
+      latest.current.onShape?.(ratio);
+    });
+    measure.observe(node);
+    return () => measure.disconnect();
+  }, []);
 
   // A new frame animates the picture's size; a window or panel resize follows the pointer at once.
   useEffect(() => {

@@ -185,6 +185,32 @@ export class BackgroundRenderer {
     return this.floatTargets;
   }
 
+  /** The longest side this GPU can draw a picture at: the least of its texture, renderbuffer and viewport limits. */
+  get maxSide(): number {
+    const { gl } = this;
+    if (gl.isContextLost()) return 4096;
+    const viewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array | null;
+    return Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE) as number, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number, viewport?.[0] ?? 4096, viewport?.[1] ?? 4096);
+  }
+
+  /** The size the browser gave the canvas's picture: smaller than the canvas when it couldn't hold that much. */
+  get drawingSize(): [width: number, height: number] {
+    return [this.gl.drawingBufferWidth, this.gl.drawingBufferHeight];
+  }
+
+  /**
+   * Frees the pictures kept between frames (the targets of every size and the pre-pass), keeping the programs: an
+   * export's are large, and the next draw makes what it needs again.
+   */
+  trim() {
+    if (!this.gl.isContextLost()) {
+      this.sets.forEach((set) => this.freeSet(set));
+      this.free(this.preTarget);
+    }
+    this.sets = [];
+    this.preTarget = null;
+  }
+
   /** Calls `listener` whenever the GPU drops the context; returns the way to stop. */
   onContextLost(listener: () => void): () => void {
     this.lostListeners.add(listener);

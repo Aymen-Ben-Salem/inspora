@@ -84,7 +84,8 @@ import { CroppedMedia } from "./cropped-media";
 import { type SavedPreset, readDraft, readSaved, useFollowPointer, useLastTab, useSavedPresets, writeDraft, writeSaved, writeTab } from "./editor-storage";
 import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportKinds, ExportMore, ExportOptions } from "./export-panel";
 import { cssStill } from "./live-canvas";
-import { Stage } from "./stage";
+import { Stage, type StageHandle } from "./stage";
+import { useExport } from "./use-export";
 import styles from "../tools.module.css";
 
 type Section = "presets" | "shape" | "colours" | "effects" | "export";
@@ -397,6 +398,9 @@ export function BackgroundsEditor({ works }: { works: Works }) {
   const [idle, setIdle] = useState(false); // full screen: the controls and pointer hide when the mouse rests
   const [trial, setTrial] = useState<Trial | null>(null);
   const [exportChoice, setExportChoice] = useState<ExportChoice>(EXPORT_DEFAULT);
+  const stageHandle = useRef<StageHandle>(null);
+  // The stage's shape on screen: what a Fill export comes out at.
+  const [stageRatio, setStageRatio] = useState(16 / 9);
   const [presetsView, setPresetsView] = useState<"inspora" | "saved">("inspora");
   const saved = useSavedPresets();
   const [viewOriginal, setViewOriginal] = useState(false);
@@ -459,7 +463,7 @@ export function BackgroundsEditor({ works }: { works: Works }) {
     setToastShown(true);
   }, []);
   const say = useCallback((text: string) => showToast({ text }), [showToast]);
-  const notYet = useCallback((what: string) => say(`${what} isn’t built yet: exports come next.`), [say]);
+  const notYet = useCallback((what: string) => say(`${what} isn’t built yet: it comes with the code and prompt exports.`), [say]);
   const closeFrame = useCallback(() => setFrameOpen(false), []);
   const closeShape = useCallback(() => {
     setShapeOpen(false);
@@ -676,6 +680,8 @@ export function BackgroundsEditor({ works }: { works: Works }) {
   const startedFrom = presetById(design.origin.preset);
   const edited = !startedFrom || !sameAsPreset(design, startedFrom);
   const creditLine = lineOf(credits);
+  const stagePhase = useCallback(() => stageHandle.current?.phase() ?? 0, []);
+  const exporter = useExport({ design, choice: exportChoice, credits, open: section === "export", phase: stagePhase, stageRatio, say });
   // "View original" while the design is still after a work: its clip or picture, zoomed to the matched crop.
   const after = workPreset(design.origin.preset);
   const originalCredit = after && credits.find((c) => c.post === after.post && (c.kind === "After" || c.kind === "Started from"));
@@ -1205,9 +1211,9 @@ export function BackgroundsEditor({ works }: { works: Works }) {
     ),
     export: () => (
       <>
-        <ExportOptions design={design} credits={creditLine} choice={exportChoice} onChange={setExportChoice} />
+        <ExportOptions design={design} credits={creditLine} choice={exportChoice} onChange={setExportChoice} exporter={exporter} stageRatio={stageRatio} />
         {/* Phones pin only the main action, so the short panel keeps room for the choices; the rest follow them. */}
-        {phone ? <ExportMore choice={exportChoice} onInert={notYet} onCopyLink={copyLink} /> : null}
+        {phone ? <ExportMore choice={exportChoice} exporter={exporter} onInert={notYet} onCopyLink={copyLink} /> : null}
       </>
     ),
   };
@@ -1344,12 +1350,14 @@ export function BackgroundsEditor({ works }: { works: Works }) {
         <div ref={stageRef} className={styles.stageWrap} data-idle={(fullscreen && idle) || undefined} onPointerMove={fullscreen ? wake : undefined}>
           <Stage
             design={trial?.design ?? design}
-            playing={playing && !viewOriginal}
+            playing={playing && !viewOriginal && !exporter.busy}
             live={steps.draftBase !== null || steps.colourBase !== null}
             follow={followPointer ? 1 : 0}
             home={home}
             onCentre={(centre, live) => edit({ centre }, live)}
             onCentreCommit={commit}
+            controls={stageHandle}
+            onShape={setStageRatio}
           />
           {trial && !fullscreen ? (
             <p className={styles.trying} aria-hidden="true">Trying <b>{trial.name}</b><span>Click to keep it</span></p>
@@ -1468,7 +1476,7 @@ export function BackgroundsEditor({ works }: { works: Works }) {
             <div key={section} className={styles.sectionBody}>{body[section]()}</div>
           )}
         </div>
-        {section === "export" ? <ExportActions design={design} choice={exportChoice} onInert={notYet} onCopyLink={copyLink} more={!phone} /> : null}
+        {section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} onInert={notYet} onCopyLink={copyLink} more={!phone} /> : null}
       </section>
 
       {/* The toast is announced from here; the pill below keeps its words while it fades out, and can't be reached once gone. */}

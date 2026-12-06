@@ -5,7 +5,8 @@ import type { Crop, PresetDesign, WorkPreset } from "./types";
 // clip, the settings carried over unchanged; his y-up focus is our y-down centre). Each is the post's slug, the
 // crop of the work it was matched to, and the settings. Re-matched to the live posts by slug on 2026-12-05: all 34
 // are public on Preview and production, with the media they were fitted to (ticket 05). The comment over each
-// names the work as it was then; the tool shows the catalog's title and creator.
+// names the work as it was then; the tool shows the catalog's title and creator. Five that the team found too far
+// from their works were fitted again on 2026-12-06, each marked "fitted again".
 
 /** An effect as a preset has it on: its second setting 0.5 and its first modes unless given. */
 const fx = (id: string, a: number, b = 0.5, modes: readonly number[] = []): EffectSetting => ({ id, a, b, modes });
@@ -62,19 +63,24 @@ export const WORK_PRESETS: readonly WorkPreset[] = [
   // Blurry Pioneer interfaces by @studiobakers
   work("blurry-pioneer-interfaces", [0, 0, 1, 1], { look: "horizon", colours: ["#6c7690", "#857f99", "#b48896", "#6e5463", "#221e24", "#100e0f"], size: 2, warp: 0.3, speed: 0.4, extra: 0.5, seed: 0, centre: [0, 0.3], effects: [fx("grain", 0.35)] }),
   // Grok Bot can talk now by @bot
-  work("grok-bot-can-talk-now", [0, 0, 0.4, 0.2], { look: "mesh", colours: ["#8d5df3", "#925ff2", "#a063f3", "#9868ec", "#b890e4"], size: 1, warp: 0.4, speed: 0.4, extra: 0.5, seed: 2, centre: [0, 0], effects: [fx("grain", 0.2)] }),
+  // fitted again: the saturated violet with the grainy orchid glow at the poster's right edge (peach in the clip)
+  work("grok-bot-can-talk-now", [0.84, 0.05, 0.16, 0.7], { look: "drift", colours: ["#8454ee", "#8a59ee", "#8a59ee", "#a466f0", "#c57be6", "#e9b8c4"], size: 1.2, warp: 0.5, speed: 0.4, extra: 0.4, seed: 17, centre: [0, 0], effects: [fx("grain", 0.45)] }),
   // Liquid glass by @theatashka
   work("3-6", [0.12, 0, 0.88, 0.45], { look: "folio", colours: ["#a31920", "#a81b24", "#b01e28", "#bd232f"], size: 1, warp: 0.15, speed: 0.4, extra: 0.5, seed: 2, centre: [0, 0], effects: [] }),
   // travel app by @FarzadGodarz
-  work("travel-app", [0.2, 0.14, 0.6, 0.32], { look: "beam", colours: ["#5ec8ea", "#6ccdec", "#9cdef3", "#d5f2fb"], size: 1.5, warp: 0.6, speed: 0.5, extra: 0.03, seed: 0, centre: [0, 0.4], effects: [] }),
+  // fitted again: the sky card's cyan fading into the white haze along its bottom
+  work("travel-app", [0.2, 0.14, 0.6, 0.32], { look: "horizon", colours: ["#4cc0e6", "#5ec8ea", "#93d7f2", "#c7ebfa", "#e9f8ff"], size: 2, warp: 0.4, speed: 0.4, extra: 0.5, seed: 0, centre: [0, 0.5], effects: [] }),
   // A bento card by @disarto_max
-  work("1-40", [0, 0, 0.3, 1], { look: "chrome", colours: ["#000000", "#000000", "#000000", "#000000", "#404040", "#606060"], size: 0.8, warp: 0.6, speed: 0.7, extra: 0.5, seed: 3, centre: [0, 0], effects: [fx("dither", 0.73, 0.5, [2])] }),
+  // fitted again: swaths of square white dots on black, dense in their cores, across the whole work
+  work("1-40", [0, 0, 1, 1], { look: "satin", colours: ["#000000", "#000000", "#3a3a3a", "#d0d0d0", "#ffffff"], size: 1.4, warp: 0.7, speed: 0.5, extra: 0.5, seed: 6, centre: [-0.3, 0], effects: [fx("dither", 1, 0.8, [2])] }),
   // liquid metal by @BrettFromDJ
   work("iquid-metal", [0.36, 0.27, 0.29, 0.47], { look: "ring", colours: ["#000000", "#8a8f97", "#ffffff", "#b8bcc4"], size: 1.45, warp: 0, speed: 0.7, extra: 0.2, seed: 0, centre: [0, 0], effects: [] }),
   // elemental cards. by @kaolti
-  work("elemental-cards", [0.39, 0.12, 0.24, 0.22], { look: "flame", colours: ["#2e0a08", "#4a0e0a", "#9a2010", "#e04a20", "#f59a70", "#fff0e0"], size: 1.5, warp: 0, speed: 1, extra: 1, seed: 3, centre: [0, 0], effects: [fx("bloom", 0.5, 0.4), fx("grain", 0.2)] }),
+  // fitted again: the Ember card's fire, tall over a hot base in a deep red glow
+  work("elemental-cards", [0.39, 0.12, 0.24, 0.22], { look: "flame", colours: ["#2a0908", "#4a0e0b", "#a82812", "#e8582c", "#f8b494", "#ffeadf"], size: 1.3, warp: 0, speed: 1, extra: 1, seed: 7, centre: [0, 0], effects: [fx("bloom", 0.6, 0.55)] }),
   // Look Away preview by @kushsolitary
-  work("look-away-preview", [0, 0, 1, 1], { look: "satin", colours: ["#101b2e", "#101b2e", "#b8401a", "#cf531f", "#e27026", "#f09a35"], size: 1.2, warp: 0.2, speed: 0.4, extra: 0.3, seed: 3, centre: [1, 0.4], effects: [] }),
+  // fitted again: the wallpaper's navy corner behind one great curve of orange with a golden rim
+  work("look-away-preview", [0, 0, 1, 1], { look: "satin", colours: ["#071b2f", "#f08935", "#f7a43c", "#fcbe43", "#ee8a35", "#d95e26"], size: 1.4, warp: 0.2, speed: 0.4, extra: 0.5, seed: 3, centre: [0.9, 0.9], effects: [] }),
   // Mobile Gradient UI by @basit_designs
   work("mobile-gradient", [0.39, 0.33, 0.23, 0.38], { look: "halo", colours: ["#000000", "#1d1a8a", "#2a4cff", "#35a8e0", "#9fe6d0"], size: 1.6, warp: 1, speed: 0.6, extra: 0.9, seed: 0, centre: [0, -0.1], effects: [fx("bloom", 0.6, 0.7)] }),
   // Maple Research cards by @ayushsoni_io

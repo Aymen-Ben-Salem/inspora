@@ -31,11 +31,24 @@ export type Design = {
   origin: Origin;
 };
 
-export type History = { past: Design[]; present: Design; future: Design[]; draftBase: Design | null };
+export type History = {
+  past: Design[];
+  present: Design;
+  future: Design[];
+  /** Where a live drag (a slider, the stage's centre) began: it lands as one step when committed. */
+  draftBase: Design | null;
+  /** Where the visit to a colour in the picker began: its changes are held as one step until the picker closes. */
+  colourBase: Design | null;
+};
 
 export type Action =
   | { type: "edit"; patch: Partial<Design>; live?: boolean }
+  /** A change made in the colour picker: the colour, its lock, or the colour just added. */
+  | { type: "pick"; patch: Partial<Design> }
+  /** Lands a live drag, or the picker's visit when the picker closes. */
   | { type: "commit" }
+  /** Escape in the picker: the visit's changes go, leaving no step behind. */
+  | { type: "cancel" }
   | { type: "undo" }
   | { type: "redo" };
 
@@ -89,33 +102,56 @@ export function backgroundDesign(design: Design): BackgroundDesign {
   };
 }
 
-export const initialHistory = (): History => ({ past: [], present: presetDesign(DEFAULT_PRESET.id), future: [], draftBase: null });
+export const initialHistory = (): History => ({ past: [], present: presetDesign(DEFAULT_PRESET.id), future: [], draftBase: null, colourBase: null });
 
 const LIMIT = 100;
+
+// A credit lasts while the look or colours are still the work's; once gone it stays gone (undo brings it back).
+function changed(design: Design, patch: Partial<Design>): Design {
+  const merged = { ...design, ...patch };
+  return { ...merged, origin: settleOrigin({ look: merged.look as BackgroundDesign["look"], colours: merged.cols }, merged.origin) };
+}
+
+const sameSwatches = (a: Design, b: Design) => a.cols.length === b.cols.length && a.cols.every((c, i) => c === b.cols[i] && a.locks[i] === b.locks[i]);
+
+/** Lands what is held (the picker's visit, then a drag), each as its own step. */
+function land(state: History): History {
+  // A visit that changed nothing in the end leaves nothing behind, not even a credit it dropped on the way.
+  const from = state.colourBase && sameSwatches(state.colourBase, state.present) ? { ...state, present: state.colourBase, colourBase: null } : state;
+  const held = [from.colourBase, from.draftBase].filter((d): d is Design => d !== null);
+  if (!held.length) return from;
+  return { past: [...from.past, ...held].slice(-LIMIT), present: from.present, future: [], draftBase: null, colourBase: null };
+}
 
 export function historyReducer(state: History, action: Action): History {
   switch (action.type) {
     case "edit": {
-      // A credit lasts while the look or colours are still the work's; once gone it stays gone (undo brings it back).
-      const merged = { ...state.present, ...action.patch };
-      const next = { ...merged, origin: settleOrigin({ look: merged.look as BackgroundDesign["look"], colours: merged.cols }, merged.origin) };
-      if (action.live) return { ...state, present: next, draftBase: state.draftBase ?? state.present };
-      const base = state.draftBase ?? state.present;
-      return { past: [...state.past, base].slice(-LIMIT), present: next, future: [], draftBase: null };
+      // Any other change ends the picker's visit: what it held lands first, as its own step.
+      const from = state.colourBase ? land(state) : state;
+      const next = changed(from.present, action.patch);
+      if (action.live) return { ...from, present: next, draftBase: from.draftBase ?? from.present };
+      const base = from.draftBase ?? from.present;
+      return { past: [...from.past, base].slice(-LIMIT), present: next, future: [], draftBase: null, colourBase: null };
+    }
+    case "pick": {
+      const from = state.draftBase ? land(state) : state;
+      return { ...from, present: changed(from.present, action.patch), colourBase: from.colourBase ?? from.present };
     }
     case "commit":
-      if (!state.draftBase) return state;
-      return { past: [...state.past, state.draftBase].slice(-LIMIT), present: state.present, future: [], draftBase: null };
+      return land(state);
+    case "cancel":
+      return state.colourBase ? { ...state, present: state.colourBase, colourBase: null } : state;
     case "undo": {
-      const committed = state.draftBase ? historyReducer(state, { type: "commit" }) : state;
-      const previous = committed.past.at(-1);
-      if (!previous) return committed;
-      return { past: committed.past.slice(0, -1), present: previous, future: [committed.present, ...committed.future], draftBase: null };
+      const landed = land(state);
+      const previous = landed.past.at(-1);
+      if (!previous) return landed;
+      return { past: landed.past.slice(0, -1), present: previous, future: [landed.present, ...landed.future], draftBase: null, colourBase: null };
     }
     case "redo": {
+      // Held changes clear what could be redone when they land, so there's nothing to redo while they're held.
       const [next, ...rest] = state.future;
-      if (!next) return state;
-      return { past: [...state.past, state.present], present: next, future: rest, draftBase: null };
+      if (!next || state.draftBase || state.colourBase) return state;
+      return { past: [...state.past, state.present], present: next, future: rest, draftBase: null, colourBase: null };
     }
   }
 }

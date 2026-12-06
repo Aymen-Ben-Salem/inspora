@@ -1,6 +1,6 @@
 "use client";
 
-import { type PointerEvent, type ReactNode, useState, useSyncExternalStore } from "react";
+import { type PointerEvent, type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { Pipette } from "lucide-react";
 import { type Hsv, hexToHsv, hsvToHex } from "@/features/tools/backgrounds/color/hsv";
 import { toHex } from "@/features/tools/backgrounds/color/palette";
@@ -13,15 +13,19 @@ const clamp = (v: number) => Math.max(0, Math.min(1, v));
 
 /**
  * Our colour picker: a saturation and brightness square, a hue strip, the hex code (with or without #, 3 or 6
- * digits) and, where the browser has one, the eyedropper. Every move shows live (`onLive`); letting go, a key
- * coming up, Enter or leaving the hex field lands it (`onCommit`), so a drag is one undo step. `children` sit at
- * the end of the hex row (the editor's lock and remove).
+ * digits) and, where the browser has one, the eyedropper. Every change shows at once (`onLive`); the editor holds
+ * them as one step until the picker closes. Escape anywhere in it calls `onCancel`, which puts the colour back.
+ * `children` sit at the end of the hex row (the editor's lock and remove).
  */
-export function ColourPicker({ colour, onLive, onCommit, children }: { colour: string; onLive: (hex: string) => void; onCommit: () => void; children?: ReactNode }) {
+export function ColourPicker({ colour, onLive, onCancel, children }: { colour: string; onLive: (hex: string) => void; onCancel: () => void; children?: ReactNode }) {
   const [hsv, setHsv] = useState<Hsv>(() => hexToHsv(colour));
   const [text, setText] = useState(colour);
   const [shown, setShown] = useState(colour);
   const eyeDropper = useSyncExternalStore(unchanging, hasEyeDropper, () => false);
+  // Once cancelled, the hex field losing focus as the picker closes mustn't bring back what was typed.
+  const cancelled = useRef(false);
+  // Escape also ends the eyedropper: that one is the eyedropper's, not a cancel.
+  const dropping = useRef(false);
 
   // The colour changed from outside (undo, Shuffle, another swatch's value): follow it, keeping the hue strip
   // where it was for a grey and the hex field as typed while it already says this colour.
@@ -42,6 +46,7 @@ export function ColourPicker({ colour, onLive, onCommit, children }: { colour: s
     apply([hsv[0], clamp((event.clientX - rect.left) / rect.width), clamp(1 - (event.clientY - rect.top) / rect.height)]);
   };
   const landText = () => {
+    if (cancelled.current) return;
     const hex = toHex(text);
     if (!hex) return setText(colour); // not a colour: back to the one shown
     setText(hex);
@@ -49,11 +54,18 @@ export function ColourPicker({ colour, onLive, onCommit, children }: { colour: s
       setHsv(hexToHsv(hex, hsv[0]));
       onLive(hex);
     }
-    onCommit();
   };
 
   return (
-    <div className={styles.colourEditor}>
+    <div
+      className={styles.colourEditor}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || dropping.current) return;
+        event.preventDefault();
+        cancelled.current = true;
+        onCancel();
+      }}
+    >
       <div
         className={styles.svSquare}
         style={{ background: `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${hsv[0]} 100% 50%))` }}
@@ -66,7 +78,6 @@ export function ColourPicker({ colour, onLive, onCommit, children }: { colour: s
         aria-valuetext={`Saturation ${Math.round(hsv[1] * 100)}%, brightness ${Math.round(hsv[2] * 100)}%`}
         onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); fromSquare(event); }}
         onPointerMove={(event) => event.buttons === 1 && fromSquare(event)}
-        onPointerUp={onCommit}
         onKeyDown={(event) => {
           const d = event.shiftKey ? 0.1 : 0.02;
           const step = ({ ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, d], ArrowDown: [0, -d] } as Record<string, [number, number]>)[event.key];
@@ -74,7 +85,6 @@ export function ColourPicker({ colour, onLive, onCommit, children }: { colour: s
           event.preventDefault();
           apply([hsv[0], clamp(hsv[1] + step[0]), clamp(hsv[2] + step[1])]);
         }}
-        onKeyUp={(event) => event.key.startsWith("Arrow") && onCommit()}
       >
         <i style={{ left: `${hsv[1] * 100}%`, top: `${(1 - hsv[2]) * 100}%`, background: colour }} />
       </div>
@@ -87,8 +97,6 @@ export function ColourPicker({ colour, onLive, onCommit, children }: { colour: s
         aria-valuetext={`Hue ${Math.round(hsv[0])}°`}
         className={styles.hue}
         onChange={(event) => apply([Number(event.target.value), hsv[1], hsv[2]])}
-        onPointerUp={onCommit}
-        onKeyUp={onCommit}
       />
       <div className={styles.colourRow}>
         <span className={styles.colourChip} style={{ background: colour }} aria-hidden="true" />
@@ -123,14 +131,15 @@ export function ColourPicker({ colour, onLive, onCommit, children }: { colour: s
             aria-label="Pick a colour from the screen"
             data-tip="Pick from the screen"
             onClick={async () => {
+              dropping.current = true;
               try {
                 const { sRGBHex } = await new (window as EyeDropperWindow).EyeDropper!().open();
                 const hex = toHex(sRGBHex);
-                if (!hex) return;
-                apply(hexToHsv(hex, hsv[0]));
-                onCommit();
+                if (hex) apply(hexToHsv(hex, hsv[0]));
               } catch {
                 // the person pressed Escape
+              } finally {
+                dropping.current = false;
               }
             }}
           >

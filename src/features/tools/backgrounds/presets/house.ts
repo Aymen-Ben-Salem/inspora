@@ -4,6 +4,9 @@ import type { HousePreset, HousePresetGroup, PresetDesign } from "./types";
 // Inspora's 54 house presets (Marko's dd71277, the settings carried over unchanged; his y-up focus is our y-down
 // centre). 43 are listed in the presets sidebar, as in his picker; the other 11 are kept but not listed. Folio,
 // the first, opens the tool. Grain, Bold and Studio are the sidebar's groups.
+// Eleven of his were tuned by eye against another studio's stills. On 2026-12-06 they got colours of our own, the
+// rest of their settings kept; five were renamed to match (Copper, Molten Gold, Sage Glass, Emerald Crescent and
+// Teal Void were Violet Chrome, Molten Red, Blue Glass, Blue Crescent and Violet Void).
 
 /** An effect as a preset has it on: its second setting 0.5 and its first modes unless given. */
 const fx = (id: string, a: number, b = 0.5, modes: readonly number[] = []): EffectSetting => ({ id, a, b, modes });
@@ -27,18 +30,18 @@ export const HOUSE_PRESETS: readonly HousePreset[] = [
   house("soft-mesh", "Soft Mesh", "Studio", false, { look: "mesh", colours: ["#f5efe6", "#e8d3c8", "#d5dbe8", "#efe6d0"], size: 1, warp: 0.5, speed: 0.35, extra: 0.5, seed: 2, centre: [0, 0], effects: [fx("grain", 0.12)] }),
   house("ink-satin", "Ink Satin", "Studio", false, { look: "satin", colours: ["#121212", "#262626", "#3d3d3d", "#767676", "#d9d9d9"], size: 1, warp: 0.25, speed: 0.45, extra: 0.5, seed: 4, centre: [0, 0], effects: [fx("grain", 0.2)] }),
   house("night-print", "Night Print", "Studio", true, { look: "folio", colours: ["#1a1a1c", "#25252a", "#33333a", "#4a4a52"], size: 1, warp: 0.4, speed: 0.35, extra: 0.25, seed: 2, centre: [0, 0], effects: [fx("grain", 0.2)] }),
-  house("violet-chrome", "Violet Chrome", "Studio", true, { look: "liquid", colours: ["#040407", "#141a4a", "#4b3fb8", "#9aa4ff", "#ffe3d6"], size: 1, warp: 0.5, speed: 0.4, extra: 0.6, seed: 0, centre: [0, 0], effects: [fx("grain", 0.15)] }),
-  house("molten-red", "Molten Red", "Studio", true, { look: "liquid", colours: ["#050304", "#3a0608", "#c0161c", "#ff6a3d", "#9ff0ff"], size: 1.1, warp: 0.7, speed: 0.4, extra: 0.75, seed: 3, centre: [0, 0], effects: [fx("grain", 0.15)] }),
-  house("night-steel", "Night Steel", "Studio", true, { look: "liquid", colours: ["#020306", "#0b1626", "#2b4a7a", "#a9c6ff", "#ffb27a"], size: 0.9, warp: 0.3, speed: 0.35, extra: 0.85, seed: 5, centre: [0, 0], effects: [fx("grain", 0.12)] }),
-  house("clear-glass", "Clear Glass", "Studio", true, { look: "liquid", colours: ["#e9edf2", "#c9d3df", "#9fb0c6", "#d9a55a"], size: 1, warp: 0.5, speed: 0.35, extra: 0.7, seed: 1, centre: [0, 0], effects: [] }),
-  house("blue-glass", "Blue Glass", "Studio", true, { look: "liquid", colours: ["#eef3fb", "#bcd0ee", "#5f8fd6", "#1f4fa8"], size: 1.1, warp: 0.6, speed: 0.35, extra: 0.6, seed: 2, centre: [0, 0], effects: [] }),
-  house("eclipse", "Eclipse", "Studio", true, { look: "eclipse", colours: ["#030308", "#1b2a8a", "#6a4cff", "#ff7a59", "#ffd7a8"], size: 1, warp: 0.4, speed: 0.35, extra: 0.3, seed: 0, centre: [0, 0], effects: [fx("grain", 0.18)] }),
-  house("blue-crescent", "Blue Crescent", "Studio", true, { look: "eclipse", colours: ["#030308", "#3a1c8a", "#7b5cff", "#c9b6ff"], size: 1.7, warp: 0.3, speed: 0.3, extra: 0.75, seed: 0, centre: [0, 0.9], effects: [fx("grain", 0.2)] }),
-  house("first-light", "First Light", "Studio", true, { look: "eclipse", colours: ["#02040a", "#0a2a55", "#2f8fe0", "#bfe6ff"], size: 1.9, warp: 0.5, speed: 0.3, extra: 0.6, seed: 0, centre: [-0.3, 1], effects: [fx("grain", 0.2)] }),
+  house("copper", "Copper", "Studio", true, { look: "liquid", colours: ["#060302", "#3a1206", "#b04a1c", "#f08a50", "#ffe2c8"], size: 1, warp: 0.5, speed: 0.4, extra: 0.6, seed: 0, centre: [0, 0], effects: [fx("grain", 0.15)] }),
+  house("molten-gold", "Molten Gold", "Studio", true, { look: "liquid", colours: ["#070403", "#2e1604", "#8a4a08", "#e09a24", "#fff1c4"], size: 1.1, warp: 0.7, speed: 0.4, extra: 0.75, seed: 3, centre: [0, 0], effects: [fx("grain", 0.15)] }),
+  house("night-steel", "Night Steel", "Studio", true, { look: "liquid", colours: ["#030304", "#121317", "#3a3d44", "#a9adb5", "#fff6ec"], size: 0.9, warp: 0.3, speed: 0.35, extra: 0.85, seed: 5, centre: [0, 0], effects: [fx("grain", 0.12)] }),
+  house("clear-glass", "Clear Glass", "Studio", true, { look: "liquid", colours: ["#f6f5f2", "#e7e5e0", "#cbc8c1", "#2b2a28"], size: 1, warp: 0.5, speed: 0.35, extra: 0.7, seed: 1, centre: [0, 0], effects: [] }),
+  house("sage-glass", "Sage Glass", "Studio", true, { look: "liquid", colours: ["#f2f5f0", "#d8e6d8", "#a3c7ad", "#3f8a63"], size: 1.1, warp: 0.6, speed: 0.35, extra: 0.6, seed: 2, centre: [0, 0], effects: [] }),
+  house("eclipse", "Eclipse", "Studio", true, { look: "eclipse", colours: ["#030304", "#141417", "#5f5d62", "#d9d4cc", "#ffffff"], size: 1, warp: 0.4, speed: 0.35, extra: 0.3, seed: 0, centre: [0, 0], effects: [fx("grain", 0.18)] }),
+  house("emerald-crescent", "Emerald Crescent", "Studio", true, { look: "eclipse", colours: ["#020605", "#073a2a", "#14a072", "#9dffd6"], size: 1.7, warp: 0.3, speed: 0.3, extra: 0.75, seed: 0, centre: [0, 0.9], effects: [fx("grain", 0.2)] }),
+  house("first-light", "First Light", "Studio", true, { look: "eclipse", colours: ["#060308", "#33102e", "#d8506e", "#ff9e7a", "#ffe8cc"], size: 1.9, warp: 0.5, speed: 0.3, extra: 0.6, seed: 0, centre: [-0.3, 1], effects: [fx("grain", 0.2)] }),
   house("paper-eclipse", "Paper Eclipse", "Studio", true, { look: "eclipse", colours: ["#f4f3f0", "#d8dcef", "#9fb0ff", "#ff9a7a"], size: 1.2, warp: 0.4, speed: 0.35, extra: 0.4, seed: 0, centre: [0, 0], effects: [fx("grain", 0.12)] }),
-  house("starburst", "Starburst", "Studio", true, { look: "rays", colours: ["#04050a", "#0f2a6b", "#2f6bff", "#8fd3ff", "#f2fbff"], size: 1, warp: 0.5, speed: 0.35, extra: 0.25, seed: 0, centre: [0, 0], effects: [fx("grain", 0.2)] }),
-  house("light-leak", "Light Leak", "Studio", true, { look: "rays", colours: ["#03040c", "#1a1060", "#3b4dff", "#ff4fa0", "#ffe0f0"], size: 1.6, warp: 0.5, speed: 0.35, extra: 0.1, seed: 2, centre: [0.6, -1], effects: [fx("grain", 0.22)] }),
-  house("violet-void", "Violet Void", "Studio", true, { look: "rays", colours: ["#050308", "#241040", "#6b3fd0", "#b08cff"], size: 1.4, warp: 0.9, speed: 0.3, extra: 1, seed: 1, centre: [0, 0], effects: [fx("grain", 0.2)] }),
+  house("starburst", "Starburst", "Studio", true, { look: "rays", colours: ["#040405", "#18181c", "#5e5e66", "#d6d6dc", "#ffffff"], size: 1, warp: 0.5, speed: 0.35, extra: 0.25, seed: 0, centre: [0, 0], effects: [fx("grain", 0.2)] }),
+  house("light-leak", "Light Leak", "Studio", true, { look: "rays", colours: ["#050302", "#3a0d05", "#d2401a", "#ff9a3c", "#fff0d0"], size: 1.6, warp: 0.5, speed: 0.35, extra: 0.1, seed: 2, centre: [0.6, -1], effects: [fx("grain", 0.22)] }),
+  house("teal-void", "Teal Void", "Studio", true, { look: "rays", colours: ["#020506", "#06222a", "#0f6f7a", "#7fe0e0"], size: 1.4, warp: 0.9, speed: 0.3, extra: 1, seed: 1, centre: [0, 0], effects: [fx("grain", 0.2)] }),
   house("paper-rays", "Paper Rays", "Studio", true, { look: "rays", colours: ["#f6f4ef", "#e7d9f2", "#c3b2ec", "#8f7ce0"], size: 1.2, warp: 0.5, speed: 0.35, extra: 0.3, seed: 0, centre: [0, -1], effects: [fx("grain", 0.12)] }),
   house("petal-haze", "Petal Haze", "Grain", true, { look: "haze", colours: ["#f4efe9", "#e79cc8", "#a6d86a", "#b9c8ee", "#f3c58e"], size: 1, warp: 0.5, speed: 0.35, extra: 0.55, seed: 7, centre: [0, 0], effects: [fx("grain", 0.7, 0.72)] }),
   house("tea-haze", "Tea Haze", "Grain", true, { look: "haze", colours: ["#e9e4d4", "#2f6b4f", "#c9b98a", "#7f9a6a", "#e6c46a"], size: 1, warp: 0.5, speed: 0.35, extra: 0.5, seed: 11, centre: [0, 0], effects: [fx("grain", 0.7, 0.72)] }),

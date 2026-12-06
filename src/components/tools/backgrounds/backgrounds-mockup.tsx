@@ -376,6 +376,7 @@ export function BackgroundsMockup({ works }: { works: Works }) {
   const [toastShown, setToastShown] = useState(false);
   const [custom, setCustom] = useState({ w: "1600", h: "900" });
   const imageInput = useRef<HTMLInputElement>(null);
+  const swatchRow = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const libraryTrigger = useRef<HTMLButtonElement>(null);
   const frameTrigger = useRef<HTMLButtonElement>(null);
@@ -584,7 +585,28 @@ export function BackgroundsMockup({ works }: { works: Works }) {
   };
   // The swatches: add, remove, reverse, lock and pick keep each lock with its colour.
   const swatchSet: SwatchSet = { colours: design.cols, locks: design.locks };
-  const editSwatches = (next: SwatchSet, live?: boolean) => edit({ cols: [...next.colours], locks: [...next.locks] }, live);
+  const editSwatches = (next: SwatchSet) => edit({ cols: [...next.colours], locks: [...next.locks] });
+  // A visit to a colour in the picker is one step, landed when the picker closes; Escape drops it, and a colour
+  // just added with it.
+  const pick = (next: SwatchSet) => {
+    endTrial();
+    dispatch({ type: "pick", patch: { cols: [...next.colours], locks: [...next.locks] } });
+  };
+  const openColour = (index: number | null) => {
+    commit();
+    setActiveColour(index);
+  };
+  const addAndOpen = () => {
+    commit();
+    pick(addColour(swatchSet));
+    setActiveColour(design.cols.length);
+  };
+  const cancelColour = (index: number) => {
+    dispatch({ type: "cancel" });
+    setActiveColour(null);
+    // Back to its swatch; a colour just added is gone, and + has its place.
+    requestAnimationFrame(() => swatchRow.current?.querySelectorAll("button")[index]?.focus());
+  };
   const effectsWith = (id: string) => {
     const has = design.effects.some((e) => e.id === id);
     return has ? design.effects.filter((e) => e.id !== id) : sortEffects([...design.effects, stackEffect(id)]);
@@ -866,7 +888,17 @@ export function BackgroundsMockup({ works }: { works: Works }) {
     colours: (
       <>
         <Group title="Your colours">
-          <div className={styles.swatchRow} role="group" aria-label="Colours">
+          <div
+            ref={swatchRow}
+            className={styles.swatchRow}
+            role="group"
+            aria-label="Colours"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || activeColour === null) return;
+              event.preventDefault();
+              cancelColour(activeColour);
+            }}
+          >
             {design.cols.map((col, i) => (
               <button
                 key={i}
@@ -876,11 +908,11 @@ export function BackgroundsMockup({ works }: { works: Works }) {
                 aria-label={`Colour ${i + 1}, ${col}${design.locks[i] ? ", locked" : ""}`}
                 aria-expanded={activeColour === i}
                 data-locked={design.locks[i] || undefined}
-                onClick={() => setActiveColour(activeColour === i ? null : i)}
+                onClick={() => openColour(activeColour === i ? null : i)}
               />
             ))}
             {design.cols.length < MAX_COLOURS ? (
-              <button type="button" className={`${styles.swatch} ${styles.addSwatch}`} aria-label="Add a colour" onClick={() => { editSwatches(addColour(swatchSet)); setActiveColour(design.cols.length); }}>
+              <button type="button" className={`${styles.swatch} ${styles.addSwatch}`} aria-label="Add a colour" onClick={addAndOpen}>
                 <Plus size={16} aria-hidden="true" />
               </button>
             ) : null}
@@ -888,15 +920,15 @@ export function BackgroundsMockup({ works }: { works: Works }) {
           {activeColour !== null && design.cols[activeColour] ? (
             <ColourPicker
               colour={design.cols[activeColour]}
-              onLive={(hex) => editSwatches(setColour(swatchSet, activeColour, hex), true)}
-              onCommit={commit}
+              onLive={(hex) => pick(setColour(swatchSet, activeColour, hex))}
+              onCancel={() => cancelColour(activeColour)}
             >
               <button
                 type="button"
                 className={styles.iconButton}
                 aria-pressed={design.locks[activeColour]}
                 aria-label={design.locks[activeColour] ? "Unlock this colour" : "Lock this colour (Shuffle keeps it)"}
-                onClick={() => editSwatches(toggleLock(swatchSet, activeColour))}
+                onClick={() => pick(toggleLock(swatchSet, activeColour))}
               >
                 {design.locks[activeColour] ? <Lock size={16} aria-hidden="true" /> : <LockOpen size={16} aria-hidden="true" />}
               </button>
@@ -905,7 +937,7 @@ export function BackgroundsMockup({ works }: { works: Works }) {
                 className={styles.iconButton}
                 aria-label="Remove this colour"
                 disabled={design.cols.length <= MIN_COLOURS}
-                onClick={() => { editSwatches(removeColour(swatchSet, activeColour)); setActiveColour(null); }}
+                onClick={() => { pick(removeColour(swatchSet, activeColour)); openColour(null); }}
               >
                 <Trash2 size={16} aria-hidden="true" />
               </button>
@@ -1082,8 +1114,8 @@ export function BackgroundsMockup({ works }: { works: Works }) {
               <span className={styles.divider} aria-hidden="true" />
             </>
           ) : null}
-          <button type="button" className={styles.toolButton} data-icon aria-label="Undo" aria-keyshortcuts={apple ? "Meta+Z" : "Control+Z"} data-tip={`Undo · ${keys.undo}`} data-tip-side="bottom-start" disabled={!history.past.length && !history.draftBase} onClick={() => step("undo")}><Undo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
-          <button type="button" className={styles.toolButton} data-icon aria-label="Redo" aria-keyshortcuts={apple ? "Shift+Meta+Z" : "Control+Shift+Z"} data-tip={`Redo · ${keys.redo}`} data-tip-side="bottom-start" disabled={!history.future.length} onClick={() => step("redo")}><Redo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+          <button type="button" className={styles.toolButton} data-icon aria-label="Undo" aria-keyshortcuts={apple ? "Meta+Z" : "Control+Z"} data-tip={`Undo · ${keys.undo}`} data-tip-side="bottom-start" disabled={!history.past.length && !history.draftBase && !history.colourBase} onClick={() => step("undo")}><Undo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+          <button type="button" className={styles.toolButton} data-icon aria-label="Redo" aria-keyshortcuts={apple ? "Shift+Meta+Z" : "Control+Shift+Z"} data-tip={`Redo · ${keys.redo}`} data-tip-side="bottom-start" disabled={!history.future.length || history.draftBase !== null || history.colourBase !== null} onClick={() => step("redo")}><Redo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
         </div>
         <div className={styles.toolMiddle}>
           <button ref={frameTrigger} type="button" className={styles.toolButton} aria-haspopup="dialog" aria-expanded={frameOpen} aria-label={`Frame: ${frameName(design.frame)}`} onClick={() => setFrameOpen(!frameOpen)}>
@@ -1135,7 +1167,7 @@ export function BackgroundsMockup({ works }: { works: Works }) {
           <Stage
             design={trial?.design ?? design}
             playing={playing}
-            live={history.draftBase !== null}
+            live={history.draftBase !== null || history.colourBase !== null}
             onCentre={(centre) => edit({ centre }, true)}
             onCentreCommit={commit}
           />

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { archivePalette } from "./color/archive-palettes";
+import { addColour, removeColour } from "./color/palette";
 import { EFFECTS, LOOKS } from "./mockup-data";
 import { historyReducer, initialHistory, palettePatch, presetDesign, remixDesign, shuffledColours, sortEffects, stackEffect } from "./mockup-state";
 import { PRESETS } from "./presets";
@@ -14,6 +15,70 @@ it("lands a slider drag as one undo step", () => {
   expect(state.present.size).toBe(start);
   state = historyReducer(state, { type: "redo" });
   expect(state.present.size).toBe(1.3);
+});
+
+it("holds a visit to a colour as one step: Escape drops it without a trace, closing lands it", () => {
+  let state = historyReducer(initialHistory(), { type: "edit", patch: { size: 1.4 } });
+  state = historyReducer(state, { type: "undo" }); // something to redo, which a cancelled visit leaves alone
+  const start = state;
+  const [first, ...rest] = start.present.cols;
+  state = historyReducer(state, { type: "pick", patch: { cols: ["#ff0000", ...rest] } });
+  state = historyReducer(state, { type: "pick", patch: { locks: start.present.locks.map((_, i) => i === 0) } });
+  expect(state.present.cols[0]).toBe("#ff0000");
+  expect(state.past).toBe(start.past);
+  expect(historyReducer(state, { type: "redo" })).toBe(state); // held changes will clear the redo
+
+  const cancelled = historyReducer(state, { type: "cancel" });
+  expect(cancelled.present).toBe(start.present);
+  expect(cancelled.past).toBe(start.past);
+  expect(historyReducer(cancelled, { type: "redo" }).present.size).toBe(1.4);
+
+  const landed = historyReducer(state, { type: "commit" });
+  expect(landed.past).toHaveLength(start.past.length + 1);
+  expect(landed.future).toEqual([]);
+  const undone = historyReducer(landed, { type: "undo" });
+  expect(undone.present.cols[0]).toBe(first);
+  expect(undone.present.locks[0]).toBe(false);
+});
+
+it("takes an added colour away on Escape, and lands a visit as its own step before another change", () => {
+  const start = initialHistory();
+  const added = addColour({ colours: start.present.cols, locks: start.present.locks });
+  let state = historyReducer(start, { type: "pick", patch: { cols: [...added.colours], locks: [...added.locks] } });
+  expect(state.present.cols).toHaveLength(start.present.cols.length + 1);
+  const cancelled = historyReducer(state, { type: "cancel" });
+  expect(cancelled.present).toBe(start.present);
+  expect(cancelled.past).toEqual([]);
+
+  // added and then removed in the same visit: nothing happened, so nothing lands
+  const removed = removeColour(added, start.present.cols.length);
+  const nothing = historyReducer(historyReducer(state, { type: "pick", patch: { cols: [...removed.colours], locks: [...removed.locks] } }), { type: "commit" });
+  expect(nothing.present).toBe(start.present);
+  expect(nothing.past).toEqual([]);
+
+  state = historyReducer(state, { type: "edit", patch: { size: 1.5 } });
+  expect(state.past).toHaveLength(2);
+  state = historyReducer(state, { type: "undo" });
+  expect(state.present.cols).toHaveLength(start.present.cols.length + 1);
+  expect(state.present.size).toBe(start.present.size);
+});
+
+it("undoes a visit in one step while the picker is open, and gives the credit back when it's cancelled", () => {
+  const start = initialHistory();
+  const [, ...rest] = start.present.cols;
+  let state = historyReducer(start, { type: "pick", patch: { cols: ["#00ff00", ...rest] } });
+  state = historyReducer(state, { type: "pick", patch: { cols: ["#0000ff", ...rest] } });
+  state = historyReducer(state, { type: "undo" });
+  expect(state.present).toBe(start.present);
+  expect(historyReducer(state, { type: "redo" }).present.cols[0]).toBe("#0000ff");
+
+  const design = presetDesign("folio");
+  let credited = historyReducer({ ...initialHistory(), present: design }, { type: "edit", patch: palettePatch(archivePalette("7-8")!, design) });
+  const before = credited.present;
+  credited = historyReducer(credited, { type: "pick", patch: { cols: ["#123456", ...before.cols.slice(1)] } });
+  expect(credited.present.origin.palette).toBeNull();
+  credited = historyReducer(credited, { type: "cancel" });
+  expect(credited.present.origin.palette).toBe("7-8");
 });
 
 it("keeps effects in the catalogue order whatever order they are added", () => {

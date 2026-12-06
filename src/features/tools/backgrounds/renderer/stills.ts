@@ -21,7 +21,7 @@ export type StillView = {
   loupe?: boolean;
 };
 
-type Job = { design: BackgroundDesign; target: HTMLCanvasElement; phase: number; view: StillView };
+type Job = { design: BackgroundDesign; target: HTMLCanvasElement; phase: number; view: StillView; onDrawn?: () => void };
 
 const BUDGET_MS = 8;
 /** A loupe shows this share of the tile's width and height of the scaled frame, so it magnifies 2.5 times. */
@@ -121,6 +121,7 @@ function drain() {
     }
     const result = drawJob(renderer, job);
     if (result === "waiting" || result === "lost") queue.push(job);
+    else if (result === "drawn") job.onDrawn?.();
   }
   if (queue.length) schedule();
 }
@@ -133,9 +134,10 @@ function schedule() {
 
 /**
  * Draws `design` at `phase` into the tile canvas `target` at its own size, soon rather than now; a newer request
- * for the same tile replaces an older one. False when the browser can't draw WebGL2 (keep the CSS stand-in).
+ * for the same tile replaces an older one. `onDrawn` is called once it is in the tile (the stage reads a small
+ * still back to choose its text colour). False when the browser can't draw WebGL2 (keep the CSS stand-in).
  */
-export function queueStill(design: BackgroundDesign, target: HTMLCanvasElement, phase = 0, view: StillView = {}): boolean {
+export function queueStill(design: BackgroundDesign, target: HTMLCanvasElement, phase = 0, view: StillView = {}, onDrawn?: () => void): boolean {
   if (!supportsWebGL2()) return false;
   if (!shared) {
     const canvas = document.createElement("canvas");
@@ -146,7 +148,7 @@ export function queueStill(design: BackgroundDesign, target: HTMLCanvasElement, 
   if (!shared.renderer) return false;
   const existing = queue.findIndex((job) => job.target === target);
   if (existing >= 0) queue.splice(existing, 1);
-  queue.push({ design, target, phase, view });
+  queue.push({ design, target, phase, view, onDrawn });
   schedule();
   return true;
 }

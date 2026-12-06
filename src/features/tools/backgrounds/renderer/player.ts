@@ -7,7 +7,7 @@ import { FramePacer, ResolutionGovernor, backingSize, dprCap } from "./pacing";
 // Plays a design on a canvas on the page: sizes the canvas to its box (device pixels up to a cap), advances the
 // loop, paces frames to about 60 a second, lowers the resolution when frames run slow, and stops drawing when
 // the canvas is off-screen, the tab is hidden, or nothing moves (grain moves on a still loop). With reduced
-// motion it starts paused.
+// motion it starts paused. It can follow the pointer: the centre eases part of the way toward it.
 //
 // attach() and detach() follow a React effect: the canvas keeps its player (and its context) while it is on
 // the page, even when the effect stops and starts again (a page Next keeps hidden for Back, Strict Mode); a
@@ -27,6 +27,24 @@ export type PlayerOptions = {
   /** Link every other look in idle time, so switching later draws at once (the editor). */
   warmOtherLooks?: boolean;
 };
+
+/**
+ * Pointer-follow: how the centre moves toward the pointer. A setting of the page the background is on, not of the
+ * design, so links and saved designs don't carry it.
+ */
+export type FollowSettings = {
+  /** 0..1: at 1 the centre moves 60% of the way to the pointer; 0 is off. */
+  strength: number;
+  /** Only while the pointer is over the canvas; off it, the centre eases home (the editor's stage). */
+  inside?: boolean;
+  /** Follow a finger too (on by default). */
+  touch?: boolean;
+};
+
+/** At full strength the centre moves this share of the way to the pointer. */
+const FOLLOW_PULL = 0.6;
+/** How quickly the followed centre catches up, per second (it closes 1 - e^-6 of the gap in one). */
+const FOLLOW_EASE = 6;
 
 export type PlayerStats = {
   /** Frames drawn since the player was made. */
@@ -66,6 +84,14 @@ export class BackgroundPlayer {
   private frames = 0;
   private frameCounter = 0;
   private size: [number, number] = [0, 0];
+  private afterDraw: (() => void)[] = [];
+  private follow: Required<FollowSettings> = { strength: 0, inside: false, touch: true };
+  /** The pointer as the centre follows it (-1..1, y down), eased toward `aim`; `weight` eases in and out the same way. */
+  private pointer: [number, number] = [0, 0];
+  private aim: [number, number] = [0, 0];
+  private weight = 0;
+  private weightAim = 0;
+  private settling = false;
   /** Where in the loop, 0..2π. */
   phase = 0;
 
@@ -115,9 +141,18 @@ export class BackgroundPlayer {
       this.schedule();
     });
     this.seen.observe(this.canvas);
+    // the canvas usually sits behind the content, so the page's pointer moves are read, not the canvas's own
+    window.addEventListener("pointermove", this.onPointer, { passive: true });
+    document.addEventListener("pointerout", this.onPointerOut);
+    window.addEventListener("blur", this.goHome);
     this.stopListening = [
       this.renderer.onContextLost(() => this.report("lost")),
       this.renderer.onContextRestored(() => this.resume()),
+      () => {
+        window.removeEventListener("pointermove", this.onPointer);
+        document.removeEventListener("pointerout", this.onPointerOut);
+        window.removeEventListener("blur", this.goHome);
+      },
     ];
     this.resume();
   }
@@ -161,6 +196,43 @@ export class BackgroundPlayer {
     this.wantsPlay = false;
   }
 
+  /**
+   * Follows the pointer at this strength (0 turns it off and puts the centre back at once: the editor does while
+   * the centre is dragged).
+   */
+  setFollow(settings: FollowSettings) {
+    const strength = Math.max(0, Math.min(1, settings.strength || 0));
+    this.follow = { strength, inside: settings.inside ?? false, touch: settings.touch ?? true };
+    if (!strength) {
+      this.weight = this.weightAim = 0;
+      this.settling = false;
+      this.dirty = true;
+      this.schedule();
+    }
+  }
+
+  /** Calls `callback` once the next frame has drawn (a design just set shows; its programs may take a moment). */
+  whenDrawn(callback: () => void) {
+    this.afterDraw.push(callback);
+    this.dirty = true;
+    this.schedule();
+  }
+
+  /**
+   * Draws the frame on screen again, now, and copies it into a 2D canvas (a crossfade's cover): read in the same
+   * task, the drawing is still there. False when nothing could be drawn.
+   */
+  capture(target: HTMLCanvasElement): boolean {
+    const [width, height] = this.size;
+    if (!width || !height || this.renderer.lost) return false;
+    if (this.renderer.draw(this.shownDesign(), { width, height, phase: this.phase, frame: this.frameCounter }) !== "drawn") return false;
+    const g = target.getContext("2d");
+    if (!g) return false;
+    if (target.width !== width || target.height !== height) Object.assign(target, { width, height });
+    g.drawImage(this.canvas, 0, 0);
+    return true;
+  }
+
   /** Jumps to a point in the loop, 0..2π, and draws it. */
   seek(phase: number) {
     this.phase = ((phase % TAU) + TAU) % TAU;
@@ -186,6 +258,47 @@ export class BackgroundPlayer {
     if (this.visible) this.resume();
   };
 
+  private aimAt(x: number, y: number, weight: number) {
+    this.aim = [x, y];
+    this.weightAim = weight;
+    // arriving: start from the centre, so nothing jumps
+    if (!this.weight && weight) this.pointer = [this.design.centre[0], this.design.centre[1]];
+    this.settling = true;
+    this.schedule();
+  }
+
+  private readonly onPointer = (event: PointerEvent) => {
+    if (!this.follow.strength) return;
+    // a mouse drag is someone selecting or dragging, not pointing
+    if ((event.pointerType === "mouse" && event.buttons) || (event.pointerType === "touch" && !this.follow.touch)) return;
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    const y = ((event.clientY - rect.top) / rect.height) * 2 - 1;
+    if (this.follow.inside && (Math.abs(x) > 1 || Math.abs(y) > 1)) {
+      if (this.weightAim) this.aimAt(this.aim[0], this.aim[1], 0); // off the canvas: back to the centre
+      return;
+    }
+    this.aimAt(Math.max(-1, Math.min(1, x)), Math.max(-1, Math.min(1, y)), 1);
+  };
+
+  /** The pointer left the window: back to the centre. */
+  private readonly onPointerOut = (event: PointerEvent) => {
+    if (!event.relatedTarget) this.goHome();
+  };
+
+  private readonly goHome = () => {
+    if (this.follow.strength && this.weightAim) this.aimAt(this.aim[0], this.aim[1], 0);
+  };
+
+  /** The design as it shows now: its centre part of the way to the pointer while following. */
+  private shownDesign(): BackgroundDesign {
+    const pull = this.follow.strength * FOLLOW_PULL * this.weight;
+    if (pull <= 0) return this.design;
+    const [cx, cy] = this.design.centre;
+    return { ...this.design, centre: [cx + (this.pointer[0] - cx) * pull, cy + (this.pointer[1] - cy) * pull] };
+  }
+
   private readonly onResize = (entries: ResizeObserverEntry[]) => {
     const entry = entries[entries.length - 1];
     const box = entry.contentBoxSize?.[0];
@@ -197,9 +310,12 @@ export class BackgroundPlayer {
     this.schedule();
   };
 
-  /** Whether frames keep coming: the loop moves, or an effect changes every frame (grain) even on a still loop. */
+  /**
+   * Whether frames keep coming: the loop moves, an effect changes every frame (grain) even on a still loop, or the
+   * centre is still easing toward the pointer.
+   */
   private moving() {
-    return this.playing && (this.design.speed > 0 || changesEveryFrame(this.design.effects));
+    return this.playing && (this.design.speed > 0 || this.settling || changesEveryFrame(this.design.effects));
   }
 
   private schedule() {
@@ -215,8 +331,10 @@ export class BackgroundPlayer {
     const interval = this.last ? now - this.last : 0;
     this.last = now;
     if (this.moving()) {
-      this.phase = (this.phase + (Math.min(interval, 100) / 1000) * this.design.speed * (TAU / LOOP_SECONDS)) % TAU;
+      const seconds = Math.min(interval, 100) / 1000;
+      this.phase = (this.phase + seconds * this.design.speed * (TAU / LOOP_SECONDS)) % TAU;
       if (interval && (this.options.adaptive ?? true)) this.governor.update(interval, now);
+      if (this.settling) this.ease(seconds);
     }
     this.frameCounter = (this.frameCounter + 1) % 100_000; // grain seeds stay precise in float32
     const [width, height] = backingSize(this.css, {
@@ -226,15 +344,29 @@ export class BackgroundPlayer {
       maxPixels: this.options.maxPixels ?? 4_200_000,
       devicePixels: this.devicePixels,
     });
-    const result = this.renderer.draw(this.design, { width, height, phase: this.phase, frame: this.frameCounter });
+    const result = this.renderer.draw(this.shownDesign(), { width, height, phase: this.phase, frame: this.frameCounter });
     this.report(result);
     if (result === "drawn") {
       this.frames += 1;
       this.size = [width, height];
+      this.afterDraw.splice(0).forEach((callback) => callback());
     }
     this.dirty = result === "waiting";
     this.schedule();
   };
+
+  /** Eases the followed pointer and its weight toward their aims. */
+  private ease(seconds: number) {
+    const step = 1 - Math.exp(-seconds * FOLLOW_EASE);
+    this.pointer = [this.pointer[0] + (this.aim[0] - this.pointer[0]) * step, this.pointer[1] + (this.aim[1] - this.pointer[1]) * step];
+    this.weight += (this.weightAim - this.weight) * step;
+    const gap = Math.abs(this.aim[0] - this.pointer[0]) + Math.abs(this.aim[1] - this.pointer[1]) + Math.abs(this.weightAim - this.weight);
+    if (gap < 1e-3) {
+      this.pointer = [this.aim[0], this.aim[1]];
+      this.weight = this.weightAim;
+      this.settling = false;
+    }
+  }
 
   private report(result: DrawResult) {
     const status: PlayerStatus = result === "drawn" ? "drawing" : result;

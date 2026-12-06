@@ -1,11 +1,11 @@
 "use client";
 
-import { Copy, Download } from "lucide-react";
-import { LOOKS } from "@/features/tools/backgrounds/mockup-data";
-import type { Design, Frame } from "@/features/tools/backgrounds/mockup-state";
-import { effectById } from "@/features/tools/backgrounds/mockup-state";
+import { Copy, Download, Link2 } from "lucide-react";
+import type { Design } from "@/features/tools/backgrounds/editor-state";
+import { effectById } from "@/features/tools/backgrounds/effects";
+import { type Frame, frameRatio } from "@/features/tools/backgrounds/frames";
+import { lookById } from "@/features/tools/backgrounds/looks";
 import { Group, Switcher } from "../picker";
-import { frameRatio } from "./stage";
 import styles from "../tools.module.css";
 
 // Export lives in the right sidebar: the rail's last tab shows these choices in the panel, so the picture stays in
@@ -103,7 +103,7 @@ function videoSize(design: Design, choice: ExportChoice): [number, number] {
   return ratio >= 1 ? [even(short * ratio), short] : [short, even(short / ratio)];
 }
 
-// Rough file sizes for the mockup (the real tool measures a short sample encode, ticket 07). Video: bits per pixel
+// Rough file sizes until exports are built (ticket 07 measures a short sample encode instead). Video: bits per pixel
 // per frame by quality, WebM a third smaller than MP4; GIF: bytes per pixel per frame by colours.
 const BITS_PER_PIXEL: Record<Quality, number> = { low: 0.04, medium: 0.07, high: 0.1, max: 0.15 };
 const GIF_BYTES_PER_PIXEL: Record<ExportChoice["colours"], number> = { "64": 0.2, "128": 0.25, "256": 0.3 };
@@ -162,12 +162,12 @@ function Segmented<T extends string>({ label, value, options, onChange, bare }: 
 }
 
 function promptFor(design: Design, where: string, credits: string) {
-  const look = LOOKS.find((l) => l.id === design.look)!;
-  const effects = design.effects.map((e) => effectById(e.id).name.toLowerCase()).join(", ") || "none";
+  const look = lookById(design.look);
+  const effects = design.effects.map((e) => effectById(e.id)?.name.toLowerCase()).filter(Boolean).join(", ") || "none";
   return [
     `Add a moving background to the ${where.toLowerCase()} of this project.`,
     `Look: ${look.name} — ${look.about.toLowerCase()}`,
-    `Colours, in order: ${design.cols.join(", ")}.`,
+    `Colours, in order: ${design.colours.join(", ")}.`,
     `Size ${design.size.toFixed(2)}, warp ${design.warp.toFixed(2)}, speed ${design.speed.toFixed(2)}${look.extra ? `, ${look.extra.label.toLowerCase()} ${design.extra.toFixed(2)}` : ""}.`,
     `Effects on top, in order: ${effects}.`,
     "Render it in WebGL2 on a full-bleed canvas behind the content; keep text readable over it.",
@@ -188,11 +188,11 @@ export function ExportKinds({ value, onChange }: { value: ExportKind; onChange: 
 export function ExportOptions({ design, credits, choice, onChange }: { design: Design; credits: string; choice: ExportChoice; onChange: (choice: ExportChoice) => void }) {
   const set = (patch: Partial<ExportChoice>) => onChange({ ...choice, ...patch });
   const { sizes, size } = imageSizes(design, choice);
-  const look = LOOKS.find((l) => l.id === design.look);
+  const look = lookById(design.look);
   const codeSample: Record<ExportChoice["code"], string> = {
-    html: `<!doctype html>\n<!-- Moving background: ${look?.name} -->\n<canvas id="bg"></canvas>\n<script type="module">\n  // the exact renderer and shaders, no Inspora dependency\n</script>`,
+    html: `<!doctype html>\n<!-- Moving background: ${look.name} -->\n<canvas id="bg"></canvas>\n<script type="module">\n  // the exact renderer and shaders, no Inspora dependency\n</script>`,
     react: `export function MovingBackground() {\n  // the exact renderer and shaders, no Inspora dependency\n  return <canvas aria-hidden="true" />;\n}`,
-    css: `.moving-background {\n  background: linear-gradient(160deg, ${design.cols[0]}, ${design.cols.at(-1)});\n}`,
+    css: `.moving-background {\n  background: linear-gradient(160deg, ${design.colours[0]}, ${design.colours.at(-1)});\n}`,
     embed: `<iframe src="https://inspora.design/tools/backgrounds/embed#…" title="Moving background" loading="lazy"></iframe>`,
   };
   const gif = choice.video === "gif";
@@ -288,12 +288,12 @@ export function ExportOptions({ design, credits, choice, onChange }: { design: D
 const SECOND: Record<ExportKind, string | null> = { image: "Copy image", video: null, code: "Download", prompt: "Download .md" };
 
 /** The chosen export's second action and a link to the design: under the main action, or on phones after the choices. */
-export function ExportMore({ choice, onInert }: { choice: ExportChoice; onInert: (what: string) => void }) {
+export function ExportMore({ choice, onInert, onCopyLink }: { choice: ExportChoice; onInert: (what: string) => void; onCopyLink: () => void }) {
   const second = SECOND[choice.kind];
   return (
     <div className={styles.footRow}>
       {second ? <button type="button" className={styles.textButton} onClick={() => onInert(second)}>{second}</button> : <span />}
-      <button type="button" className={styles.textButton} onClick={() => onInert("Copy link")}>Copy link</button>
+      <button type="button" className={styles.textButton} onClick={onCopyLink}><Link2 size={14} aria-hidden="true" />Copy link</button>
     </div>
   );
 }
@@ -302,7 +302,7 @@ export function ExportMore({ choice, onInert }: { choice: ExportChoice; onInert:
  * The panel's foot: a line saying what you'll get, the chosen export's main action, then its second one and a link
  * to the design. Phones pass `more={false}` and show those after the choices instead, so the short panel keeps room.
  */
-export function ExportActions({ design, choice, onInert, more = true }: { design: Design; choice: ExportChoice; onInert: (what: string) => void; more?: boolean }) {
+export function ExportActions({ design, choice, onInert, onCopyLink, more = true }: { design: Design; choice: ExportChoice; onInert: (what: string) => void; onCopyLink: () => void; more?: boolean }) {
   const main = {
     image: { label: `Download ${FORMAT_NAME[choice.format]}`, icon: Download },
     video: { label: `Download ${FORMAT_NAME[choice.video]}`, icon: Download },
@@ -324,7 +324,7 @@ export function ExportActions({ design, choice, onInert, more = true }: { design
         <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
         {main.label}
       </button>
-      {more ? <ExportMore choice={choice} onInert={onInert} /> : null}
+      {more ? <ExportMore choice={choice} onInert={onInert} onCopyLink={onCopyLink} /> : null}
     </div>
   );
 }

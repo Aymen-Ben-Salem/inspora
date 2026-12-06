@@ -27,6 +27,16 @@
 /* Under the navbar, white cards on a soft grey desk, 8px apart and 8px from the screen's edges: from 1200px the
    presets on the left; the picture in the middle with its toolbar above it; on the right the rail of tabs, then
    the panel for the chosen tab. Below 1200px the presets move back into the rail. Both sides can be hidden. */
+/* Touch: no double-tap zoom anywhere in the editor (zero specificity, so the rules below win); the stage keeps
+   every gesture for the centre. A vertical swipe that starts on a slider scrolls the panel and a sideways one moves
+   it: on touch-first screens the element around the input takes the touch (useTouchSlider), as the input would
+   jump to the finger. */
+:where(.editor, .editor *) { touch-action: manipulation; }
+.editor :is(.slider, .hueTrack), .editor input[type="range"] { touch-action: pan-y; }
+@media (pointer: coarse) {
+  .editor :is(.slider, .hueTrack) input[type="range"] { pointer-events: none; }
+}
+
 .editor {
   --gutter: 8px;
   --library: 272px;
@@ -321,8 +331,7 @@
 .stageArea[data-resizing] .stageBox { transition: none; }
 
 .liveCanvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
-/* The last picture, held over a new one while it fades away. */
-.fadeCover { position: absolute; inset: 0; display: block; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.stageBox[data-dragging] { cursor: grabbing; }
 
 /* Play and full screen, on the stage's corner as a small frosted group. */
 .stageControls {
@@ -400,33 +409,6 @@
 .stageWrap:fullscreen .stageControls button:hover { background: rgb(255 255 255 / 0.14); }
 .stageWrap[data-idle] { cursor: none; }
 .stageWrap[data-idle] .stageControls { opacity: 0; transform: translateY(8px); pointer-events: none; }
-.standIn { position: absolute; inset: 0; overflow: hidden; }
-.blobs { position: absolute; inset: -20%; transition: transform 160ms ease-out; }
-.blobs span {
-  position: absolute;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  animation: drift 18s ease-in-out infinite alternate;
-}
-.standIn[data-playing="false"] .blobs span { animation-play-state: paused; }
-
-@keyframes drift {
-  0% { translate: 0 0; scale: 1; }
-  33% { translate: var(--drift) calc(var(--drift) * -0.6); scale: 1.12; }
-  66% { translate: calc(var(--drift) * -0.8) calc(var(--drift) * 0.4); scale: 0.92; }
-  100% { translate: calc(var(--drift) * 0.3) var(--drift); scale: 1.05; }
-}
-
-.vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 45%, rgb(0 0 0 / 0.55)); pointer-events: none; }
-.grain {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 1.4 -0.2'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-}
-
 .centreHandle {
   position: absolute;
   z-index: 2;
@@ -843,7 +825,8 @@
 .svSquare { position: relative; height: 120px; border-radius: 8px; touch-action: none; cursor: crosshair; }
 .svSquare i { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.3); pointer-events: none; }
 .svSquare:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.hue { width: 100%; height: 12px; margin: 0; appearance: none; border-radius: 6px; background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); cursor: pointer; }
+.hueTrack { display: block; padding: 6px 0; margin: -6px 0; }
+.hue { display: block; width: 100%; height: 12px; margin: 0; appearance: none; border-radius: 6px; background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); cursor: pointer; }
 .hue::-webkit-slider-thumb { width: 14px; height: 14px; appearance: none; border: 2px solid #fff; border-radius: 50%; background: transparent; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.3); }
 .hue::-moz-range-thumb { width: 12px; height: 12px; border: 2px solid #fff; border-radius: 50%; background: transparent; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.3); }
 .colourRow { display: flex; align-items: center; gap: 6px; }
@@ -1107,7 +1090,9 @@
 .listName { font-weight: 500; }
 .listMeta { color: var(--muted); font-size: 12px; }
 
-.customSize { display: flex; align-items: center; gap: 8px; padding: 10px 16px 12px; border-top: 1px solid var(--hairline); }
+.customSize { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px 12px; border-top: 1px solid var(--hairline); }
+.customHint { flex-basis: 100%; color: var(--muted); font-size: 11px; }
+.customSize input[aria-invalid="true"] { outline: 2px solid #c4321c; outline-offset: -1px; }
 .customSize .frameHead { padding: 0 8px 0 0; }
 .customSize label { position: relative; display: block; }
 .customSize label span { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 11px; pointer-events: none; }

@@ -4,6 +4,7 @@ import { type PointerEvent, type ReactNode, useEffect, useEffectEvent, useRef, u
 import { Pipette } from "lucide-react";
 import { type Hsv, hexToHsv, hsvToHex } from "@/features/tools/backgrounds/color/hsv";
 import { toHex } from "@/features/tools/backgrounds/color/palette";
+import { useTouchSlider } from "../touch-slider";
 import styles from "../tools.module.css";
 
 const unchanging = () => () => {};
@@ -61,6 +62,8 @@ export function ColourPicker({ colour, onLive, onCancel, children }: { colour: s
     setText(hex);
     if (hex !== colour) onLive(hex);
   };
+  // The hue strip on touch: a sideways drag moves it, a vertical swipe scrolls past it.
+  const hueTouch = useTouchSlider({ value: Math.round(hsv[0]), min: 0, max: 359, step: 1, onLive: (hue) => apply([hue, hsv[1], hsv[2]]) });
   const fromSquare = (event: PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     apply([hsv[0], clamp((event.clientX - rect.left) / rect.width), clamp(1 - (event.clientY - rect.top) / rect.height)]);
@@ -100,16 +103,18 @@ export function ColourPicker({ colour, onLive, onCancel, children }: { colour: s
       >
         <i style={{ left: `${hsv[1] * 100}%`, top: `${(1 - hsv[2]) * 100}%`, background: colour }} />
       </div>
-      <input
-        type="range"
-        min={0}
-        max={359}
-        value={Math.round(hsv[0])}
-        aria-label="Hue"
-        aria-valuetext={`Hue ${Math.round(hsv[0])}°`}
-        className={styles.hue}
-        onChange={(event) => apply([Number(event.target.value), hsv[1], hsv[2]])}
-      />
+      <div className={styles.hueTrack} {...hueTouch}>
+        <input
+          type="range"
+          min={0}
+          max={359}
+          value={Math.round(hsv[0])}
+          aria-label="Hue"
+          aria-valuetext={`Hue ${Math.round(hsv[0])}°`}
+          className={styles.hue}
+          onChange={(event) => apply([Number(event.target.value), hsv[1], hsv[2]])}
+        />
+      </div>
       <div className={styles.colourRow}>
         <span className={styles.colourChip} style={{ background: colour }} aria-hidden="true" />
         <input

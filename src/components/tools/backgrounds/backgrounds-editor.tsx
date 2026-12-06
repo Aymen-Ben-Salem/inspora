@@ -10,6 +10,8 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -54,31 +56,35 @@ import {
 } from "lucide-react";
 import { ARCHIVE_PALETTES, type ArchivePalette } from "@/features/tools/backgrounds/color/archive-palettes";
 import { ImagePaletteError, paletteFromImage } from "@/features/tools/backgrounds/color/image-palette";
-import { MAX_COLOURS, MIN_COLOURS, type Swatches as SwatchSet, addColour, removeColour, reverseColours, setColour, toggleLock } from "@/features/tools/backgrounds/color/palette";
+import { MAX_COLOURS, MIN_COLOURS, type Swatches as SwatchSet, addColour, removeColour, reverseColours, sameColourSet, setColour, toggleLock } from "@/features/tools/backgrounds/color/palette";
+import { codeFromHash, decodeDesign, encodeDesign } from "@/features/tools/backgrounds/code/link";
 import { type Credit, creditLine as lineOf, designCredits } from "@/features/tools/backgrounds/credits";
-import { type LookId, lookById } from "@/features/tools/backgrounds/looks";
-import { EFFECT_GROUPS, EFFECTS, LOOKS } from "@/features/tools/backgrounds/mockup-data";
 import {
   type Design,
-  type Frame,
-  backgroundDesign,
-  effectById,
+  fromLink,
+  fromPreset,
   historyReducer,
   initialHistory,
+  lookPatch,
   palettePatch,
-  presetDesign,
   remixDesign,
   shuffledColours,
-  sortEffects,
-  stackEffect,
-} from "@/features/tools/backgrounds/mockup-state";
-import { LISTED_HOUSE_PRESETS, WORK_PRESETS, presetById, sameAsPreset, workPreset } from "@/features/tools/backgrounds/presets";
+  toggledEffects,
+} from "@/features/tools/backgrounds/editor-state";
+import { EFFECT_GROUPS, EFFECT_MENU, type EffectId, type EffectModule, effectById, effectTileSetting } from "@/features/tools/backgrounds/effects";
+import { type Frame, MAX_RATIO, MAX_SIDE, MIN_SIDE, PLACEMENTS, RATIO_FRAMES, customFrame, customSize, frameRatio } from "@/features/tools/backgrounds/frames";
+import { LOOKS, lookById } from "@/features/tools/backgrounds/looks";
+import { LISTED_HOUSE_PRESETS, WORK_PRESETS, designKey, presetById, presetDesign, sameAsPreset, workPreset } from "@/features/tools/backgrounds/presets";
 import { type Works, workHref } from "@/features/tools/backgrounds/presets/catalog-work";
+import { type BackgroundDesign, type StillView, lookDesign, queueStill } from "@/features/tools/backgrounds/renderer";
 import { Group, Option, OptionGroup, Picker, Switcher, usePhone, useWide } from "../picker";
+import { useTouchSlider } from "../touch-slider";
 import { ColourPicker } from "./colour-picker";
 import { CroppedMedia } from "./cropped-media";
+import { type SavedPreset, readDraft, readSaved, useFollowPointer, useLastTab, useSavedPresets, writeDraft, writeSaved, writeTab } from "./editor-storage";
 import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportKinds, ExportMore, ExportOptions } from "./export-panel";
-import { Stage, Still, paletteThumb } from "./stage";
+import { cssStill } from "./live-canvas";
+import { Stage } from "./stage";
 import styles from "../tools.module.css";
 
 type Section = "presets" | "shape" | "colours" | "effects" | "export";
@@ -91,26 +97,33 @@ const SECTIONS: { id: Section; label: string; icon: LucideIcon }[] = [
   { id: "effects", label: "Effects", icon: WandSparkles },
   { id: "export", label: "Export", icon: Download },
 ];
-// Effect previews all use one full-range, colourful sample so they're easy to compare (and drawn once).
-const EFFECT_SAMPLE = { ...presetDesign("night-drive"), effects: [] };
+const isSection = (value: string | null): value is Section => SECTIONS.some((s) => s.id === value);
+
+// Effect tiles all show one sample (Drift, at the loop's 0.6) so they're easy to compare, each with only its effect,
+// turned up where a small picture wouldn't show it; texture effects are magnified (as on the effects sheet).
+const EFFECT_SAMPLE = lookDesign(lookById("drift"), 0);
+const EFFECT_TILE_PHASE = 0.6;
+const effectTile = (effect: EffectModule): BackgroundDesign => ({ ...EFFECT_SAMPLE, effects: [effectTileSetting(effect, EFFECT_SAMPLE.colours)] });
+const effectView = (effect: EffectModule): StillView => ({ scale: 3, loupe: effect.loupe });
+const EFFECTS_BY_GROUP = EFFECT_GROUPS.map((group) => ({ group, effects: EFFECT_MENU.map((id) => effectById(id)!).filter((e) => e.group === group) }));
 
 const FRAMES: [Frame, string, string][] = [
   ["fill", "Fill", "Any size"], ["16:9", "16:9", "Video, slides"], ["4:3", "4:3", "Slides"], ["1:1", "1:1", "Square post"], ["4:5", "4:5", "Portrait post"], ["9:16", "9:16", "Story, phone"],
 ];
-const PLACEMENTS: [Frame, string, string][] = [
+const PLACEMENT_MENU: [Frame, string, string][] = [
   ["hero", "Website hero", "With a headline"], ["card", "Card", "A payment card"], ["phone", "Phone", "Lock screen"], ["xhead", "X header", "With the profile"], ["signin", "Sign-in page", "Behind a login"], ["desktop", "Desktop", "With a dock"],
 ];
 const GLYPH: Partial<Record<Frame, [number, number]>> = {
   fill: [18, 13], "16:9": [22, 12.5], "4:3": [18, 13.5], "1:1": [14, 14], "4:5": [12, 15], "9:16": [9, 16],
   hero: [22, 13], card: [20, 13], phone: [9, 16], xhead: [24, 9], signin: [21, 13], desktop: [21, 13],
 };
+const NAMED_FRAMES: readonly string[] = [...RATIO_FRAMES, ...PLACEMENTS];
 
 /** A small outline in the frame's proportions; placements add a hint of what sits on them. */
 function FrameGlyph({ frame }: { frame: Frame }) {
   let size = GLYPH[frame];
   if (!size) {
-    const [w, h] = frame.split(":").map(Number);
-    const r = w / h;
+    const r = frameRatio(frame) ?? 1;
     size = r >= 22 / 16 ? [22, Math.max(6, 22 / r)] : [Math.max(6, 16 * r), 16];
   }
   return <i className={styles.glyph} data-frame={frame} style={{ width: size[0], height: size[1] }} aria-hidden="true" />;
@@ -129,19 +142,41 @@ function moveRadio(event: ReactKeyboardEvent<HTMLElement>) {
   next.focus();
 }
 
-const frameName = (frame: Frame) => [...FRAMES, ...PLACEMENTS].find(([f]) => f === frame)?.[1] ?? frame.replace(":", " × ");
+function frameName(frame: Frame) {
+  const named = [...FRAMES, ...PLACEMENT_MENU].find(([f]) => f === frame)?.[1];
+  if (named) return named;
+  const size = customSize(frame);
+  return size ? `${size[0]} × ${size[1]}` : "Fill";
+}
+
+/** A custom size from what was typed: each side brought into 64–8192 and the shape to 8:1 at most; null for an empty side. */
+function customFrom(w: string, h: string): Frame | null {
+  if (!w || !h) return null;
+  let width = Math.max(MIN_SIDE, Math.min(MAX_SIDE, Number(w)));
+  let height = Math.max(MIN_SIDE, Math.min(MAX_SIDE, Number(h)));
+  if (width > MAX_RATIO * height) height = Math.ceil(width / MAX_RATIO);
+  if (height > MAX_RATIO * width) width = Math.ceil(height / MAX_RATIO);
+  return customFrame(width, height);
+}
 
 /** A preset's name: Inspora's own, or the title of the work it was made after (from the catalog). */
-function presetLabel(id: string, works: Works) {
+function presetLabel(id: string | null, works: Works): string | null {
   const preset = presetById(id);
-  if (!preset) return "Folio";
+  if (!preset) return null;
   return preset.kind === "house" ? preset.name : (works[preset.post]?.title ?? "a work on Inspora");
 }
 
 // Searching the presets matches every word typed, ignoring case and accents, against a preset's name, its shape,
 // its group and (for one made after a work) the work's creator.
 const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-const shapeName = (id: string) => LOOKS.find((l) => l.id === id)?.name ?? "";
+/** The words of a search, folded. */
+const searchWords = (query: string) => fold(query).split(/\s+/).filter(Boolean);
+/** Where a group's one tab stop goes: its chosen item, else its first. */
+function firstFocusable<T>(items: readonly T[], selected: (item: T) => boolean) {
+  const i = items.findIndex(selected);
+  return i < 0 ? 0 : i;
+}
+const shapeName = (id: string) => lookById(id).name;
 type PresetItem = { slug: string; title: string; by?: string; find: string };
 /** Inspora's listed presets in their groups, then the ones after works that are public now (the catalog says). */
 function presetGroupsFor(works: Works): { label: string; items: PresetItem[] }[] {
@@ -186,59 +221,10 @@ function scrollFade(node: HTMLElement | null) {
   };
 }
 
-// Saved presets: the designs kept with the toolbar's Save, shown under the presets sidebar's "Saved" tab. The
-// mockup keeps them in this browser; the real tool keeps them in the Inspora account (ticket 09).
-type SavedPreset = { id: string; name: string; design: Design };
-const SAVED_KEY = "inspora.tools.backgrounds.saved";
-const NO_SAVED: SavedPreset[] = [];
-let savedCache: SavedPreset[] | undefined;
-const savedListeners = new Set<() => void>();
-const isSavedPreset = (item: unknown): item is SavedPreset => {
-  const p = item as SavedPreset | null;
-  return typeof p?.id === "string" && typeof p.name === "string" && typeof p.design?.look === "string" && Array.isArray(p.design.cols);
-};
-function readSaved(): SavedPreset[] {
-  if (savedCache) return savedCache;
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "[]");
-    // Kept before ticket 05: Silk was "flow", and the design had no origin (it settles on the next change).
-    savedCache = Array.isArray(raw)
-      ? raw.filter(isSavedPreset).map((p) => ({ ...p, design: { ...presetDesign(p.design.presetSlug), ...p.design, look: p.design.look === "flow" ? "silk" : p.design.look } }))
-      : [];
-  } catch {
-    savedCache = [];
-  }
-  return savedCache;
-}
-function writeSaved(next: SavedPreset[]) {
-  savedCache = next;
-  try {
-    localStorage.setItem(SAVED_KEY, JSON.stringify(next));
-  } catch {
-    // Storage full or blocked: they stay for this visit.
-  }
-  savedListeners.forEach((notify) => notify());
-}
-function subscribeSaved(notify: () => void) {
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== SAVED_KEY) return;
-    savedCache = undefined;
-    notify();
-  };
-  savedListeners.add(notify);
-  window.addEventListener("storage", onStorage);
-  return () => {
-    savedListeners.delete(notify);
-    window.removeEventListener("storage", onStorage);
-  };
-}
-/** What makes two designs look the same (the frame is the working size, not part of the look). */
-const designKey = (d: Design) =>
-  JSON.stringify([d.presetSlug, d.look, d.cols, d.size, d.warp, d.speed, d.extra, d.effects.map((e) => [e.id, e.a, e.b, e.modes]), d.mirrorX, d.mirrorY, d.centre, d.seed, d.origin?.preset, d.origin?.palette]);
 /** A saved design is named after its preset while it keeps the preset's shape, else after its shape: "Aurora", "Aurora 2". */
 function savedName(design: Design, saved: SavedPreset[], works: Works) {
-  const preset = presetById(design.presetSlug);
-  const base = preset && preset.design.look === design.look && (preset.kind === "house" || works[preset.post]) ? presetLabel(preset.id, works) : shapeName(design.look) || "Design";
+  const preset = presetById(design.origin.preset);
+  const base = preset && preset.design.look === design.look && (preset.kind === "house" || works[preset.post]) ? (presetLabel(preset.id, works) ?? shapeName(design.look)) : shapeName(design.look);
   const taken = new Set(saved.map((p) => p.name));
   let name = base;
   for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
@@ -287,21 +273,49 @@ function SearchField({ value, onChange, inputRef, placeholder }: { value: string
 function Slider({ label, value, min = 0, max = 1, step = 0.01, onLive, onCommit }: { label: string; value: number; min?: number; max?: number; step?: number; onLive: (v: number) => void; onCommit: () => void }) {
   // The track fills up to the thumb.
   const fill = { ["--fill" as string]: `${(((value - min) / (max - min)) * 100).toFixed(1)}%` } as CSSProperties;
+  const touch = useTouchSlider({ value, min, max, step, onLive, onCommit });
   return (
-    <label className={styles.slider}>
+    <label className={styles.slider} {...touch}>
       <span className={styles.sliderLabel}>{label}</span>
-      <input type="range" min={min} max={max} step={step} value={value} style={fill} onChange={(e) => onLive(Number(e.target.value))} onPointerUp={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+      <input type="range" min={min} max={max} step={step} value={value} style={fill} onChange={(e) => onLive(Number(e.target.value))} onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
       <output>{value.toFixed(2)}</output>
     </label>
   );
 }
 
-function Swatches({ cols, small }: { cols: string[]; small?: boolean }) {
+function Swatches({ colours, small }: { colours: readonly string[]; small?: boolean }) {
   return (
-    <span className={styles.miniSwatches} data-small={small || undefined} aria-label={`Colours ${cols.join(", ")}`}>
-      {cols.map((c, i) => <i key={i} style={{ background: c }} />)}
+    <span className={styles.miniSwatches} data-small={small || undefined} aria-label={`Colours ${colours.join(", ")}`}>
+      {colours.map((c, i) => <i key={i} style={{ background: c }} />)}
     </span>
   );
+}
+
+const stillKey = (d: BackgroundDesign) => JSON.stringify([d.look, d.colours, d.size, d.warp, d.extra, d.seed, d.centre, d.mirror, d.effects]);
+
+/**
+ * A still of a design for a tile, drawn by the renderer at the screen's sharpness; the palette in CSS shows until
+ * (or unless) it is drawn. It is drawn again only when what it shows changes.
+ */
+function Still({ design, className, width, height, phase = 0, view }: { design: BackgroundDesign; className?: string; width: number; height: number; phase?: number; view?: StillView }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const latest = useRef(design);
+  const key = `${stillKey(design)}|${phase}|${view?.scale ?? 1}|${view?.loupe ? 1 : 0}`;
+  useEffect(() => {
+    latest.current = design;
+  });
+  useEffect(() => {
+    const node = canvas.current;
+    if (!node) return;
+    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    const w = Math.round(width * dpr);
+    const h = Math.round(height * dpr);
+    if (node.width !== w || node.height !== h) Object.assign(node, { width: w, height: h });
+    queueStill(latest.current, node, phase, view ?? {});
+    // the key holds everything the still shows
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, width, height]);
+  return <canvas ref={canvas} width={width} height={height} className={className} style={cssStill(design.colours)} aria-hidden="true" />;
 }
 
 const IMAGE_TROUBLE: Record<ImagePaletteError["reason"], string> = {
@@ -333,22 +347,40 @@ function turnIcon(event: ReactMouseEvent<HTMLElement>, degrees: number) {
   event.currentTarget.querySelector("svg")?.animate([{ transform: "rotate(0deg)" }, { transform: `rotate(${degrees}deg)` }], { duration: 620, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
 }
 
+/** The address without its hash, keeping Next's own history state. */
+function clearAddressHash() {
+  if (!window.location.hash) return;
+  window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+}
+
 /** A design being tried by hovering over a choice; clicking keeps it. */
 type Trial = { name: string; design: Design };
 /** A short message at the foot of the screen, sometimes with Undo. */
 type Toast = { text: string; undo?: () => void };
 
-export function BackgroundsMockup({ works }: { works: Works }) {
-  const [history, dispatch] = useReducer(historyReducer, undefined, initialHistory);
-  const design = history.present;
+/** Hovering tries a choice after this long; once trying, the next one at once. Leaving ends the try after a beat. */
+const TRY_AFTER_MS = 120;
+const TRY_END_MS = 80;
+
+export function BackgroundsEditor({ works }: { works: Works }) {
+  const [steps, dispatch] = useReducer(historyReducer, undefined, () => initialHistory());
+  const design = steps.present;
+  // The design as last shown, for the tiles' handlers, which need it only when they run: the grids of tiles then
+  // stay put while the centre or a slider moves (the stage alone draws each step of a drag).
+  const latest = useRef(design);
+  useLayoutEffect(() => {
+    latest.current = design;
+  });
   const phone = usePhone();
   const wide = useWide();
   const apple = useSyncExternalStore(unchanging, isApple, () => true);
   const fullscreenable = useSyncExternalStore(unchanging, canGoFullscreen, () => false);
   const tabs = wide ? SECTIONS.filter((s) => s.id !== "presets") : SECTIONS;
   const [chosen, setSection] = useState<Section | null>(null);
-  // The rail's first tab until another is chosen (Shape once the presets have their own sidebar).
-  const section: Section = chosen && tabs.some((s) => s.id === chosen) ? chosen : tabs[0].id;
+  const lastTab = useLastTab();
+  // The tab chosen, else the one last open in this browser, else the rail's first (Shape once the presets have
+  // their own sidebar).
+  const section: Section = [chosen, lastTab].find((id): id is Section => isSection(id) && tabs.some((s) => s.id === id)) ?? tabs[0].id;
   // The rail's chip stays on the last part of the design you edited while Export is open (Export has its own chip).
   const [lastEdited, setLastEdited] = useState<Section | null>(null);
   const designTabs = tabs.filter((s) => s.id !== "export");
@@ -366,15 +398,18 @@ export function BackgroundsMockup({ works }: { works: Works }) {
   const [trial, setTrial] = useState<Trial | null>(null);
   const [exportChoice, setExportChoice] = useState<ExportChoice>(EXPORT_DEFAULT);
   const [presetsView, setPresetsView] = useState<"inspora" | "saved">("inspora");
-  const saved = useSyncExternalStore(subscribeSaved, readSaved, () => NO_SAVED);
+  const saved = useSavedPresets();
   const [viewOriginal, setViewOriginal] = useState(false);
   const [activeColour, setActiveColour] = useState<number | null>(null);
   const [openEffect, setOpenEffect] = useState<string | null>(null);
-  const [followPointer, setFollowPointer] = useState(() => typeof window !== "undefined" && localStorage.getItem("inspora.tools.followPointer") === "1");
+  const [followPointer, setFollowPointer] = useFollowPointer();
+  // After a shape is picked, its own colours are offered while yours differ (a preset or palette ends the offer).
+  const [offerFor, setOfferFor] = useState<string | null>(null);
   // The toast keeps its words while it fades out; `toastShown` says whether it's up.
   const [toast, setToast] = useState<Toast | null>(null);
   const [toastShown, setToastShown] = useState(false);
   const [custom, setCustom] = useState({ w: "1600", h: "900" });
+  const [customInvalid, setCustomInvalid] = useState(false);
   const imageInput = useRef<HTMLInputElement>(null);
   const swatchRow = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -385,16 +420,30 @@ export function BackgroundsMockup({ works }: { works: Works }) {
   const saveButton = useRef<HTMLButtonElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
   const trialTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const trying = useRef(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  // Hovering a choice tries it on the stage after a beat (so sweeping across tiles doesn't flicker).
+  // Hovering a choice tries it on the stage after a beat (so sweeping across tiles doesn't flicker); while trying,
+  // the next one shows at once.
   const tryOn = useCallback((name: string, next: Design) => {
     clearTimeout(trialTimer.current);
-    trialTimer.current = setTimeout(() => setTrial({ name, design: next }), 60);
+    trialTimer.current = setTimeout(() => {
+      trying.current = true;
+      setTrial({ name, design: next });
+    }, trying.current ? 0 : TRY_AFTER_MS);
   }, []);
   const endTrial = useCallback(() => {
     clearTimeout(trialTimer.current);
+    trying.current = false;
     setTrial(null);
+  }, []);
+  // The pointer left a group of choices: the try ends after a beat, unless it comes onto another choice first.
+  const leaveTrial = useCallback(() => {
+    clearTimeout(trialTimer.current);
+    trialTimer.current = setTimeout(() => {
+      trying.current = false;
+      setTrial(null);
+    }, TRY_END_MS);
   }, []);
   const edit = useCallback((patch: Partial<Design>, live?: boolean) => {
     endTrial();
@@ -410,7 +459,7 @@ export function BackgroundsMockup({ works }: { works: Works }) {
     setToastShown(true);
   }, []);
   const say = useCallback((text: string) => showToast({ text }), [showToast]);
-  const inert = useCallback((what: string) => say(`Mockup: ${what} isn't wired up yet.`), [say]);
+  const notYet = useCallback((what: string) => say(`${what} isn’t built yet: exports come next.`), [say]);
   const closeFrame = useCallback(() => setFrameOpen(false), []);
   const closeShape = useCallback(() => {
     setShapeOpen(false);
@@ -425,6 +474,78 @@ export function BackgroundsMockup({ works }: { works: Works }) {
     return () => clearTimeout(t);
   }, [toast, toastShown]);
 
+  // ---- links, the draft and the last tab ----
+  // A link (#<code>) opens its design; without one the editor opens where it was left (the draft this browser
+  // keeps). The address keeps a link's code until the design changes, then drops it. A link pasted into the open
+  // tab (or reached again while Next keeps this page) applies as a step you can undo. A code that can't be read
+  // leaves Folio on a first open and the design as it was later, with a message either way.
+  const opened = useRef(false);
+  // The code the address holds, the code of its design as opened, and whether the stage has shown that design yet.
+  const linkCode = useRef<string | null>(null);
+  const link = useRef<{ code: string; seen: boolean } | null>(null);
+  const applyLink = useEffectEvent((code: string, first: boolean) => {
+    const decoded = decodeDesign(code);
+    if (!decoded) {
+      clearAddressHash();
+      linkCode.current = null;
+      link.current = null;
+      say(first ? "That link’s design couldn’t be read, so Folio is open instead." : "That link’s design couldn’t be read. Your design is as it was.");
+      return;
+    }
+    endTrial();
+    setActiveColour(null);
+    setOfferFor(null);
+    setViewOriginal(false);
+    const next = fromLink(decoded);
+    if (first) dispatch({ type: "load", design: next });
+    else {
+      dispatch({ type: "edit", patch: next });
+      say("Opened the design from the link.");
+    }
+    linkCode.current = code;
+    link.current = { code: encodeDesign(next), seen: false };
+  });
+  useEffect(() => {
+    const fromAddress = () => codeFromHash(window.location.hash);
+    const code = fromAddress();
+    if (!opened.current) {
+      opened.current = true;
+      // The address and the draft exist only in the browser: the server renders Folio, and the design they hold
+      // loads once mounted (before the stage's first frame), as a reducer can't start from them without a
+      // hydration mismatch.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (code) applyLink(code, true);
+      else {
+        const draft = readDraft();
+        if (draft) dispatch({ type: "load", design: draft });
+      }
+    } else if (code && code !== linkCode.current) {
+      applyLink(code, false); // shown again (Next keeps this page) with another link
+    }
+    const onHashChange = () => {
+      const next = fromAddress();
+      if (next && next !== linkCode.current) applyLink(next, false);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+  // The address drops the link's code once the design, having been the link's, changes; the draft follows the design.
+  useEffect(() => {
+    if (!opened.current) return;
+    const shown = link.current;
+    if (shown) {
+      const same = encodeDesign(design) === shown.code;
+      if (same) shown.seen = true;
+      else if (shown.seen) {
+        link.current = null;
+        linkCode.current = null;
+        clearAddressHash();
+      }
+    }
+    const t = setTimeout(() => writeDraft(design), 300);
+    return () => clearTimeout(t);
+  }, [design]);
+
   // Save keeps the design under the presets sidebar's "Saved" tab; the bookmark fills while what's on the stage is
   // saved, and pressing it then takes it out again (with Undo), as saving a post does on Inspora.
   const savedMatch = useMemo(() => {
@@ -433,7 +554,7 @@ export function BackgroundsMockup({ works }: { works: Works }) {
   }, [design, saved]);
   const saveDesign = useCallback(() => {
     if (savedMatch) return say(`Already saved as “${savedMatch.name}”`);
-    const item: SavedPreset = { id: newId(), name: savedName(design, saved, works), design: { ...design } };
+    const item: SavedPreset = { id: newId(), name: savedName(design, saved, works), design };
     writeSaved([item, ...saved]);
     say(`Saved as “${item.name}”`);
   }, [design, saved, savedMatch, say, works]);
@@ -452,6 +573,22 @@ export function BackgroundsMockup({ works }: { works: Works }) {
       },
     });
   }, [saved, showToast]);
+
+  // Copy link: the long link, which opens this design for anyone (short links come with sign-in, ticket 09). Where
+  // the clipboard is refused, the link goes in the address bar to copy from there.
+  const copyLink = useCallback(async () => {
+    const code = encodeDesign(design);
+    const url = `${window.location.origin}${window.location.pathname}#${code}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      say("Link copied. It opens this design for anyone.");
+    } catch {
+      window.history.replaceState(window.history.state, "", `#${code}`);
+      linkCode.current = code;
+      link.current = { code, seen: true };
+      say("Couldn’t copy here, so the link is in the address bar.");
+    }
+  }, [design, say]);
 
   // Full screen shows the stage alone; its controls fade when the mouse rests and come back when it moves.
   const wake = useCallback(() => {
@@ -534,10 +671,10 @@ export function BackgroundsMockup({ works }: { works: Works }) {
   const presetGroupsAll = useMemo(() => presetGroupsFor(works), [works]);
   const presetCount = presetGroupsAll.reduce((n, g) => n + g.items.length, 0);
   const palettes = useMemo(() => ARCHIVE_PALETTES.filter((p) => works[p.post]), [works]);
-  const credits = useMemo(() => designCredits(backgroundDesign(design), design.origin, works), [design, works]);
-  const look = LOOKS.find((l) => l.id === design.look) ?? LOOKS[0];
-  const startedFrom = presetById(design.presetSlug);
-  const edited = !startedFrom || !sameAsPreset(backgroundDesign(design), startedFrom);
+  const credits = useMemo(() => designCredits(design, design.origin, works), [design, works]);
+  const look = lookById(design.look);
+  const startedFrom = presetById(design.origin.preset);
+  const edited = !startedFrom || !sameAsPreset(design, startedFrom);
   const creditLine = lineOf(credits);
   // "View original" while the design is still after a work: its clip or picture, zoomed to the matched crop.
   const after = workPreset(design.origin.preset);
@@ -546,6 +683,11 @@ export function BackgroundsMockup({ works }: { works: Works }) {
   const original = work?.media ?? undefined;
   const originalThumb = original?.poster ?? (original?.type === "image" ? original.src : undefined);
   const shapeCredit: Credit | undefined = credits.find((c) => c.kind === "Shape after");
+  // Where a double tap (or Reset centre) puts the centre: the preset's own, turned as the mirror turns the picture.
+  const home: [number, number] = startedFrom
+    ? [(design.mirror[0] ? -1 : 1) * startedFrom.design.centre[0] + 0, (design.mirror[1] ? -1 : 1) * startedFrom.design.centre[1] + 0]
+    : [0, 0];
+  const atHome = design.centre[0] === home[0] && design.centre[1] === home[1];
 
   // When a creator's work comes into the design (by Remix, a preset, a palette, a shape or undo), the stage credits
   // it for a few seconds, then the note fades; the tiles, the Shape note and every export keep the credit. A credit
@@ -572,25 +714,28 @@ export function BackgroundsMockup({ works }: { works: Works }) {
     requestAnimationFrame(() => (on ? backButton : originalButton).current?.focus());
   };
 
-  const choosePreset = (slug: string) => {
-    edit({ ...presetDesign(slug, design) });
+  const choosePreset = useCallback((slug: string) => {
+    const preset = presetById(slug);
+    if (!preset) return;
+    edit(fromPreset(preset, latest.current.frame));
     setViewOriginal(false);
     setActiveColour(null);
-  };
-  const lookPatch = (id: string): Partial<Design> => ({ look: id, extra: LOOKS.find((l) => l.id === id)?.extra?.value ?? 0.5 });
+    setOfferFor(null);
+  }, [edit]);
   // A palette from an Inspora work replaces the colours (and their locks); its work is credited while they stay.
-  const applyPalette = (palette: ArchivePalette) => {
-    edit(palettePatch(palette, design));
+  const applyPalette = useCallback((palette: ArchivePalette) => {
+    edit(palettePatch(palette, latest.current));
     setActiveColour(null);
-  };
+    setOfferFor(null);
+  }, [edit]);
   // The swatches: add, remove, reverse, lock and pick keep each lock with its colour.
-  const swatchSet: SwatchSet = { colours: design.cols, locks: design.locks };
-  const editSwatches = (next: SwatchSet) => edit({ cols: [...next.colours], locks: [...next.locks] });
+  const swatchSet: SwatchSet = { colours: design.colours, locks: design.locks };
+  const editSwatches = (next: SwatchSet) => edit({ colours: next.colours, locks: next.locks });
   // A visit to a colour in the picker is one step, landed when the picker closes; Escape (heard by the picker,
   // wherever the focus is) drops it, and a colour just added with it.
   const pick = (next: SwatchSet) => {
     endTrial();
-    dispatch({ type: "pick", patch: { cols: [...next.colours], locks: [...next.locks] } });
+    dispatch({ type: "pick", patch: { colours: next.colours, locks: next.locks } });
   };
   const openColour = (index: number | null) => {
     commit();
@@ -599,7 +744,7 @@ export function BackgroundsMockup({ works }: { works: Works }) {
   const addAndOpen = () => {
     commit();
     pick(addColour(swatchSet));
-    setActiveColour(design.cols.length);
+    setActiveColour(design.colours.length);
   };
   const cancelColour = (index: number) => {
     dispatch({ type: "cancel" });
@@ -607,15 +752,12 @@ export function BackgroundsMockup({ works }: { works: Works }) {
     // Back to its swatch; a colour just added is gone, and + has its place.
     requestAnimationFrame(() => swatchRow.current?.querySelectorAll("button")[index]?.focus());
   };
-  const effectsWith = (id: string) => {
-    const has = design.effects.some((e) => e.id === id);
-    return has ? design.effects.filter((e) => e.id !== id) : sortEffects([...design.effects, stackEffect(id)]);
-  };
-  const toggleEffect = (id: string) => {
-    const has = design.effects.some((e) => e.id === id);
-    edit({ effects: effectsWith(id) });
+  const toggleEffect = useCallback((id: EffectId) => {
+    const now = latest.current;
+    const has = now.effects.some((e) => e.id === id);
+    edit({ effects: toggledEffects(now, id) });
     if (!has) setOpenEffect(null);
-  };
+  }, [edit]);
   const setEffect = (id: string, patch: Partial<Design["effects"][number]>, live?: boolean) =>
     edit({ effects: design.effects.map((e) => (e.id === id ? { ...e, ...patch } : e)) }, live);
 
@@ -623,6 +765,7 @@ export function BackgroundsMockup({ works }: { works: Works }) {
   const hidePanel = () => setPanelOpen(false);
   const openSection = (id: Section) => {
     setSection(id);
+    writeTab(id);
     if (id !== "export") setLastEdited(id);
     setPanelOpen(true);
   };
@@ -656,60 +799,60 @@ export function BackgroundsMockup({ works }: { works: Works }) {
     edit({ ...item.design, frame: design.frame });
     setViewOriginal(false);
     setActiveColour(null);
+    setOfferFor(null);
   };
-
-  // Shape previews show each shape at its defaults in its own colours (hovering tries it in yours).
-  const shapeSample: Design = { ...design, effects: [], size: 1, warp: 0.4, seed: 0, centre: [0, 0], mirrorX: false, mirrorY: false };
-  const firstFocusable = <T,>(items: T[], selected: (item: T) => boolean) => {
-    const i = items.findIndex(selected);
-    return i < 0 ? 0 : i;
-  };
-  const moved = design.centre[0] !== 0 || design.centre[1] !== 0;
 
   // The presets, in their sidebar on wide screens (else under the rail's Presets tab), filtered by the search.
   // Every preset stays mounted while searching, so its preview is drawn once; the ones that don't match hide.
-  const words = fold(query).split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   const searching = words.length > 0;
-  const presetGroups = presetGroupsAll.map((group) => {
-    const shown = searching ? group.items.filter((p) => words.every((w) => p.find.includes(w))) : group.items;
-    return { ...group, shown, tabStop: shown[firstFocusable(shown, (x) => x.slug === design.presetSlug)]?.slug };
-  });
+  const chosenPreset = design.origin.preset;
+  const presetGroups = useMemo(() => {
+    const terms = searchWords(query);
+    return presetGroupsAll.map((group) => {
+      const shown = terms.length ? group.items.filter((p) => terms.every((w) => p.find.includes(w))) : group.items;
+      return { ...group, shown, tabStop: shown[firstFocusable(shown, (x) => x.slug === chosenPreset)]?.slug };
+    });
+  }, [presetGroupsAll, query, chosenPreset]);
   const found = presetGroups.reduce((n, g) => n + g.shown.length, 0);
   const savedShown = searching ? saved.filter((p) => words.every((w) => fold(`${p.name} ${shapeName(p.design.look)}`).includes(w))) : saved;
-  const noMatch = (what: string) => (
+  const noMatch = useCallback((what: string) => (
     <div className={styles.empty}>
       <p>No {what} match “{query.trim()}”.</p>
       <button type="button" className={styles.textButton} onClick={() => { setQuery(""); searchRef.current?.focus(); }}>Clear search</button>
     </div>
-  );
-  const presetList = (
+  ), [query]);
+  const presetList = useMemo(() => (
     <>
       {presetGroups.map((group) => (
-        <OptionGroup key={group.label} label={group.label} count={group.shown.length} columns="small" forceOpen={searching} hidden={!group.shown.length} onPreviewEnd={endTrial}>
-          {group.items.map((p) => (
-            <Option
-              key={p.slug}
-              label={p.by ? `${p.title}, after ${p.by}` : p.title}
-              selected={design.presetSlug === p.slug}
-              focusable={p.slug === group.tabStop}
-              hidden={!group.shown.includes(p)}
-              onPreview={() => tryOn(p.title, presetDesign(p.slug, design))}
-              onSelect={() => choosePreset(p.slug)}
-            >
-              <Still design={presetDesign(p.slug)} className={styles.tileThumb} width={160} height={112} />
-              <span className={styles.tileName}>{p.title}</span>
-              {p.by ? <span className={styles.tileMeta}>{p.by}</span> : null}
-            </Option>
-          ))}
+        <OptionGroup key={group.label} label={group.label} count={group.shown.length} columns="small" forceOpen={searching} hidden={!group.shown.length} onPreviewEnd={leaveTrial}>
+          {group.items.map((p) => {
+            const preset = presetById(p.slug)!;
+            return (
+              <Option
+                key={p.slug}
+                label={p.by ? `${p.title}, after ${p.by}` : p.title}
+                selected={chosenPreset === p.slug}
+                focusable={p.slug === group.tabStop}
+                hidden={!group.shown.includes(p)}
+                onPreview={() => tryOn(p.title, fromPreset(preset, latest.current.frame))}
+                onSelect={() => choosePreset(p.slug)}
+              >
+                <Still design={presetDesign(preset)} className={styles.tileThumb} width={160} height={112} />
+                <span className={styles.tileName}>{p.title}</span>
+                {p.by ? <span className={styles.tileMeta}>{p.by}</span> : null}
+              </Option>
+            );
+          })}
         </OptionGroup>
       ))}
       {searching && !found ? noMatch("presets") : null}
     </>
-  );
+  ), [presetGroups, chosenPreset, searching, found, noMatch, tryOn, choosePreset, leaveTrial]);
   // Saved presets: newest first, tried by hovering and kept by clicking, like the others; × takes one out (with Undo).
   const savedList = saved.length ? (
     <>
-      <ul className={styles.savedGrid} aria-label="Saved presets" onPointerLeave={endTrial}>
+      <ul className={styles.savedGrid} aria-label="Saved presets" onPointerLeave={leaveTrial}>
         {saved.map((item) => (
           <li key={item.id} hidden={!savedShown.includes(item)}>
             <button
@@ -796,53 +939,104 @@ export function BackgroundsMockup({ works }: { works: Works }) {
         <ChevronDown size={16} aria-hidden="true" />
       </button>
       <Picker open={shapeOpen} onClose={closeShape} title="Shapes" description="Every shape keeps your colours and settings." className={styles.popShapes} returnFocus={shapeTrigger} bare>
-        <OptionGroup label={phone ? `${LOOKS.length} shapes` : `${LOOKS.length} shapes · hover to try one`} columns="menu" onPreviewEnd={endTrial}>
-          {LOOKS.map((l, i) => {
-            const form = lookById(l.id as LookId).shapeAfter;
-            const after = form ? (works[form.post]?.creator.name ?? form.creator.name) : undefined;
-            return (
-              <Option
-                key={l.id}
-                label={`${l.name}${after ? `, after ${after}` : ""}: ${l.about}`}
-                selected={design.look === l.id}
-                focusable={i === firstFocusable(LOOKS, (x) => x.id === design.look)}
-                onPreview={() => tryOn(l.name, { ...design, ...lookPatch(l.id) })}
-                onSelect={() => {
-                  edit(lookPatch(l.id));
-                  setShapeOpen(false);
-                  shapeTrigger.current?.focus();
-                }}
-              >
-                <Still design={{ ...shapeSample, look: l.id, cols: l.cols ?? design.cols, extra: l.extra?.value ?? 0.5 }} className={styles.menuThumb} width={112} height={80} />
-                <span className={styles.menuText}>
-                  <b>{l.name}</b>
-                  <span>{l.about}</span>
-                  {after ? <small>Shape after {after}</small> : null}
-                </span>
-                <Check size={16} className={styles.menuCheck} aria-hidden="true" />
-              </Option>
-            );
-          })}
-        </OptionGroup>
+        {shapeOpen ? (
+          <OptionGroup label={phone ? `${LOOKS.length} shapes` : `${LOOKS.length} shapes · hover to try one`} columns="menu" onPreviewEnd={leaveTrial}>
+            {LOOKS.map((l, i) => {
+              const form = l.shapeAfter;
+              const by = form ? (works[form.post]?.creator.name ?? form.creator.name) : undefined;
+              return (
+                <Option
+                  key={l.id}
+                  label={`${l.name}${by ? `, after ${by}` : ""}: ${l.about}`}
+                  selected={design.look === l.id}
+                  focusable={i === firstFocusable(LOOKS, (x) => x.id === design.look)}
+                  onPreview={() => tryOn(l.name, { ...design, ...lookPatch(l.id) })}
+                  onSelect={() => {
+                    edit(lookPatch(l.id));
+                    setOfferFor(l.id);
+                    setShapeOpen(false);
+                    shapeTrigger.current?.focus();
+                  }}
+                >
+                  {/* each shape at its defaults in its own colours (hovering tries it in yours) */}
+                  <Still design={lookDesign(l, 0)} className={styles.menuThumb} width={112} height={80} />
+                  <span className={styles.menuText}>
+                    <b>{l.name}</b>
+                    <span>{l.about}</span>
+                    {by ? <small>Shape after {by}</small> : null}
+                  </span>
+                  <Check size={16} className={styles.menuCheck} aria-hidden="true" />
+                </Option>
+              );
+            })}
+          </OptionGroup>
+        ) : null}
       </Picker>
     </div>
   );
 
-  const body: Record<Section, ReactNode> = {
-    presets: presetsBody,
-    shape: (
+  // The palettes from works and the effect tiles change only with what they show: the palette or effects chosen.
+  const chosenPalette = design.origin.palette;
+  const paletteTiles = useMemo(() => (
+    <OptionGroup label="From works on Inspora" count={palettes.length} columns="palettes" hidden={!palettes.length} onPreviewEnd={leaveTrial}>
+      {palettes.map((p, i) => {
+        const from = works[p.post];
+        return (
+          <Option
+            key={p.post}
+            label={`${from.title}, colours by @${from.creator.username}`}
+            selected={chosenPalette === p.post}
+            focusable={i === firstFocusable(palettes, (x) => x.post === chosenPalette)}
+            onPreview={() => tryOn(`${from.title}’s colours`, { ...latest.current, ...palettePatch(p, latest.current) })}
+            onSelect={() => applyPalette(p)}
+          >
+            <span className={styles.paletteStrip}>{p.colours.map((c, k) => <i key={k} style={{ background: c }} />)}</span>
+            <span className={styles.tileName}>{from.title}</span>
+            <span className={styles.tileMeta}>@{from.creator.username}</span>
+          </Option>
+        );
+      })}
+    </OptionGroup>
+  ), [palettes, works, chosenPalette, tryOn, applyPalette, leaveTrial]);
+  const effectsOn = design.effects.map((e) => e.id).join(" ");
+  const effectTiles = useMemo(() => {
+    const on = new Set(effectsOn.split(" "));
+    return EFFECTS_BY_GROUP.map(({ group, effects }) => (
+      <OptionGroup key={group} label={group} count={effects.length} columns="small" multiple onPreviewEnd={leaveTrial}>
+        {effects.map((e, i) => (
+          <Option
+            key={e.id}
+            label={e.name}
+            selected={on.has(e.id)}
+            focusable={i === 0}
+            onPreview={() => tryOn(on.has(e.id) ? `without ${e.name}` : e.name, { ...latest.current, effects: toggledEffects(latest.current, e.id as EffectId) })}
+            onSelect={() => toggleEffect(e.id as EffectId)}
+          >
+            <Still design={effectTile(e)} phase={EFFECT_TILE_PHASE} view={effectView(e)} className={styles.tileThumb} width={160} height={112} />
+            <span className={styles.tileName}>{e.name}</span>
+          </Option>
+        ))}
+      </OptionGroup>
+    ));
+  }, [effectsOn, tryOn, toggleEffect, leaveTrial]);
+
+  const offer = offerFor === design.look && !sameColourSet(design.colours, look.palette);
+  // Only the open tab's body is built.
+  const body: Record<Section, () => ReactNode> = {
+    presets: () => presetsBody,
+    shape: () => (
       <>
-        {look.cols && look.cols.join() !== design.cols.join() ? (
+        {offer ? (
           <div className={styles.offer}>
-            <Swatches cols={look.cols} small />
+            <Swatches colours={look.palette} small />
             <span>{look.name}’s own colours</span>
-            <button type="button" className={styles.textButton} onClick={() => edit({ cols: [...look.cols!], locks: look.cols!.map(() => false) })}>Use</button>
+            <button type="button" className={styles.textButton} onClick={() => edit({ colours: [...look.palette], locks: look.palette.map(() => false) })}>Use</button>
           </div>
         ) : null}
         <Group
           title="Adjust"
           action={
-            <button type="button" className={styles.headAction} aria-label="Rearrange: the same shape, moved around" onClick={(e) => { turnIcon(e, 360); edit({ seed: (design.seed + 1) % 32 }); }}>
+            <button type="button" className={styles.headAction} aria-label="Rearrange: the same shape, moved around" onClick={(e) => { turnIcon(e, 360); edit({ seed: (design.seed + 1) % 256 }); }}>
               <Dices size={14} aria-hidden="true" />Rearrange
             </button>
           }
@@ -855,7 +1049,7 @@ export function BackgroundsMockup({ works }: { works: Works }) {
         <Group
           title="Position"
           action={
-            <button type="button" className={styles.headAction} disabled={!moved} onClick={() => edit({ centre: [0, 0] })}>
+            <button type="button" className={styles.headAction} disabled={atHome} onClick={() => edit({ centre: home })}>
               <LocateFixed size={14} aria-hidden="true" />Reset centre
             </button>
           }
@@ -864,20 +1058,20 @@ export function BackgroundsMockup({ works }: { works: Works }) {
             <span className={styles.fieldLabel}>Mirror</span>
             <div className={styles.segmented}>
               {/* Lucide names these icons after the axis they flip across: the left–right mirror is its "vertical" one. */}
-              <button type="button" aria-pressed={design.mirrorX} onClick={() => edit({ mirrorX: !design.mirrorX })}><FlipVertical2 size={14} aria-hidden="true" />Left–right</button>
-              <button type="button" aria-pressed={design.mirrorY} onClick={() => edit({ mirrorY: !design.mirrorY })}><FlipHorizontal2 size={14} aria-hidden="true" />Top–bottom</button>
+              <button type="button" aria-pressed={design.mirror[0]} onClick={() => edit({ mirror: [!design.mirror[0], design.mirror[1]] })}><FlipVertical2 size={14} aria-hidden="true" />Left–right</button>
+              <button type="button" aria-pressed={design.mirror[1]} onClick={() => edit({ mirror: [design.mirror[0], !design.mirror[1]] })}><FlipHorizontal2 size={14} aria-hidden="true" />Top–bottom</button>
             </div>
           </div>
           <hr className={styles.groupRule} />
           <label className={styles.switchRow}>
             <span>Follow the pointer<small>Kept on this device, not in the design.</small></span>
             <span className={styles.switch}>
-              <input type="checkbox" role="switch" checked={followPointer} onChange={(e) => { setFollowPointer(e.target.checked); localStorage.setItem("inspora.tools.followPointer", e.target.checked ? "1" : "0"); }} />
+              <input type="checkbox" role="switch" checked={followPointer} onChange={(e) => setFollowPointer(e.target.checked)} />
               <i aria-hidden="true" />
             </span>
           </label>
         </Group>
-        <p className={styles.note}>Drag the picture to move its centre, or focus the centre and use the arrow keys.</p>
+        <p className={styles.note}>Drag or tap the picture to move its centre, or focus the centre and use the arrow keys. A double tap puts it back.</p>
         {shapeCredit ? (
           <p className={styles.note}>
             Shape after {shapeCredit.href ? <Link href={shapeCredit.href as Route}>{shapeCredit.title}</Link> : shapeCredit.title} by {shapeCredit.creator.name}
@@ -885,31 +1079,31 @@ export function BackgroundsMockup({ works }: { works: Works }) {
         ) : null}
       </>
     ),
-    colours: (
+    colours: () => (
       <>
         <Group title="Your colours">
           <div ref={swatchRow} className={styles.swatchRow} role="group" aria-label="Colours">
-            {design.cols.map((col, i) => (
+            {design.colours.map((colour, i) => (
               <button
                 key={i}
                 type="button"
                 className={styles.swatch}
-                style={{ background: col }}
-                aria-label={`Colour ${i + 1}, ${col}${design.locks[i] ? ", locked" : ""}`}
+                style={{ background: colour }}
+                aria-label={`Colour ${i + 1}, ${colour}${design.locks[i] ? ", locked" : ""}`}
                 aria-expanded={activeColour === i}
                 data-locked={design.locks[i] || undefined}
                 onClick={() => openColour(activeColour === i ? null : i)}
               />
             ))}
-            {design.cols.length < MAX_COLOURS ? (
+            {design.colours.length < MAX_COLOURS ? (
               <button type="button" className={`${styles.swatch} ${styles.addSwatch}`} aria-label="Add a colour" onClick={addAndOpen}>
                 <Plus size={16} aria-hidden="true" />
               </button>
             ) : null}
           </div>
-          {activeColour !== null && design.cols[activeColour] ? (
+          {activeColour !== null && design.colours[activeColour] ? (
             <ColourPicker
-              colour={design.cols[activeColour]}
+              colour={design.colours[activeColour]}
               onLive={(hex) => pick(setColour(swatchSet, activeColour, hex))}
               onCancel={() => cancelColour(activeColour)}
             >
@@ -926,7 +1120,7 @@ export function BackgroundsMockup({ works }: { works: Works }) {
                 type="button"
                 className={styles.iconButton}
                 aria-label="Remove this colour"
-                disabled={design.cols.length <= MIN_COLOURS}
+                disabled={design.colours.length <= MIN_COLOURS}
                 onClick={() => { pick(removeColour(swatchSet, activeColour)); openColour(null); }}
               >
                 <Trash2 size={16} aria-hidden="true" />
@@ -948,8 +1142,8 @@ export function BackgroundsMockup({ works }: { works: Works }) {
                 if (!file) return;
                 // Read here, on this device: the picture is never uploaded.
                 try {
-                  const cols = await paletteFromImage(file);
-                  edit({ cols, locks: cols.map(() => false) });
+                  const colours = await paletteFromImage(file);
+                  edit({ colours, locks: colours.map(() => false) });
                   setActiveColour(null);
                   say("Colours taken from your image. It never left this device.");
                 } catch (error) {
@@ -959,34 +1153,17 @@ export function BackgroundsMockup({ works }: { works: Works }) {
             />
           </div>
         </Group>
-        <OptionGroup label="From works on Inspora" count={palettes.length} columns="palettes" hidden={!palettes.length} onPreviewEnd={endTrial}>
-          {palettes.map((p, i) => {
-            const from = works[p.post];
-            return (
-              <Option
-                key={p.post}
-                label={`${from.title}, colours by @${from.creator.username}`}
-                selected={design.origin.palette === p.post}
-                focusable={i === firstFocusable(palettes, (x) => x.post === design.origin.palette)}
-                onPreview={() => tryOn(`${from.title}’s colours`, { ...design, ...palettePatch(p, design) })}
-                onSelect={() => applyPalette(p)}
-              >
-                <span className={styles.paletteStrip}>{p.colours.map((c, k) => <i key={k} style={{ background: c }} />)}</span>
-                <span className={styles.tileName}>{from.title}</span>
-                <span className={styles.tileMeta}>@{from.creator.username}</span>
-              </Option>
-            );
-          })}
-        </OptionGroup>
+        {paletteTiles}
       </>
     ),
-    effects: (
+    effects: () => (
       <>
         <Group title="Your effects">
           {design.effects.length ? (
             <ol className={styles.effectList} aria-label="Effects, in the order they apply">
               {design.effects.map((stacked) => {
                 const effect = effectById(stacked.id);
+                if (!effect) return null;
                 const expanded = openEffect === stacked.id;
                 return (
                   <li key={stacked.id}>
@@ -994,9 +1171,9 @@ export function BackgroundsMockup({ works }: { works: Works }) {
                       <b>{effect.name}</b>
                       <span>{effect.group}</span>
                       {effect.b || effect.modes.length ? (
-                        <button type="button" className={styles.iconButton} aria-expanded={expanded} aria-label={`${effect.name} settings`} onClick={() => setOpenEffect(expanded ? null : stacked.id)}><Ellipsis size={16} aria-hidden="true" /></button>
+                        <button type="button" className={styles.iconButton} aria-expanded={expanded} aria-label={`More ${effect.name} settings`} data-tip="More settings" onClick={() => setOpenEffect(expanded ? null : stacked.id)}><Ellipsis size={16} aria-hidden="true" /></button>
                       ) : null}
-                      <button type="button" className={styles.iconButton} aria-label={`Remove ${effect.name}`} onClick={() => toggleEffect(stacked.id)}><X size={16} aria-hidden="true" /></button>
+                      <button type="button" className={styles.iconButton} aria-label={`Remove ${effect.name}`} onClick={() => toggleEffect(effect.id as EffectId)}><X size={16} aria-hidden="true" /></button>
                     </div>
                     <Slider label={effect.a.label} value={stacked.a} onLive={(v) => setEffect(stacked.id, { a: v }, true)} onCommit={commit} />
                     {expanded ? (
@@ -1022,34 +1199,15 @@ export function BackgroundsMockup({ works }: { works: Works }) {
             <p className={styles.note}>No effects yet. Pick any below; they stack in a fixed order, and a second pick removes one.</p>
           )}
         </Group>
-        {EFFECT_GROUPS.map((group) => {
-          const items = EFFECTS.filter((e) => e.group === group);
-          return (
-            <OptionGroup key={group} label={group} count={items.length} columns="small" multiple onPreviewEnd={endTrial}>
-              {items.map((e, i) => (
-                <Option
-                  key={e.id}
-                  label={e.name}
-                  selected={design.effects.some((s) => s.id === e.id)}
-                  focusable={i === 0}
-                  onPreview={() => tryOn(design.effects.some((s) => s.id === e.id) ? `without ${e.name}` : e.name, { ...design, effects: effectsWith(e.id) })}
-                  onSelect={() => toggleEffect(e.id)}
-                >
-                  <Still design={{ ...EFFECT_SAMPLE, effects: [stackEffect(e.id)] }} className={styles.tileThumb} width={160} height={112} />
-                  <span className={styles.tileName}>{e.name}</span>
-                </Option>
-              ))}
-            </OptionGroup>
-          );
-        })}
-        <p className={styles.note}>Previews share one sample so they’re easy to compare. The mockup draws simple stand-ins.</p>
+        {effectTiles}
+        <p className={styles.note}>Previews share one sample so they’re easy to compare; texture effects are shown magnified.</p>
       </>
     ),
-    export: (
+    export: () => (
       <>
         <ExportOptions design={design} credits={creditLine} choice={exportChoice} onChange={setExportChoice} />
         {/* Phones pin only the main action, so the short panel keeps room for the choices; the rest follow them. */}
-        {phone ? <ExportMore choice={exportChoice} onInert={inert} /> : null}
+        {phone ? <ExportMore choice={exportChoice} onInert={notYet} onCopyLink={copyLink} /> : null}
       </>
     ),
   };
@@ -1059,8 +1217,15 @@ export function BackgroundsMockup({ works }: { works: Works }) {
     setFrameOpen(false);
     frameTrigger.current?.focus();
   };
+  const openFrameMenu = () => {
+    if (frameOpen) return setFrameOpen(false);
+    const size = customSize(design.frame);
+    if (size) setCustom({ w: String(size[0]), h: String(size[1]) });
+    setCustomInvalid(false);
+    setFrameOpen(true);
+  };
   const frameOption = ([frame, name, use]: [Frame, string, string]) => (
-    <button key={frame} type="button" role="radio" aria-checked={design.frame === frame} tabIndex={design.frame === frame || (frame === "fill" && !FRAMES.concat(PLACEMENTS).some(([f]) => f === design.frame)) ? 0 : -1} onClick={() => pickFrame(frame)}>
+    <button key={frame} type="button" role="radio" aria-checked={design.frame === frame} tabIndex={design.frame === frame || (frame === "fill" && !NAMED_FRAMES.includes(design.frame)) ? 0 : -1} onClick={() => pickFrame(frame)}>
       <span className={styles.glyphBox}><FrameGlyph frame={frame} /></span>
       <span className={styles.frameText}>{name}<small>{use}</small></span>
     </button>
@@ -1104,35 +1269,58 @@ export function BackgroundsMockup({ works }: { works: Works }) {
               <span className={styles.divider} aria-hidden="true" />
             </>
           ) : null}
-          <button type="button" className={styles.toolButton} data-icon aria-label="Undo" aria-keyshortcuts={apple ? "Meta+Z" : "Control+Z"} data-tip={`Undo · ${keys.undo}`} data-tip-side="bottom-start" disabled={!history.past.length && !history.draftBase && !history.colourBase} onClick={() => step("undo")}><Undo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
-          <button type="button" className={styles.toolButton} data-icon aria-label="Redo" aria-keyshortcuts={apple ? "Shift+Meta+Z" : "Control+Shift+Z"} data-tip={`Redo · ${keys.redo}`} data-tip-side="bottom-start" disabled={!history.future.length || history.draftBase !== null || history.colourBase !== null} onClick={() => step("redo")}><Redo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+          <button type="button" className={styles.toolButton} data-icon aria-label="Undo" aria-keyshortcuts={apple ? "Meta+Z" : "Control+Z"} data-tip={`Undo · ${keys.undo}`} data-tip-side="bottom-start" disabled={!steps.past.length && !steps.draftBase && !steps.colourBase} onClick={() => step("undo")}><Undo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+          <button type="button" className={styles.toolButton} data-icon aria-label="Redo" aria-keyshortcuts={apple ? "Shift+Meta+Z" : "Control+Shift+Z"} data-tip={`Redo · ${keys.redo}`} data-tip-side="bottom-start" disabled={!steps.future.length || steps.draftBase !== null || steps.colourBase !== null} onClick={() => step("redo")}><Redo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
         </div>
         <div className={styles.toolMiddle}>
-          <button ref={frameTrigger} type="button" className={styles.toolButton} aria-haspopup="dialog" aria-expanded={frameOpen} aria-label={`Frame: ${frameName(design.frame)}`} onClick={() => setFrameOpen(!frameOpen)}>
+          <button ref={frameTrigger} type="button" className={styles.toolButton} aria-haspopup="dialog" aria-expanded={frameOpen} aria-label={`Frame: ${frameName(design.frame)}`} onClick={openFrameMenu}>
             <span className={styles.glyphBox}><FrameGlyph frame={design.frame} /></span>{frameName(design.frame)}<ChevronDown size={14} aria-hidden="true" />
           </button>
           <Picker open={frameOpen} onClose={closeFrame} title="Frame" description="Export sizes follow the frame." className={styles.popFrame} returnFocus={frameTrigger} bare>
             <div className={styles.frameMenu}>
               <div className={styles.frameCols} role="radiogroup" aria-label="Frame" onKeyDown={moveRadio}>
                 <div className={styles.frameCol}><p className={styles.frameHead}>Frame</p>{FRAMES.map(frameOption)}</div>
-                <div className={styles.frameCol}><p className={styles.frameHead}>In use</p>{PLACEMENTS.map(frameOption)}</div>
+                <div className={styles.frameCol}><p className={styles.frameHead}>In use</p>{PLACEMENT_MENU.map(frameOption)}</div>
               </div>
-              <form className={styles.customSize} onSubmit={(event) => {
-                event.preventDefault();
-                const w = Math.max(64, Math.min(8192, Number(custom.w) || 0)), h = Math.max(64, Math.min(8192, Number(custom.h) || 0));
-                pickFrame(`${w}:${h}` as Frame);
-              }}>
+              <form
+                className={styles.customSize}
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const frame = customFrom(custom.w, custom.h);
+                  if (!frame) return setCustomInvalid(true);
+                  const [w, h] = customSize(frame)!;
+                  setCustom({ w: String(w), h: String(h) });
+                  pickFrame(frame);
+                }}
+              >
                 <p className={styles.frameHead}>Custom</p>
-                <label><input aria-label="Width in pixels" inputMode="numeric" value={custom.w} onChange={(e) => setCustom({ ...custom, w: e.target.value.replace(/\D/g, "") })} /><span aria-hidden="true">W</span></label>
+                <label><input aria-label="Width in pixels" aria-invalid={(customInvalid && !custom.w) || undefined} inputMode="numeric" value={custom.w} onChange={(e) => { setCustomInvalid(false); setCustom({ ...custom, w: e.target.value.replace(/\D/g, "").slice(0, 5) }); }} /><span aria-hidden="true">W</span></label>
                 <span aria-hidden="true">×</span>
-                <label><input aria-label="Height in pixels" inputMode="numeric" value={custom.h} onChange={(e) => setCustom({ ...custom, h: e.target.value.replace(/\D/g, "") })} /><span aria-hidden="true">H</span></label>
+                <label><input aria-label="Height in pixels" aria-invalid={(customInvalid && !custom.h) || undefined} inputMode="numeric" value={custom.h} onChange={(e) => { setCustomInvalid(false); setCustom({ ...custom, h: e.target.value.replace(/\D/g, "").slice(0, 5) }); }} /><span aria-hidden="true">H</span></label>
                 <button type="submit" className={styles.textButton}>Use</button>
+                <small className={styles.customHint}>{customInvalid ? "Give a width and a height." : `${MIN_SIDE}–${MAX_SIDE} px a side, up to ${MAX_RATIO}:1.`}</small>
               </form>
             </div>
           </Picker>
         </div>
         <div className={styles.toolGroup} data-end>
-          <button type="button" className={styles.toolButton} data-icon aria-label="Remix: a new shape, colours and effects" data-tip="Remix: a new shape, colours and effects" data-tip-side="bottom-end" onClick={(e) => { turnIcon(e, 144); edit(remixDesign(design, palettes)); setActiveColour(null); }}><Sparkles size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+          <button
+            type="button"
+            className={styles.toolButton}
+            data-icon
+            aria-label="Remix: a new shape, colours and effects"
+            data-tip="Remix: a new shape, colours and effects"
+            data-tip-side="bottom-end"
+            onClick={(e) => {
+              turnIcon(e, 144);
+              edit(remixDesign(design, palettes));
+              setActiveColour(null);
+              setOfferFor(null);
+            }}
+          >
+            <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
+          </button>
           <button type="button" className={styles.toolButton} data-icon aria-label="Shuffle colours" aria-keyshortcuts="R" data-tip="Shuffle colours · R" data-tip-side="bottom-end" onClick={(e) => { turnIcon(e, 180); shuffle(); }}><Shuffle size={16} strokeWidth={1.75} aria-hidden="true" /></button>
           <button
             ref={saveButton}
@@ -1156,16 +1344,18 @@ export function BackgroundsMockup({ works }: { works: Works }) {
         <div ref={stageRef} className={styles.stageWrap} data-idle={(fullscreen && idle) || undefined} onPointerMove={fullscreen ? wake : undefined}>
           <Stage
             design={trial?.design ?? design}
-            playing={playing}
-            live={history.draftBase !== null || history.colourBase !== null}
-            onCentre={(centre) => edit({ centre }, true)}
+            playing={playing && !viewOriginal}
+            live={steps.draftBase !== null || steps.colourBase !== null}
+            follow={followPointer ? 1 : 0}
+            home={home}
+            onCentre={(centre, live) => edit({ centre }, live)}
             onCentreCommit={commit}
           />
           {trial && !fullscreen ? (
             <p className={styles.trying} aria-hidden="true">Trying <b>{trial.name}</b><span>Click to keep it</span></p>
           ) : null}
           {viewOriginal && work && after ? (
-            <div className={styles.original} style={paletteThumb([...after.design.colours])}>
+            <div className={styles.original} style={cssStill(after.design.colours)}>
               {original ? <CroppedMedia media={original} crop={after.crop} className={styles.originalMedia} /> : null}
               <p className={styles.originalCredit}>
                 <span><b>{work.title}</b> by {work.creator.name}</span>
@@ -1216,7 +1406,11 @@ export function BackgroundsMockup({ works }: { works: Works }) {
             <p className={styles.stageCredit} data-show={creditNote.shown || undefined} aria-hidden="true">{creditNote.text}</p>
           ) : null}
           <p className={styles.srOnly} aria-live="polite">
-            {edited ? `Edited from ${presetLabel(design.presetSlug, works)}` : presetLabel(design.presetSlug, works)}{creditLine ? `. ${creditLine}` : ""}
+            {(() => {
+              const from = presetLabel(design.origin.preset, works);
+              const name = !from ? "Your own design" : edited ? `Edited from ${from}` : from;
+              return creditLine ? `${name}. ${creditLine}` : name;
+            })()}
           </p>
         </div>
       </div>
@@ -1268,13 +1462,13 @@ export function BackgroundsMockup({ works }: { works: Works }) {
         <div ref={scrollFade} className={styles.sections}>
           {section === "export" ? (
             <div key={`export-${exportChoice.kind}`} id={`export-kind-${exportChoice.kind}-panel`} role="tabpanel" aria-labelledby={`export-kind-${exportChoice.kind}`} className={styles.sectionBody}>
-              {body.export}
+              {body.export()}
             </div>
           ) : (
-            <div key={section} className={styles.sectionBody}>{body[section]}</div>
+            <div key={section} className={styles.sectionBody}>{body[section]()}</div>
           )}
         </div>
-        {section === "export" ? <ExportActions design={design} choice={exportChoice} onInert={inert} more={!phone} /> : null}
+        {section === "export" ? <ExportActions design={design} choice={exportChoice} onInert={notYet} onCopyLink={copyLink} more={!phone} /> : null}
       </section>
 
       {/* The toast is announced from here; the pill below keeps its words while it fades out, and can't be reached once gone. */}

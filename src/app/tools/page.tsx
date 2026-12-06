@@ -4,9 +4,9 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SiteNavbar } from "@/components/site-navbar";
-import { LiveBackground } from "@/components/tools/backgrounds/stage";
+import { LiveCanvas } from "@/components/tools/backgrounds/live-canvas";
 import { anyone, toolsFor } from "@/features/tools/access";
-import { presetDesign } from "@/features/tools/backgrounds/mockup-state";
+import { DEFAULT_PRESET, presetById, presetDesign } from "@/features/tools/backgrounds/presets";
 import { toolHref, type ToolSlug } from "@/features/tools/list";
 import styles from "@/components/tools/tools.module.css";
 
@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 
 // What each tool's card shows.
 const covers: Record<ToolSlug, ReactNode> = {
-  backgrounds: <LiveBackground design={{ ...presetDesign("cherry-soda"), speed: 0.5 }} playing />,
+  backgrounds: <LiveCanvas design={{ ...presetDesign(presetById("cherry-soda") ?? DEFAULT_PRESET), speed: 0.5 }} playing className={styles.liveCanvas} />,
 };
 
 // Lists the tools access.ts serves here: Preview has every tool and tags unfinished ones "In progress";

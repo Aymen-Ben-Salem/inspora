@@ -5,9 +5,16 @@ import type { WorkMedia } from "@/features/tools/backgrounds/presets/catalog-wor
 import { cropPlacement } from "@/features/tools/backgrounds/presets/crop";
 import type { Crop } from "@/features/tools/backgrounds/presets/types";
 
+/** The clips on the page: one plays at a time, so starting one pauses the others. */
+const clips = new Set<HTMLVideoElement>();
+function playAlone(this: HTMLVideoElement) {
+  for (const other of clips) if (other !== this && !other.paused) other.pause();
+}
+
 /**
  * A work's clip or picture from the catalog (its own URL, nothing copied), zoomed so the part its preset was
  * matched to (`crop`) fills the box. The box is the className's: it must be positioned and hide its overflow.
+ * One clip plays at a time on the page.
  */
 export function CroppedMedia({ media, crop, className, playing = true }: { media: WorkMedia; crop: Crop; className?: string; playing?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
@@ -21,6 +28,16 @@ export function CroppedMedia({ media, crop, className, playing = true }: { media
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+  useEffect(() => {
+    const clip = video.current;
+    if (!clip) return;
+    clips.add(clip);
+    clip.addEventListener("play", playAlone);
+    return () => {
+      clips.delete(clip);
+      clip.removeEventListener("play", playAlone);
+    };
+  }, [media.src]);
   useEffect(() => {
     const clip = video.current;
     if (!clip) return;

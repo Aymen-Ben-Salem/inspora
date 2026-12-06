@@ -1,206 +1,85 @@
 "use client";
 
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
-import { useEffect, useRef, useSyncExternalStore } from "react";
-import type { Design, Frame } from "@/features/tools/backgrounds/mockup-state";
-import { isLightPalette, luminance } from "@/features/tools/backgrounds/mockup-state";
-import { MockupRenderer, hasWebGL2, queueStill } from "@/features/tools/backgrounds/mockup-renderer";
+import { useEffect, useRef, useState } from "react";
+import type { Design } from "@/features/tools/backgrounds/editor-state";
+import { isLightPalette } from "@/features/tools/backgrounds/effects";
+import { type Frame, frameRatio } from "@/features/tools/backgrounds/frames";
+import { queueStill } from "@/features/tools/backgrounds/renderer";
+import { LiveCanvas, type LiveCanvasHandle } from "./live-canvas";
 import styles from "../tools.module.css";
 
-const PLACEMENT_RATIO: Partial<Record<Frame, number>> = { hero: 16 / 9, card: 1.586, phone: 9 / 19.5, xhead: 3, signin: 1.6, desktop: 1.6 };
+// The stage: the design, live, in its frame. Drag or tap it to move the centre (a tap glides there), drag the
+// handle, or focus the handle and use the arrow keys; a double tap or double click puts the centre back where its
+// preset had it. A placement shows the background where it will live, with neutral text whose colour is chosen
+// from the pixels under it.
 
-export function frameRatio(frame: Frame): number | null {
-  if (frame === "fill") return null;
-  const placement = PLACEMENT_RATIO[frame];
-  if (placement) return placement;
-  const [w, h] = frame.split(":").map(Number);
-  return w / h;
-}
+/** A zone of a placement where text sits, as shares of the frame: x, y, width, height. */
+type Zone = readonly [x: number, y: number, width: number, height: number];
 
-const noise = (i: number, seed: number) => {
-  const x = Math.sin(i * 12.9898 + seed * 78.233) * 43758.5453;
-  return x - Math.floor(x);
+/** Where each placement's text sits (the sign-in card and the X header carry their own backgrounds). The centre's
+ * handle is read too, wherever it is, so it shows on any picture. */
+const TEXT_ZONES: Partial<Record<Frame, Record<string, Zone>>> = {
+  hero: { nav: [0.03, 0.02, 0.94, 0.1], headline: [0.04, 0.58, 0.62, 0.34] },
+  card: { name: [0.05, 0.05, 0.45, 0.17], number: [0.05, 0.74, 0.75, 0.18] },
+  phone: { clock: [0.12, 0.12, 0.76, 0.22] },
+  desktop: { menu: [0, 0, 1, 0.06] },
 };
 
-export const paletteThumb = (cols: string[]): CSSProperties => ({
-  background: [
-    `radial-gradient(circle at 22% 28%, ${cols[1] ?? cols[0]} 0, transparent 58%)`,
-    `radial-gradient(circle at 78% 72%, ${cols[2] ?? cols[0]} 0, transparent 62%)`,
-    `radial-gradient(circle at 70% 18%, ${cols[3] ?? cols.at(-1)} 0, transparent 46%)`,
-    `linear-gradient(160deg, ${cols[0]}, ${cols.at(-1)})`,
-  ].join(", "),
-});
+/** Text on a lighter area than this (mean sRGB luma, 0..255) is dark; else white. */
+const LIGHT_UNDER = 150;
+const DARK_INK = "#111111";
+const LIGHT_INK = "#ffffff";
+/** The width of the still the text colour is read from. */
+const MEASURE_WIDTH = 64;
 
-/** The stand-in background: soft palette blobs drifting on the first colour. Not the renderer (ticket 03). */
-export function StandInBackground({ design, playing }: { design: Design; playing: boolean }) {
-  const { cols, size, warp, speed, seed, mirrorX, mirrorY, centre } = design;
-  const blobs = [...cols.slice(1), ...cols.slice(1, 3)];
-  const grain = design.effects.find((e) => e.id === "grain");
-  const vignette = design.effects.find((e) => e.id === "vignette");
-  return (
-    <div className={styles.standIn} style={{ background: cols[0] }} data-playing={playing}>
-      <div
-        className={styles.blobs}
-        style={{ transform: `translate(${centre[0] * 30}%, ${centre[1] * 30}%) scale(${mirrorX ? -1 : 1}, ${mirrorY ? -1 : 1})` }}
-      >
-        {blobs.map((col, i) => (
-          <span
-            key={i}
-            style={{
-              left: `${(8 + noise(i, seed) * 70).toFixed(2)}%`,
-              top: `${(6 + noise(i + 7, seed) * 70).toFixed(2)}%`,
-              width: `${((46 + noise(i + 3, seed) * 30) * size).toFixed(2)}%`,
-              backgroundImage: `radial-gradient(circle, ${col} 0, ${col}cc 28%, transparent 68%)`,
-              animationDuration: `${((14 + i * 3) / Math.max(speed, 0.05)).toFixed(2)}s`,
-              animationDelay: `${(-noise(i + 11, seed) * 20).toFixed(2)}s`,
-              ["--drift" as string]: `${(8 + warp * 26).toFixed(1)}%`,
-            }}
-          />
-        ))}
-      </div>
-      {vignette ? <div className={styles.vignette} style={{ opacity: vignette.a }} /> : null}
-      {grain ? <div className={styles.grain} style={{ opacity: Math.min(0.9, grain.a * 1.4) }} /> : null}
-    </div>
-  );
+type Inks = Record<string, string>;
+
+/** The text colour for each zone, from the still drawn on `canvas`: dark on light areas, white on dark ones. */
+function inksFrom(canvas: HTMLCanvasElement, zones: Record<string, Zone>): Inks | null {
+  const g = canvas.getContext("2d", { willReadFrequently: true });
+  if (!g) return null;
+  const { width, height } = canvas;
+  const pixels = g.getImageData(0, 0, width, height).data;
+  const inks: Inks = {};
+  for (const [name, [zx, zy, zw, zh]] of Object.entries(zones)) {
+    const x0 = Math.max(0, Math.min(width - 1, Math.floor(zx * width)));
+    const y0 = Math.max(0, Math.min(height - 1, Math.floor(zy * height)));
+    const x1 = Math.min(width, Math.max(x0 + 1, Math.ceil((zx + zw) * width)));
+    const y1 = Math.min(height, Math.max(y0 + 1, Math.ceil((zy + zh) * height)));
+    let sum = 0;
+    let n = 0;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * width + x) * 4;
+        sum += 0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2];
+        n++;
+      }
+    }
+    inks[name] = n && sum / n > LIGHT_UNDER ? DARK_INK : LIGHT_INK;
+  }
+  return inks;
 }
 
-const noop = () => () => {};
-/** True when the browser can draw the live stand-in; the server assumes it can. */
-export const useWebGL2 = () => useSyncExternalStore(noop, hasWebGL2, () => true);
-
-const MAX_PIXELS = 1_600_000;
-
-// What the picture shows; a change to anything else (the frame, the speed) never crossfades.
-const pictureKey = (d: Design) => JSON.stringify([d.look, d.cols, d.extra, d.size, d.warp, d.seed, d.mirrorX, d.mirrorY, d.centre, d.effects]);
-
-/**
- * The live stand-in background: our mockup shader, animated, paused off-screen and in hidden tabs. A new
- * design (a preset, shape, palette or effect, picked or tried) crossfades in; `live` edits such as a slider
- * drag change the picture at once.
- */
-export function LiveBackground({ design, playing, live = false }: { design: Design; playing: boolean; live?: boolean }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const cover = useRef<HTMLCanvasElement>(null);
-  const latest = useRef({ design, playing, live, dirty: true });
-  const webgl = useWebGL2();
-
-  useEffect(() => {
-    latest.current = { design, playing, live, dirty: true };
-  });
-
-  useEffect(() => {
-    const node = canvas.current;
-    const fade = cover.current;
-    const renderer = node && MockupRenderer.create(node);
-    if (!node || !fade || !renderer) return;
-    // Starting again on the same canvas (see below): no crossfade is left half done.
-    fade.getAnimations().forEach((animation) => animation.cancel());
-    fade.style.opacity = "0";
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let shown: Design | null = null; // the design on screen now
-    let holding = false; // the cover holds the last picture until the new design has drawn
-    let raf = 0;
-    let visible = true;
-    let time = 4 + design.seed;
-    let last = performance.now();
-    let size = { w: node.clientWidth, h: node.clientHeight };
-    const resize = new ResizeObserver(([entry]) => {
-      size = { w: entry.contentRect.width, h: entry.contentRect.height };
-      latest.current.dirty = true;
-    });
-    const seen = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; });
-    resize.observe(node);
-    seen.observe(node);
-    const frame = (now: number) => {
-      raf = requestAnimationFrame(frame);
-      const state = latest.current;
-      const dt = Math.min(now - last, 100) / 1000;
-      last = now;
-      if (!visible || document.hidden || !size.w || !size.h) return;
-      if (state.playing) time += dt * state.design.speed;
-      else if (!state.dirty) return;
-      state.dirty = false;
-      let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      const pixels = size.w * size.h * dpr * dpr;
-      if (pixels > MAX_PIXELS) dpr *= Math.sqrt(MAX_PIXELS / pixels);
-      const width = Math.round(size.w * dpr), height = Math.round(size.h * dpr);
-      // A new design: draw the last one once more and copy it onto the cover (the drawing is still readable
-      // in this same task), so it can fade away once the new one is on screen.
-      if (shown && state.design !== shown && !state.live && !holding && !reduce.matches && pictureKey(shown) !== pictureKey(state.design)) {
-        if (renderer.render(shown, time, width, height, dpr) === "drawn") {
-          fade.width = width;
-          fade.height = height;
-          fade.getContext("2d")?.drawImage(node, 0, 0);
-          fade.getAnimations().forEach((animation) => animation.cancel());
-          fade.style.opacity = "1";
-          holding = true;
-        }
-      }
-      // While its programs link, the last frame (or the palette behind the canvas) stays; try again next frame.
-      const drawn = renderer.render(state.design, time, width, height, dpr);
-      if (drawn === "waiting") {
-        state.dirty = true;
-        return;
-      }
-      if (drawn === "drawn") shown = state.design;
-      if (holding) {
-        holding = false;
-        fade.style.opacity = "0";
-        if (drawn === "drawn") fade.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
-      }
-    };
-    raf = requestAnimationFrame(frame);
-    return () => {
-      cancelAnimationFrame(raf);
-      resize.disconnect();
-      seen.disconnect();
-      // Leaving a page hides it for Back and stops this, then showing it again starts it on the same canvas,
-      // which keeps its renderer; only a canvas that has left the page gives its context back.
-      if (!node.isConnected) renderer.destroy();
-    };
-    // the loop reads the latest design from a ref; it starts once per canvas
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  if (!webgl) return <StandInBackground design={design} playing={playing} />;
-  return (
-    <>
-      <canvas ref={canvas} className={styles.liveCanvas} style={paletteThumb(design.cols)} aria-hidden="true" />
-      <canvas ref={cover} className={styles.fadeCover} aria-hidden="true" />
-    </>
-  );
-}
-
-const stillKey = (d: Design) => JSON.stringify([d.look, d.cols, d.size, d.warp, d.extra, d.seed, d.effects]);
-
-/** A still of a design for thumbnails; the palette gradient shows until (or unless) WebGL draws it. */
-export function Still({ design, className, width = 240, height = 168 }: { design: Design; className?: string; width?: number; height?: number }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const latest = useRef(design);
-  const key = stillKey(design);
-  useEffect(() => {
-    latest.current = design;
-  });
-  useEffect(() => {
-    if (canvas.current) queueStill(latest.current, canvas.current);
-  }, [key]);
-  return <canvas ref={canvas} width={width} height={height} className={className} style={paletteThumb(design.cols)} aria-hidden="true" />;
-}
-
-function Placement({ frame, ink }: { frame: Frame; ink: string }) {
-  const style = { color: ink } as CSSProperties;
+function Placement({ frame, inks, fallback }: { frame: Frame; inks: Inks; fallback: string }) {
+  const ink = (zone: string): CSSProperties => ({ color: inks[zone] ?? fallback });
   switch (frame) {
     case "hero":
       return (
-        <div className={styles.mockHero} style={style}>
-          <div className={styles.mockNav}><b>Northwind</b><span>Work</span><span>Studio</span><span>Journal</span></div>
-          <div><h3>Make the first screen count.</h3><p>A short line that says what you do.</p></div>
+        <div className={styles.mockHero}>
+          <div className={styles.mockNav} style={ink("nav")}><b>Northwind</b><span>Work</span><span>Studio</span><span>Journal</span></div>
+          <div style={ink("headline")}><h3>Make the first screen count.</h3><p>A short line that says what you do.</p></div>
         </div>
       );
     case "card":
-      return <div className={styles.mockCard} style={style}><b>Northwind</b><span>4821  ••••  ••••  0274</span></div>;
+      return (
+        <div className={styles.mockCard}>
+          <b style={ink("name")}>Northwind</b>
+          <span style={ink("number")}>4821  ••••  ••••  0274</span>
+        </div>
+      );
     case "phone":
-      return <div className={styles.mockPhone} style={style}><span>Thursday 4 December</span><b>9:41</b></div>;
+      return <div className={styles.mockPhone} style={ink("clock")}><span>Thursday 4 December</span><b>9:41</b></div>;
     case "xhead":
       return <div className={styles.mockX}><i /></div>;
     case "signin":
@@ -210,64 +89,229 @@ function Placement({ frame, ink }: { frame: Frame; ink: string }) {
         </div>
       );
     case "desktop":
-      return <div className={styles.mockDesk} style={style}><div><b>Finder</b><span>File</span><span>Edit</span><span>View</span></div><i /></div>;
+      return <div className={styles.mockDesk} style={ink("menu")}><div><b>Finder</b><span>File</span><span>Edit</span><span>View</span></div><i /></div>;
     default:
       return null;
   }
 }
 
+const clampUnit = (v: number) => Math.max(-1, Math.min(1, v));
+/** The centre is kept to a thousandth, as links carry it. */
+const settle = (v: number) => Math.round(clampUnit(v) * 1000) / 1000 + 0;
+const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
+/** A tap glides the centre there in this long. */
+const GLIDE_MS = 300;
+/** Two taps this close in time (and place) put the centre back home. */
+const DOUBLE_TAP_MS = 320;
+const DOUBLE_TAP_PX = 30;
+/** A press that moves further than this is a drag, not a tap. */
+const TAP_SLOP_PX = 6;
+
+type Press = { id: number; grab: [number, number]; x: number; y: number; moved: boolean; onHandle: boolean };
+type Glide = { from: [number, number]; to: [number, number]; start: number; raf: number; then: (() => void) | null };
+
 export function Stage({
   design,
   playing,
   live,
+  follow,
+  home,
   onCentre,
   onCentreCommit,
 }: {
   design: Design;
   playing: boolean;
-  /** The design is mid-edit (a slider or colour drag): show each change at once, without a crossfade. */
+  /** The design is mid-edit (a slider, a colour, the centre): show each change at once, without a crossfade. */
   live?: boolean;
-  onCentre: (centre: [number, number]) => void;
+  /** Pointer-follow's strength, 0..1 (0 off). */
+  follow: number;
+  /** Where a double tap puts the centre: the preset's own, as the mirror shows it. */
+  home: readonly [number, number];
+  /** A move of the centre; `live` ones are part of a drag, landed by onCentreCommit. */
+  onCentre: (centre: [number, number], live: boolean) => void;
   onCentreCommit: () => void;
 }) {
   const area = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const dragging = useRef(false);
+  const handle = useRef<HTMLButtonElement>(null);
+  const canvas = useRef<LiveCanvasHandle>(null);
+  const measure = useRef<HTMLCanvasElement>(null);
+  const press = useRef<Press | null>(null);
+  const glide = useRef<Glide | null>(null);
+  const lastTap = useRef<{ time: number; x: number; y: number } | null>(null);
+  const pendingCommit = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const latest = useRef({ centre: design.centre, home, onCentre, onCentreCommit });
+  const [dragging, setDragging] = useState(false);
+  const [measured, setMeasured] = useState<{ key: string; inks: Inks } | null>(null);
+
+  useEffect(() => {
+    latest.current = { centre: design.centre, home, onCentre, onCentreCommit };
+  });
 
   // A new frame animates the picture's size; a window or panel resize follows the pointer at once.
   useEffect(() => {
     const node = area.current;
     if (!node) return;
-    let settle: ReturnType<typeof setTimeout> | undefined;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
     const resize = new ResizeObserver(() => {
       node.setAttribute("data-resizing", "");
-      clearTimeout(settle);
-      settle = setTimeout(() => node.removeAttribute("data-resizing"), 160);
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => node.removeAttribute("data-resizing"), 160);
     });
     resize.observe(node);
     return () => {
       resize.disconnect();
-      clearTimeout(settle);
+      clearTimeout(settleTimer);
     };
   }, []);
-  const ratio = frameRatio(design.frame);
-  const ink = isLightPalette(design.cols) || luminance(design.cols[0]) > 0.6 ? "#161616" : "#ffffff";
 
-  const centreFrom = (event: PointerEvent) => {
+  // Leaving the page mid-glide: the glide stops, and what it moved lands.
+  useEffect(
+    () => () => {
+      if (glide.current) cancelAnimationFrame(glide.current.raf);
+      glide.current = null;
+      if (pendingCommit.current !== undefined) {
+        clearTimeout(pendingCommit.current);
+        pendingCommit.current = undefined;
+        latest.current.onCentreCommit();
+      }
+    },
+    [],
+  );
+
+  const ratio = frameRatio(design.frame);
+  // The text's and the handle's colour is read from a small still of the picture under them, a moment after the
+  // picture (or the frame) changes.
+  const measureKey = JSON.stringify([design.frame, design.look, design.colours, design.size, design.warp, design.extra, design.seed, design.centre, design.mirror, design.effects]);
+  useEffect(() => {
+    const node = measure.current;
+    const stage = box.current;
+    if (!node || !stage) return;
+    const timer = setTimeout(() => {
+      const shape = ratio ?? (stage.clientWidth && stage.clientHeight ? stage.clientWidth / stage.clientHeight : 16 / 9);
+      node.width = MEASURE_WIDTH;
+      node.height = Math.max(8, Math.round(MEASURE_WIDTH / shape));
+      const [cx, cy] = design.centre;
+      const zones: Record<string, Zone> = { ...TEXT_ZONES[design.frame], centre: [(cx + 1) / 2 - 0.04, (cy + 1) / 2 - 0.04 * shape, 0.08, 0.08 * shape] };
+      queueStill(design, node, canvas.current?.phase() ?? 0, {}, () => {
+        const inks = inksFrom(node, zones);
+        if (inks) setMeasured({ key: measureKey, inks });
+      });
+    }, 120);
+    return () => clearTimeout(timer);
+    // measureKey holds everything the still shows
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [measureKey]);
+  // Until it is read (and without WebGL), the palette's lightness decides.
+  const fallbackInk = isLightPalette(design.colours) ? DARK_INK : LIGHT_INK;
+  const inks = measured?.key === measureKey ? measured.inks : (measured?.inks ?? {});
+
+  const pointAt = (clientX: number, clientY: number, grab: readonly [number, number] = [0, 0]): [number, number] => {
     const rect = box.current!.getBoundingClientRect();
-    const clamp = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * 100) / 100;
-    onCentre([clamp(((event.clientX - rect.left) / rect.width) * 2 - 1), clamp(((event.clientY - rect.top) / rect.height) * 2 - 1)]);
+    return [settle(((clientX - rect.left) / rect.width) * 2 - 1 - grab[0]), settle(((clientY - rect.top) / rect.height) * 2 - 1 - grab[1])];
   };
+
+  const stopGlide = () => {
+    if (glide.current) cancelAnimationFrame(glide.current.raf);
+    glide.current = null;
+  };
+  const clearPending = () => {
+    clearTimeout(pendingCommit.current);
+    pendingCommit.current = undefined;
+  };
+  /** Moves the centre to `to`, gliding there unless motion is reduced; `then` runs once it's there. */
+  const glideTo = (to: [number, number], then: (() => void) | null) => {
+    stopGlide();
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      latest.current.onCentre(to, true);
+      then?.();
+      return;
+    }
+    const from: [number, number] = [latest.current.centre[0], latest.current.centre[1]];
+    const step = (now: number) => {
+      const current = glide.current;
+      if (!current) return;
+      // A frame's time can come from just before the press.
+      const t = Math.max(0, Math.min(1, (now - current.start) / GLIDE_MS));
+      const e = easeOutCubic(t);
+      latest.current.onCentre([settle(current.from[0] + (current.to[0] - current.from[0]) * e), settle(current.from[1] + (current.to[1] - current.from[1]) * e)], true);
+      if (t < 1) {
+        current.raf = requestAnimationFrame(step);
+        return;
+      }
+      glide.current = null;
+      current.then?.();
+    };
+    glide.current = { from, to, start: performance.now(), raf: requestAnimationFrame(step), then };
+  };
+
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (press.current || event.button !== 0 || !box.current) return; // one finger at a time
+    clearPending();
+    const onHandle = event.target === handle.current;
+    const at = pointAt(event.clientX, event.clientY);
+    // The handle keeps where it was grabbed; the picture's centre comes to the pointer.
+    const grab: [number, number] = onHandle ? [at[0] - latest.current.centre[0], at[1] - latest.current.centre[1]] : [0, 0];
+    press.current = { id: event.pointerId, grab, x: event.clientX, y: event.clientY, moved: false, onHandle };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDragging(true);
+    if (!onHandle) glideTo(at, null);
+  };
+
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const current = press.current;
+    if (!current || event.pointerId !== current.id) return;
+    if (!current.moved && Math.hypot(event.clientX - current.x, event.clientY - current.y) > TAP_SLOP_PX) current.moved = true;
+    const at = pointAt(event.clientX, event.clientY, current.grab);
+    // Mid-glide, the glide heads for the pointer and catches it up; after it, the centre follows exactly.
+    if (glide.current) glide.current.to = at;
+    else latest.current.onCentre(at, true);
+  };
+
+  const onPointerEnd = (event: PointerEvent<HTMLDivElement>) => {
+    const current = press.current;
+    if (!current || event.pointerId !== current.id) return;
+    press.current = null;
+    setDragging(false);
+    const land = () => latest.current.onCentreCommit();
+    if (current.moved || event.type === "pointercancel") {
+      lastTap.current = null;
+      if (glide.current) glide.current.then = land;
+      else land();
+      return;
+    }
+    // A tap, on the picture or on the handle (a first tap's glide soon brings the handle under the finger). A second
+    // one soon after, near the first, puts the centre back home; the first tap's glide and the way home then land
+    // as one step.
+    const tap = { time: performance.now(), x: event.clientX, y: event.clientY };
+    const previous = lastTap.current;
+    if (previous && tap.time - previous.time < DOUBLE_TAP_MS && Math.hypot(tap.x - previous.x, tap.y - previous.y) < DOUBLE_TAP_PX) {
+      lastTap.current = null;
+      glideTo([latest.current.home[0], latest.current.home[1]], land);
+      return;
+    }
+    lastTap.current = tap;
+    const later = () => {
+      pendingCommit.current = setTimeout(() => {
+        pendingCommit.current = undefined;
+        land();
+      }, DOUBLE_TAP_MS);
+    };
+    if (glide.current) glide.current.then = later;
+    else later();
+  };
+
   const onKey = (event: KeyboardEvent) => {
     const step = event.shiftKey ? 0.2 : 0.05;
     const move: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     const delta = move[event.key];
     if (!delta) return;
     event.preventDefault();
-    const clamp = (v: number) => Math.round(Math.max(-1, Math.min(1, v)) * 100) / 100;
-    onCentre([clamp(design.centre[0] + delta[0]), clamp(design.centre[1] + delta[1])]);
+    stopGlide();
+    onCentre([settle(design.centre[0] + delta[0]), settle(design.centre[1] + delta[1])], true);
   };
 
+  const label = (v: number) => Math.round(v * 100);
   return (
     <div ref={area} className={styles.stageArea}>
       <div
@@ -275,32 +319,36 @@ export function Stage({
         className={styles.stageBox}
         data-stage
         data-fill={ratio === null}
+        data-dragging={dragging || undefined}
         style={ratio ? ({ ["--ratio" as string]: ratio } as CSSProperties) : undefined}
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          dragging.current = true;
-          event.currentTarget.setPointerCapture(event.pointerId);
-          centreFrom(event);
-        }}
-        onPointerMove={(event) => dragging.current && centreFrom(event)}
-        onPointerUp={() => {
-          if (!dragging.current) return;
-          dragging.current = false;
-          onCentreCommit();
-        }}
-        aria-label="Live background preview. Drag or tap to move the centre."
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
+        aria-label="Live background preview. Drag or tap to move the centre; double tap to put it back."
         role="group"
       >
-        <LiveBackground design={design} playing={playing} live={live} />
-        <Placement frame={design.frame} ink={ink} />
+        <LiveCanvas
+          design={design}
+          playing={playing}
+          className={styles.liveCanvas}
+          warmOtherLooks
+          crossfade={!live && !dragging}
+          follow={{ strength: dragging ? 0 : follow, inside: true, touch: false }}
+          handle={canvas}
+        />
+        <Placement frame={design.frame} inks={inks} fallback={fallbackInk} />
         <button
+          ref={handle}
           type="button"
           className={styles.centreHandle}
-          style={{ left: `${50 + design.centre[0] * 50}%`, top: `${50 + design.centre[1] * 50}%`, color: ink }}
-          aria-label={`Centre: ${Math.round(design.centre[0] * 100)}, ${Math.round(design.centre[1] * 100)}. Arrow keys move it.`}
+          style={{ left: `${50 + design.centre[0] * 50}%`, top: `${50 + design.centre[1] * 50}%`, color: inks.centre ?? fallbackInk }}
+          aria-label={`Centre: ${label(design.centre[0])}, ${label(design.centre[1])}. Arrow keys move it.`}
           onKeyDown={onKey}
           onKeyUp={(event) => event.key.startsWith("Arrow") && onCentreCommit()}
+          onBlur={onCentreCommit}
         />
+        <canvas ref={measure} hidden aria-hidden="true" />
       </div>
     </div>
   );

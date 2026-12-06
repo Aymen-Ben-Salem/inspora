@@ -198,6 +198,13 @@ export function chooseRadio(event: KeyboardEvent<HTMLElement>) {
   if (next.getAttribute("aria-checked") !== "true") next.click();
 }
 
+/**
+ * Spread on a button whose `disabled` changes. Firefox brings back the disabled state a button had before a reload,
+ * ahead of React, which then never corrects it (an Undo left enabled with nothing to undo); this attribute stops it.
+ * React's types don't list it for buttons, so it comes as a spread.
+ */
+export const OWN_DISABLED_STATE = { autoComplete: "off" } as const;
+
 /** Arrow keys move between options in a wrapping grid: left/right by one, up/down to the nearest option in the next row. */
 function moveFocus(event: KeyboardEvent<HTMLElement>) {
   const options = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]:not([hidden])')];
@@ -258,7 +265,7 @@ export function OptionGroup({
     <section className={styles.optionGroup} data-foldable={foldable || undefined} hidden={hidden}>
       {foldable ? (
         <h3>
-          <button type="button" id={id} aria-expanded={open} aria-controls={`${id}-options`} disabled={forceOpen} onClick={() => setFolded(!folded)}>
+          <button type="button" id={id} aria-expanded={open} aria-controls={`${id}-options`} {...OWN_DISABLED_STATE} disabled={forceOpen} onClick={() => setFolded(!folded)}>
             <ChevronDown size={14} aria-hidden="true" />
             <span>{label}</span>
             <span className={styles.count}>{count}</span>

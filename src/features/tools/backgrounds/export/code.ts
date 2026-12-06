@@ -202,6 +202,8 @@ export function reactCode(parts: CodeDesign, files: CodeRuntime): string {
   const options = [`design`, `shaders`, ...playExtras(parts, font)];
   // a module is strict already; the bundle's own "use strict" would sit mid-file
   const runtime = files.runtime.trim().replace(/^"use strict";\s*/, "");
+  // @ts-nocheck quiets the file itself, but an app importing it still reads the props' types: typed and optional,
+  // so <MovingBackground /> passes a strict build (untyped, both props were required).
   return `// @ts-nocheck
 "use client";
 /* eslint-disable */
@@ -218,7 +220,7 @@ ${aboutLines(parts, "as a React component")
   .map((line) => ` * ${jsCommentText(line)}`.trimEnd())
   .join("\n")}
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 
 const design = ${jsValue(parts.design)};
 
@@ -227,7 +229,7 @@ const shaders = ${shadersSource(parts.design)};
 /** Shown while the shaders get ready, and where WebGL2 is missing. */
 const still = ${JSON.stringify(cssStill(parts.design))};
 ${font ? `\n${fontSource(files.font!)}\n` : ""}
-export default function MovingBackground({ className, style }) {
+export default function MovingBackground({ className, style }: { className?: string; style?: CSSProperties }) {
   const canvas = useRef(null);
   useEffect(() => {
     const background = InsporaBackground.play(canvas.current, { ${options.join(", ")} });

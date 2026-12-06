@@ -84,7 +84,7 @@ import { sharePreview } from "@/features/tools/backgrounds/export/share-preview"
 import { TAU, type BackgroundDesign, type StillView, lookDesign, queueStill } from "@/features/tools/backgrounds/renderer";
 import { createShareLink } from "@/features/tools/shares/actions";
 import type { ShareFailure } from "@/features/tools/shares/service";
-import { chooseRadio, Group, Option, OptionGroup, Picker, Switcher, usePhone, useWide } from "../picker";
+import { chooseRadio, OWN_DISABLED_STATE, Group, Option, OptionGroup, Picker, Switcher, usePhone, useWide } from "../picker";
 import { useToolsAccount } from "../tools-account";
 import { useTouchSlider } from "../touch-slider";
 import { ColourPicker } from "./colour-picker";
@@ -1127,13 +1127,14 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
               )}
               {renaming === item.key ? null : (
                 <>
-                  <button type="button" className={styles.savedRename} aria-label={`Rename ${item.name}`} disabled={!item.id} onClick={() => setRenaming(item.key)}>
+                  <button type="button" className={styles.savedRename} aria-label={`Rename ${item.name}`} {...OWN_DISABLED_STATE} disabled={!item.id} onClick={() => setRenaming(item.key)}>
                     <Pencil size={11} strokeWidth={2} aria-hidden="true" />
                   </button>
                   <button
                     type="button"
                     className={styles.savedRemove}
                     aria-label={`Remove ${item.name}`}
+                    {...OWN_DISABLED_STATE}
                     disabled={!item.id}
                     onClick={(event) => {
                       // The focus moves on to the preset that takes its place (or the one before, or the Saved tab).
@@ -1312,7 +1313,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
         <Group
           title="Position"
           action={
-            <button type="button" className={styles.headAction} disabled={atHome} onClick={() => edit({ centre: home })}>
+            <button type="button" className={styles.headAction} {...OWN_DISABLED_STATE} disabled={atHome} onClick={() => edit({ centre: home })}>
               <LocateFixed size={14} aria-hidden="true" />Reset centre
             </button>
           }
@@ -1383,6 +1384,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
                 type="button"
                 className={styles.iconButton}
                 aria-label="Remove this colour"
+                {...OWN_DISABLED_STATE}
                 disabled={design.colours.length <= MIN_COLOURS}
                 onClick={() => { pick(removeColour(swatchSet, activeColour)); openColour(null); }}
               >
@@ -1570,8 +1572,8 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
               <span className={styles.divider} aria-hidden="true" />
             </>
           ) : null}
-          <button type="button" className={styles.toolButton} data-icon aria-label="Undo" aria-keyshortcuts={apple ? "Meta+Z" : "Control+Z"} data-tip={`Undo · ${keys.undo}`} data-tip-side="bottom-start" disabled={!steps.past.length && !steps.draftBase && !steps.colourBase} onClick={() => step("undo")}><Undo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
-          <button type="button" className={styles.toolButton} data-icon aria-label="Redo" aria-keyshortcuts={apple ? "Shift+Meta+Z" : "Control+Shift+Z"} data-tip={`Redo · ${keys.redo}`} data-tip-side="bottom-start" disabled={!steps.future.length || steps.draftBase !== null || steps.colourBase !== null} onClick={() => step("redo")}><Redo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+          <button type="button" className={styles.toolButton} data-icon aria-label="Undo" aria-keyshortcuts={apple ? "Meta+Z" : "Control+Z"} data-tip={`Undo · ${keys.undo}`} data-tip-side="bottom-start" {...OWN_DISABLED_STATE} disabled={!steps.past.length && !steps.draftBase && !steps.colourBase} onClick={() => step("undo")}><Undo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+          <button type="button" className={styles.toolButton} data-icon aria-label="Redo" aria-keyshortcuts={apple ? "Shift+Meta+Z" : "Control+Shift+Z"} data-tip={`Redo · ${keys.redo}`} data-tip-side="bottom-start" {...OWN_DISABLED_STATE} disabled={!steps.future.length || steps.draftBase !== null || steps.colourBase !== null} onClick={() => step("redo")}><Redo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
         </div>
         <div className={styles.toolMiddle}>
           <button ref={frameTrigger} type="button" className={styles.toolButton} aria-haspopup="dialog" aria-expanded={frameOpen} aria-label={`Frame: ${frameName(design.frame)}`} onClick={openFrameMenu}>

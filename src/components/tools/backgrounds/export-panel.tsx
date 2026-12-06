@@ -8,7 +8,7 @@ import { loopSeconds } from "@/features/tools/backgrounds/export/clip";
 import { PLACEMENTS } from "@/features/tools/backgrounds/export/prompt";
 import { inAppBrowser, isAppleTouch } from "@/features/tools/backgrounds/export/deliver";
 import { durationText, imageSizes, videoResolutions } from "@/features/tools/backgrounds/export/sizes";
-import { chooseRadio, Group, Switcher } from "../picker";
+import { chooseRadio, OWN_DISABLED_STATE, Group, Switcher } from "../picker";
 import styles from "../tools.module.css";
 import type { CodeExporter } from "./use-code-export";
 import type { Exporter } from "./use-export";
@@ -198,11 +198,11 @@ export function ExportMore({ choice, exporter, code, onCopyLink, copyingLink = f
     <div className={styles.footRow}>
       {/* a pair has no single picture to copy; a clip has no second action */}
       {choice.kind === "image" && choice.layout === "one" ? (
-        <button type="button" className={styles.textButton} disabled={busy || exporter.blocked !== null} onClick={exporter.copy}>
+        <button type="button" className={styles.textButton} {...OWN_DISABLED_STATE} disabled={busy || exporter.blocked !== null} onClick={exporter.copy}>
           Copy image
         </button>
       ) : choice.kind === "code" || choice.kind === "prompt" ? (
-        <button type="button" className={styles.textButton} disabled={!code.ready || code.blocked !== null} onClick={code.more}>
+        <button type="button" className={styles.textButton} {...OWN_DISABLED_STATE} disabled={!code.ready || code.blocked !== null} onClick={code.more}>
           {code.second}
         </button>
       ) : (
@@ -287,6 +287,7 @@ export function ExportActions({ choice, exporter, code, onCopyLink, copyingLink 
       <button
         type="button"
         className={styles.primary}
+        {...OWN_DISABLED_STATE}
         disabled={(choice.kind === "video" && !exporter.clip) || (exportable ? exporter.blocked !== null : !code.ready || code.blocked !== null)}
         aria-describedby={summary && !saved ? "export-summary" : undefined}
         onClick={() => (exportable ? exporter.run() : code.copy())}

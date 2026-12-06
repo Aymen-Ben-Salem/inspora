@@ -1,3 +1,6 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import type { Credit } from "../credits";
 import { EFFECTS } from "../effects";
@@ -115,7 +118,7 @@ describe("React", () => {
 
   it("is a client component whose module carries the renderer", () => {
     expect(react.startsWith('// @ts-nocheck\n"use client";\n')).toBe(true);
-    expect(react).toContain("export default function MovingBackground({ className, style })");
+    expect(react).toContain("export default function MovingBackground({ className, style }: { className?: string; style?: CSSProperties })");
     expect(react).toContain("InsporaBackground.play(canvas.current, { design, shaders, follow: 1 })");
     expect(react).toContain("return () => background?.stop();");
     // a module is strict already: the bundle's directive is dropped
@@ -127,6 +130,27 @@ describe("React", () => {
     const comment = react.slice(react.indexOf("/*\n"), react.indexOf(" */\nimport"));
     expect(comment).not.toContain("*/");
   });
+
+  it("type-checks in an app that uses it as its comment says, under strict TypeScript", () => {
+    // two files that exist only here, beside this test so "react" resolves to the project's own types
+    const at = (name: string) => path.join(path.dirname(fileURLToPath(import.meta.url)), name);
+    const app = new Map([
+      [at("app-moving-background.tsx"), react],
+      [at("app-page.tsx"), 'import MovingBackground from "./app-moving-background";\nexport const plain = <MovingBackground />;\nexport const styled = <MovingBackground className="fill" style={{ opacity: 0.8 }} />;\n'],
+    ]);
+    const options: ts.CompilerOptions = { strict: true, noEmit: true, skipLibCheck: true, types: [], jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, target: ts.ScriptTarget.ES2022 };
+    const host = ts.createCompilerHost(options);
+    const { fileExists, readFile, getSourceFile } = host;
+    const own = (name: string) => app.get(path.normalize(name));
+    host.fileExists = (name) => own(name) !== undefined || fileExists.call(host, name);
+    host.readFile = (name) => own(name) ?? readFile.call(host, name);
+    host.getSourceFile = (name, version, ...rest) => {
+      const text = own(name);
+      return text === undefined ? getSourceFile.call(host, name, version, ...rest) : ts.createSourceFile(name, text, version);
+    };
+    const program = ts.createProgram([...app.keys()], options, host);
+    expect(ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, " "))).toEqual([]);
+  }, 60000);
 });
 
 describe("CSS", () => {

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { SiteNavbar } from "@/components/site-navbar";
-import { LiveCanvas } from "@/components/tools/backgrounds/live-canvas";
+import { LiveCover } from "@/components/tools/backgrounds/live-cover";
 import { anyone, toolsFor } from "@/features/tools/access";
 import { DEFAULT_PRESET, presetById, presetDesign } from "@/features/tools/backgrounds/presets";
 import { toolHref, type ToolSlug } from "@/features/tools/list";
@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 
 // What each tool's card shows.
 const covers: Record<ToolSlug, ReactNode> = {
-  backgrounds: <LiveCanvas design={{ ...presetDesign(presetById("cherry-soda") ?? DEFAULT_PRESET), speed: 0.5 }} playing className={styles.liveCanvas} />,
+  backgrounds: <LiveCover design={{ ...presetDesign(presetById("cherry-soda") ?? DEFAULT_PRESET), speed: 0.5 }} />,
 };
 
 // Lists the tools access.ts serves here: Preview has every tool and tags unfinished ones "In progress";

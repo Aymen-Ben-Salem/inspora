@@ -57,7 +57,9 @@ export type Action =
   | { type: "undo" }
   | { type: "redo" }
   /** Opens on a design (a link, the last draft) with no history behind it. */
-  | { type: "load"; design: Design };
+  | { type: "load"; design: Design }
+  /** Opens on the draft with the steps this tab kept around it, after a reload. */
+  | { type: "resume"; past: readonly Design[]; present: Design; future: readonly Design[] };
 
 /** How many steps undo keeps. */
 const LIMIT = 100;
@@ -152,6 +154,8 @@ export function historyReducer(state: History, action: Action): History {
     }
     case "load":
       return initialHistory(changed(action.design, {}));
+    case "resume":
+      return { past: action.past.slice(-LIMIT), present: changed(action.present, {}), future: action.future.slice(0, LIMIT), draftBase: null, colourBase: null };
   }
 }
 

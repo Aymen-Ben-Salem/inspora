@@ -64,6 +64,32 @@ export function readDraft(): Design | null {
 
 export const writeDraft = (design: Design) => write(DRAFT_KEY, JSON.stringify(keep(design)));
 
+// ---- this tab's steps: after a reload, undo and redo still reach what they did, around the draft ----
+
+const STEPS_KEY = "inspora.tools.backgrounds.steps";
+type Steps = { past: readonly Design[]; present: Design; future: readonly Design[] };
+type KeptSteps = { past: Kept[]; present: Kept; future: Kept[] };
+
+/** The steps this tab kept, when they lead to this design (the draft just opened); otherwise null. */
+export function readSteps(design: Design): Steps | null {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(STEPS_KEY) ?? "null") as KeptSteps | null;
+    if (!kept || !Array.isArray(kept.past) || !Array.isArray(kept.future) || kept.present?.code !== encodeDesign(design)) return null;
+    const designs = (list: Kept[]) => list.map(restore).filter((d): d is Design => d !== null);
+    return { past: designs(kept.past), present: design, future: designs(kept.future) };
+  } catch {
+    return null;
+  }
+}
+
+export function writeSteps(steps: Steps) {
+  try {
+    sessionStorage.setItem(STEPS_KEY, JSON.stringify({ past: steps.past.map(keep), present: keep(steps.present), future: steps.future.map(keep) }));
+  } catch {
+    // full or blocked: a reload starts with no steps behind it
+  }
+}
+
 // ---- the last tab of the rail ----
 
 const tabListeners = new Set<() => void>();

@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/site-navbar", () => ({ SiteNavbar: () => null }));
-vi.mock("@/components/tools/backgrounds/live-canvas", () => ({ LiveCanvas: () => null }));
+vi.mock("@/components/tools/backgrounds/live-cover", () => ({ LiveCover: () => null }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: { href: string; children: ReactNode }) => <a href={href} {...props}>{children}</a>,
 }));

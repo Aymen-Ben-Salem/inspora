@@ -5,6 +5,8 @@ import {
   MIN_COLOURS,
   addColour,
   coloursAllFrom,
+  hexList,
+  locksFor,
   removeColour,
   reverseColours,
   sameColourSet,
@@ -56,6 +58,22 @@ describe("swatches", () => {
     expect(toHex(" #F4E9DC ")).toBe("#f4e9dc");
     for (const bad of ["#12345", "#a9d6ffh", "red", "", "#1234567"]) expect(toHex(bad)).toBeNull();
     expect(setColour(swatches(FOLIO), 0, "nope").colours).toEqual(FOLIO);
+  });
+
+  it("reads a pasted list of 2 to 6 hex codes, skipping words but not a bad code", () => {
+    expect(hexList("#1A1A1C, f4e9dc; #abc\n0b5")).toEqual(["#1a1a1c", "#f4e9dc", "#aabbcc", "#00bb55"]);
+    expect(hexList("Palette: #1a1a1c and #f4e9dc")).toEqual(["#1a1a1c", "#f4e9dc"]);
+    expect(hexList("#1a1a1c")).toBeNull(); // one code is not a palette
+    expect(hexList("#111 #222 #333 #444 #555 #666 #777")).toBeNull(); // seven is too many
+    expect(hexList("#1a1a1c #f4e9d")).toBeNull(); // a code cut short
+    expect(hexList("#1a1a1c #f4e9dc 12px")).toBeNull(); // a word with a digit must be a code
+    expect(hexList("")).toBeNull();
+  });
+
+  it("keeps a lock only for a colour still in its place", () => {
+    const now = toggleLock(toggleLock(swatches(FOLIO), 0), 2);
+    expect(locksFor([FOLIO[0], "#000000", FOLIO[2]], now)).toEqual([true, false, true]);
+    expect(locksFor([FOLIO[2], FOLIO[0]], now)).toEqual([false, false]);
   });
 
   it("tells a light palette (Shuffle keeps it light) from the rest", () => {

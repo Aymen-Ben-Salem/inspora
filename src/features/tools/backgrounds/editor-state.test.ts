@@ -121,6 +121,17 @@ describe("history", () => {
     expect(state.present.origin.preset).toBeNull();
   });
 
+  it("resumes the steps a tab kept around its draft, with undo and redo working as before", () => {
+    let state = initialHistory();
+    for (const seed of [1, 2, 3]) state = historyReducer(state, { type: "edit", patch: { seed } });
+    state = historyReducer(state, { type: "undo" });
+    const resumed = historyReducer(initialHistory(), { type: "resume", past: state.past, present: state.present, future: state.future });
+    expect(resumed.present.seed).toBe(2);
+    expect(historyReducer(resumed, { type: "redo" }).present.seed).toBe(3);
+    expect(historyReducer(resumed, { type: "undo" }).present.seed).toBe(1);
+    expect(resumed.draftBase).toBeNull();
+  });
+
   it("keeps a hundred steps", () => {
     let state = initialHistory();
     for (let i = 0; i < 150; i++) state = historyReducer(state, { type: "edit", patch: { seed: i + 1 } });

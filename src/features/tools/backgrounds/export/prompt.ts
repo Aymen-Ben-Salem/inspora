@@ -1,6 +1,7 @@
 import { SITE_URL } from "@/lib/seo";
 import type { Credit } from "../credits";
 import { EFFECTS } from "../effects";
+import type { Frame } from "../frames";
 import { lookById } from "../looks";
 import { LOOP_SECONDS, type BackgroundDesign } from "../renderer/design";
 import { type CodeDesign, type CodeRuntime, designUrl, jsValue, needsGlyphFont, shadersSource, toolUrl } from "./code";
@@ -13,6 +14,9 @@ import { cssStill } from "./css-still";
 
 export const PLACEMENTS = ["Section", "Page", "Hero", "Card", "Sign-in"] as const;
 export type Placement = (typeof PLACEMENTS)[number];
+
+/** Where the prompt puts a design until another place is picked: a hero, card or sign-in frame's own; else a section. */
+export const placeForFrame = (frame: Frame): Placement => (frame === "hero" ? "Hero" : frame === "card" ? "Card" : frame === "signin" ? "Sign-in" : "Section");
 
 /** Where the background goes on the page, as the prompt's first line says it. */
 const WHERE: Record<Placement, string> = {

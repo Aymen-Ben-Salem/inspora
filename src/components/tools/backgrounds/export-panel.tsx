@@ -1,12 +1,14 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
 import { Copy, Download, Link2, Share, X } from "lucide-react";
 import type { Design } from "@/features/tools/backgrounds/editor-state";
 import { type ExportChoice, type ExportKind } from "@/features/tools/backgrounds/export/choice";
 import { loopSeconds } from "@/features/tools/backgrounds/export/clip";
 import { PLACEMENTS } from "@/features/tools/backgrounds/export/prompt";
+import { inAppBrowser, isAppleTouch } from "@/features/tools/backgrounds/export/deliver";
 import { durationText, imageSizes, videoResolutions } from "@/features/tools/backgrounds/export/sizes";
-import { Group, Switcher } from "../picker";
+import { chooseRadio, Group, Switcher } from "../picker";
 import styles from "../tools.module.css";
 import type { CodeExporter } from "./use-code-export";
 import type { Exporter } from "./use-export";
@@ -32,10 +34,11 @@ const PAIR_NOTE: Record<ExportChoice["layout"], string | null> = {
 };
 
 function Segmented<T extends string>({ label, value, options, onChange, bare }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void; bare?: boolean }) {
+  const at = Math.max(0, options.findIndex(([v]) => v === value));
   const buttons = (
-    <div className={styles.segmented} role="radiogroup" aria-label={label} data-count={options.length}>
-      {options.map(([v, text]) => (
-        <button key={v} type="button" role="radio" aria-checked={v === value} onClick={() => onChange(v)}>{text}</button>
+    <div className={styles.segmented} role="radiogroup" aria-label={label} data-count={options.length} onKeyDown={chooseRadio}>
+      {options.map(([v, text], i) => (
+        <button key={v} type="button" role="radio" aria-checked={v === value} tabIndex={i === at ? 0 : -1} onClick={() => onChange(v)}>{text}</button>
       ))}
     </div>
   );
@@ -58,6 +61,8 @@ const CODE_NOTE: Record<ExportChoice["code"], string> = {
 export function ExportKinds({ value, onChange }: { value: ExportKind; onChange: (kind: ExportKind) => void }) {
   return <Switcher id="export-kind" label="Export as" options={KINDS} value={value} onChange={onChange} />;
 }
+
+const unchanging = () => () => {};
 
 /** The choices for the chosen kind of export. */
 export function ExportOptions({
@@ -85,9 +90,11 @@ export function ExportOptions({
   const resolutions = videoResolutions(limits).map((r) => [String(r) as ExportChoice["resolution"], RESOLUTION_NAME[r]] as const);
   const resolution = resolutions.some(([r]) => r === choice.resolution) ? choice.resolution : resolutions[resolutions.length - 1][0];
   const loop = loopSeconds(design.speed);
+  const app = useSyncExternalStore(unchanging, inAppBrowser, () => null);
 
   return (
     <>
+      {app ? <p className={styles.note}>Saving often does nothing in {app}’s own browser. If no file comes, open this page in {isAppleTouch() ? "Safari" : "Chrome"} from the app’s menu.</p> : null}
       {choice.kind === "image" ? (
         <>
           <Group title="File">
@@ -96,9 +103,9 @@ export function ExportOptions({
             {PAIR_NOTE[choice.layout] ? <p className={styles.note}>{PAIR_NOTE[choice.layout]}</p> : null}
           </Group>
           <Group title="Size">
-            <div className={styles.sizeList} role="radiogroup" aria-label="Size">
+            <div className={styles.sizeList} role="radiogroup" aria-label="Size" onKeyDown={chooseRadio}>
               {image.sizes.map((size, i) => (
-                <button key={`${size.width}x${size.height}`} type="button" role="radio" aria-checked={i === image.index} onClick={() => set({ size: i })}>
+                <button key={`${size.width}x${size.height}`} type="button" role="radio" aria-checked={i === image.index} tabIndex={i === image.index ? 0 : -1} onClick={() => set({ size: i })}>
                   <span>{size.label}</span>
                   <span>{size.width} × {size.height}{choice.layout !== "one" ? " ×2" : ""}</span>
                 </button>

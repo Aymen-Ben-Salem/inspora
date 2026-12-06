@@ -182,6 +182,22 @@ export function Switcher<T extends string>({
   );
 }
 
+/**
+ * A radio group's keys: the arrows move to the previous or next radio and choose it, round the ends, and Home and
+ * End go to the first and last. The group is one Tab stop: give its checked radio tabIndex 0 and the rest -1.
+ */
+export function chooseRadio(event: KeyboardEvent<HTMLElement>) {
+  const radios = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
+  const index = radios.indexOf(document.activeElement as HTMLElement);
+  if (index < 0) return;
+  const to = { ArrowRight: index + 1, ArrowDown: index + 1, ArrowLeft: index - 1, ArrowUp: index - 1, Home: 0, End: radios.length - 1 }[event.key];
+  if (to === undefined) return;
+  event.preventDefault();
+  const next = radios[(to + radios.length) % radios.length];
+  next.focus();
+  if (next.getAttribute("aria-checked") !== "true") next.click();
+}
+
 /** Arrow keys move between options in a wrapping grid: left/right by one, up/down to the nearest option in the next row. */
 function moveFocus(event: KeyboardEvent<HTMLElement>) {
   const options = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]:not([hidden])')];

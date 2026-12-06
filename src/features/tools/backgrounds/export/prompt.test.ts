@@ -3,7 +3,7 @@ import type { Credit } from "../credits";
 import { LOOKS } from "../looks";
 import { lookDesign } from "../renderer/look-design";
 import type { BackgroundDesign } from "../renderer/design";
-import { PLACEMENTS, PLACEMENT_RULES, type PromptParts, effectWords, markdownText, promptFile, promptText } from "./prompt";
+import { PLACEMENTS, PLACEMENT_RULES, type PromptParts, effectWords, markdownText, placeForFrame, promptFile, promptText } from "./prompt";
 
 const raul: Credit = { kind: "After", post: "shader-dial", title: "Shader Dial", creator: { name: "Raul", username: "raul_dronca" }, href: "/posts/shader-dial" };
 const design: BackgroundDesign = {
@@ -98,5 +98,14 @@ describe("the .md file", () => {
     // escaped, it shows as text: "\<img"
     expect(md).not.toMatch(/(^|[^\\])<img/);
     expect(markdownText("a_b [c] <d>")).toBe("a\\_b \\[c\\] \\<d\\>");
+  });
+});
+
+describe("where the prompt puts a design", () => {
+  it("follows the frame: a hero, card or sign-in frame is that place, anything else a section", () => {
+    expect(placeForFrame("hero")).toBe("Hero");
+    expect(placeForFrame("card")).toBe("Card");
+    expect(placeForFrame("signin")).toBe("Sign-in");
+    for (const frame of ["fill", "16:9", "9:16", "phone", "xhead", "desktop", "1600:900"] as const) expect(placeForFrame(frame)).toBe("Section");
   });
 });

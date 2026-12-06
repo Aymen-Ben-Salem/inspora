@@ -23,6 +23,24 @@ export function toHex(value: string): string | null {
 }
 
 /**
+ * A list of hex codes as typed or pasted (from a palette site, a design file): codes split by spaces, commas,
+ * semicolons or new lines, each with or without # and in 3 or 6 digits. Words around them are skipped, but a word
+ * with a digit or # in it must be a code. Null unless it comes to 2 to 6 codes.
+ */
+export function hexList(text: string): string[] | null {
+  const colours: string[] = [];
+  for (const word of text.split(/[\s,;]+/).filter(Boolean)) {
+    const hex = toHex(word);
+    if (hex && /^#?[0-9a-f]{3}([0-9a-f]{3})?$/i.test(word)) colours.push(hex);
+    else if (/[\d#]/.test(word)) return null;
+  }
+  return colours.length >= MIN_COLOURS && colours.length <= MAX_COLOURS ? colours : null;
+}
+
+/** Locks kept for the colours still in their place; a new colour comes unlocked. */
+export const locksFor = (next: readonly string[], { colours, locks }: Swatches): boolean[] => next.map((c, i) => colours[i] === c && locks[i]);
+
+/**
  * One more colour after the last: a step lighter (darker after a light one) and a little less colourful, so it
  * belongs to the palette and stays inside sRGB. Nothing changes at six.
  */

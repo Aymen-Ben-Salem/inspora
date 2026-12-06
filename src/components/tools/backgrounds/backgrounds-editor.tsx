@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { Route } from "next";
 import {
   type CSSProperties,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -27,8 +28,10 @@ import {
   Dices,
   Download,
   Ellipsis,
+  Eraser,
   FlipHorizontal2,
   FlipVertical2,
+  Hash,
   ImagePlay,
   ImageUp,
   LayoutGrid,
@@ -57,7 +60,7 @@ import {
 } from "lucide-react";
 import { ARCHIVE_PALETTES, type ArchivePalette } from "@/features/tools/backgrounds/color/archive-palettes";
 import { ImagePaletteError, paletteFromImage } from "@/features/tools/backgrounds/color/image-palette";
-import { MAX_COLOURS, MIN_COLOURS, type Swatches as SwatchSet, addColour, removeColour, reverseColours, sameColourSet, setColour, toggleLock } from "@/features/tools/backgrounds/color/palette";
+import { MAX_COLOURS, MIN_COLOURS, type Swatches as SwatchSet, addColour, hexList, locksFor, removeColour, reverseColours, sameColourSet, setColour, toggleLock } from "@/features/tools/backgrounds/color/palette";
 import { codeFromHash, decodeDesign, encodeDesign } from "@/features/tools/backgrounds/code/link";
 import { type Credit, creditLine as lineOf, designCredits } from "@/features/tools/backgrounds/credits";
 import {
@@ -81,12 +84,13 @@ import { sharePreview } from "@/features/tools/backgrounds/export/share-preview"
 import { TAU, type BackgroundDesign, type StillView, lookDesign, queueStill } from "@/features/tools/backgrounds/renderer";
 import { createShareLink } from "@/features/tools/shares/actions";
 import type { ShareFailure } from "@/features/tools/shares/service";
-import { Group, Option, OptionGroup, Picker, Switcher, usePhone, useWide } from "../picker";
+import { chooseRadio, Group, Option, OptionGroup, Picker, Switcher, usePhone, useWide } from "../picker";
 import { useToolsAccount } from "../tools-account";
 import { useTouchSlider } from "../touch-slider";
 import { ColourPicker } from "./colour-picker";
 import { CroppedMedia } from "./cropped-media";
-import { holdSaveForSignIn, readDraft, takeHeldSave, useBrowserSaves, useFollowPointer, useLastTab, writeDraft, writeTab } from "./editor-storage";
+import { holdSaveForSignIn, readDraft, readSteps, takeHeldSave, useBrowserSaves, useFollowPointer, useLastTab, writeDraft, writeSteps, writeTab } from "./editor-storage";
+import { type Placement as PromptPlace, placeForFrame } from "@/features/tools/backgrounds/export/prompt";
 import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportKinds, ExportMore, ExportOptions } from "./export-panel";
 import { cssStill } from "./live-canvas";
 import { Stage, type StageHandle } from "./stage";
@@ -435,13 +439,27 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   const [fullscreen, setFullscreen] = useState(false);
   const [idle, setIdle] = useState(false); // full screen: the controls and pointer hide when the mouse rests
   const [trial, setTrial] = useState<Trial | null>(null);
-  const [exportChoice, setExportChoice] = useState<ExportChoice>(EXPORT_DEFAULT);
+  const [exportPicked, setExportPicked] = useState<ExportChoice>(EXPORT_DEFAULT);
+  // The prompt's place follows the frame (a hero, card or sign-in frame's own, else a section) until another is
+  // picked; the pick holds while the frame stays.
+  const [placePicked, setPlacePicked] = useState<{ where: PromptPlace; frame: Frame } | null>(null);
+  const exportChoice = useMemo(
+    () => ({ ...exportPicked, where: placePicked?.frame === design.frame ? placePicked.where : placeForFrame(design.frame) }),
+    [exportPicked, placePicked, design.frame],
+  );
+  const setExportChoice = (next: ExportChoice) => {
+    if (next.where !== exportChoice.where) setPlacePicked({ where: next.where, frame: design.frame });
+    setExportPicked(next);
+  };
   const stageHandle = useRef<StageHandle>(null);
   // The stage's shape on screen: what a Fill export comes out at.
   const [stageRatio, setStageRatio] = useState(16 / 9);
   const [presetsView, setPresetsView] = useState<"inspora" | "saved">("inspora");
   const [viewOriginal, setViewOriginal] = useState(false);
   const [activeColour, setActiveColour] = useState<number | null>(null);
+  // The colours as hex codes, to type or paste a palette: shown or not, and the words typed while it has the focus.
+  const [hexOpen, setHexOpen] = useState(false);
+  const [hexTyped, setHexTyped] = useState<string | null>(null);
   const [openEffect, setOpenEffect] = useState<string | null>(null);
   const [followPointer, setFollowPointer] = useFollowPointer();
   // After a shape is picked, its own colours are offered while yours differ (a preset or palette ends the offer).
@@ -558,15 +576,27 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   // The first showing: a short link's design is on the stage already (the address drops it once the design changes);
   // an unknown or taken-down short link opens Folio, with a message; else a link's #code, or else the draft.
   const openFirst = useEffectEvent((code: string | null) => {
+    // Someone's link, opened from outside the site (not a reload): the design is theirs to start from.
+    const welcome = () => {
+      const visit = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+      if (visit?.type !== "reload" && !document.referrer.startsWith(window.location.origin)) say("Shared with you. Make it yours.");
+    };
     const shared = sharedDesign(share);
-    if (shared) link.current = { code: encodeDesign(shared), seen: false };
-    else if (share === "missing") {
+    if (shared) {
+      link.current = { code: encodeDesign(shared), seen: false };
+      welcome();
+    } else if (share === "missing") {
       clearAddressDesign();
       say("That link’s design isn’t available any more, so Folio is open instead.");
-    } else if (code) applyLink(code, true);
-    else {
+    } else if (code) {
+      applyLink(code, true);
+      if (link.current) welcome();
+    } else {
+      // the draft, with the steps around it when this tab was reloaded
       const draft = readDraft();
-      if (draft) dispatch({ type: "load", design: draft });
+      const kept = draft && readSteps(draft);
+      if (kept) dispatch({ type: "resume", ...kept });
+      else if (draft) dispatch({ type: "load", design: draft });
     }
   });
   useEffect(() => {
@@ -588,7 +618,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
-  // The address drops the link's code once the design, having been the link's, changes; the draft follows the design.
+  // The address drops the link's code once the design, having been the link's, changes.
   useEffect(() => {
     if (!opened.current) return;
     const shown = link.current;
@@ -601,9 +631,31 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
         clearAddressDesign();
       }
     }
-    const t = setTimeout(() => writeDraft(design), 300);
-    return () => clearTimeout(t);
   }, [design]);
+  // The draft and this tab's steps follow the history a moment after it settles, and at once when the page goes
+  // (closed, reloaded, hidden or left), so the last edit is never lost.
+  const unwritten = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!opened.current) return;
+    unwritten.current = () => {
+      unwritten.current = null;
+      writeDraft(steps.present);
+      writeSteps(steps);
+    };
+    const t = setTimeout(() => unwritten.current?.(), 300);
+    return () => clearTimeout(t);
+  }, [steps]);
+  useEffect(() => {
+    const flush = () => unwritten.current?.();
+    const onVisibility = () => document.visibilityState === "hidden" && flush();
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+      flush();
+    };
+  }, []);
 
   // Save keeps the design under the presets sidebar's "Saved" tab; the bookmark fills while what's on the stage is
   // saved, and pressing it then takes it out again (with Undo), as saving a post does on Inspora.
@@ -750,45 +802,6 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     setActiveColour(null);
   }, [design, edit]);
 
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.defaultPrevented) return;
-      const target = event.target as HTMLElement;
-      const mod = event.metaKey || event.ctrlKey;
-      const key = event.key.toLowerCase();
-      // Saving works from anywhere on the page, so the browser's "Save page" never opens.
-      if (mod && !event.shiftKey && !event.altKey && key === "s") {
-        event.preventDefault();
-        saveDesign();
-        return;
-      }
-      if (target.closest("input:not([type=range]), textarea, [contenteditable=true]")) return;
-      if (mod && key === "z") {
-        event.preventDefault();
-        step(event.shiftKey ? "redo" : "undo");
-      } else if (mod && key === "y") {
-        event.preventDefault();
-        step("redo");
-      } else if (!mod && !event.altKey) {
-        if (key === "r") shuffle();
-        else if (key === "/" && searchRef.current?.offsetParent) {
-          // "/" jumps to the presets search, while it's on screen.
-          event.preventDefault();
-          searchRef.current.focus();
-        } else if (key === "f" && canGoFullscreen()) {
-          event.preventDefault();
-          toggleFullscreen();
-        } else if (key === " " && (target === document.body || target.closest("[data-stage]"))) {
-          // Space plays and pauses when nothing else has the focus (on a button or a tile, Space presses it).
-          event.preventDefault();
-          togglePlay();
-        }
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [shuffle, saveDesign, step, toggleFullscreen, togglePlay]);
-
   // The works credited come from the catalog: a preset or palette whose work isn't public isn't offered.
   const presetGroupsAll = useMemo(() => presetGroupsFor(works), [works]);
   const presetCount = presetGroupsAll.reduce((n, g) => n + g.items.length, 0);
@@ -858,6 +871,19 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     setActiveColour(null);
     setOfferFor(null);
   }, [edit]);
+  // A picture's colours (From image, or an image dropped on the stage), read here: the picture is never uploaded.
+  const coloursFromImage = useCallback(async (file: File) => {
+    try {
+      const colours = await paletteFromImage(file);
+      edit({ colours, locks: colours.map(() => false) });
+      setActiveColour(null);
+      say("Colours taken from your image. It never left this device.");
+    } catch (error) {
+      say(error instanceof ImagePaletteError ? IMAGE_TROUBLE[error.reason] : IMAGE_TROUBLE.unreadable);
+    }
+  }, [edit, say]);
+  const [dropping, setDropping] = useState(false);
+  const dragsFiles = (event: ReactDragEvent) => event.dataTransfer.types.includes("Files");
   // A palette from an Inspora work replaces the colours (and their locks); its work is credited while they stay.
   const applyPalette = useCallback((palette: ArchivePalette) => {
     edit(palettePatch(palette, latest.current));
@@ -951,6 +977,56 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     });
   }, [presetGroupsAll, query, chosenPreset]);
   const found = presetGroups.reduce((n, g) => n + g.shown.length, 0);
+  // While nothing has the focus, ← and → step through the presets as listed (those a search shows), round the ends.
+  const stepPreset = useEffectEvent((forward: boolean) => {
+    const order = presetGroups.flatMap((group) => group.shown.map((item) => item.slug));
+    if (!order.length) return;
+    const at = order.indexOf(latest.current.origin.preset ?? "");
+    choosePreset(order[at < 0 ? (forward ? 0 : order.length - 1) : (at + (forward ? 1 : -1) + order.length) % order.length]);
+  });
+
+  // The editor's keys (the toolbar's shortcuts, the presets' arrows, play and pause).
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented) return;
+      const target = event.target as HTMLElement;
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+      // Saving works from anywhere on the page, so the browser's "Save page" never opens.
+      if (mod && !event.shiftKey && !event.altKey && key === "s") {
+        event.preventDefault();
+        saveDesign();
+        return;
+      }
+      if (target.closest("input:not([type=range]), textarea, [contenteditable=true]")) return;
+      if (mod && key === "z") {
+        event.preventDefault();
+        step(event.shiftKey ? "redo" : "undo");
+      } else if (mod && key === "y") {
+        event.preventDefault();
+        step("redo");
+      } else if (!mod && !event.altKey) {
+        if (key === "r") shuffle();
+        else if (key === "/" && searchRef.current?.offsetParent) {
+          // "/" jumps to the presets search, while it's on screen.
+          event.preventDefault();
+          searchRef.current.focus();
+        } else if (key === "f" && canGoFullscreen()) {
+          event.preventDefault();
+          toggleFullscreen();
+        } else if ((key === "arrowright" || key === "arrowleft") && target === document.body) {
+          event.preventDefault();
+          stepPreset(key === "arrowright");
+        } else if (key === " " && (target === document.body || target.closest("[data-stage]"))) {
+          // Space plays and pauses when nothing else has the focus (on a button or a tile, Space presses it).
+          event.preventDefault();
+          togglePlay();
+        }
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [shuffle, saveDesign, step, toggleFullscreen, togglePlay]);
   const savedShown = searching ? saved.filter((p) => words.every((w) => fold(`${p.name} ${shapeName(p.design.look)}`).includes(w))) : saved;
   const noMatch = useCallback((what: string) => (
     <div className={styles.empty}>
@@ -1318,34 +1394,72 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
             <button type="button" className={styles.textButton} onClick={(e) => { turnIcon(e, 180); shuffle(); }}><Shuffle size={14} aria-hidden="true" />Shuffle <kbd>R</kbd></button>
             <button type="button" className={styles.textButton} onClick={() => editSwatches(reverseColours(swatchSet))}><ArrowLeftRight size={14} aria-hidden="true" />Reverse</button>
             <button type="button" className={styles.textButton} onClick={() => imageInput.current?.click()}><ImageUp size={14} aria-hidden="true" />From image</button>
+            <button type="button" className={styles.textButton} aria-expanded={hexOpen} aria-controls="hex-list" onClick={() => setHexOpen(!hexOpen)}><Hash size={14} aria-hidden="true" />Hex codes</button>
             <input
               ref={imageInput}
               type="file"
               accept="image/*"
               hidden
-              onChange={async (event) => {
+              onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = "";
-                if (!file) return;
-                // Read here, on this device: the picture is never uploaded.
-                try {
-                  const colours = await paletteFromImage(file);
-                  edit({ colours, locks: colours.map(() => false) });
-                  setActiveColour(null);
-                  say("Colours taken from your image. It never left this device.");
-                } catch (error) {
-                  say(error instanceof ImagePaletteError ? IMAGE_TROUBLE[error.reason] : IMAGE_TROUBLE.unreadable);
-                }
+                if (file) void coloursFromImage(file);
               }}
             />
           </div>
+          {hexOpen ? (
+            // Typed or pasted codes apply as they become a list of 2 to 6, and land as one step when the field is left.
+            <label className={styles.hexList}>
+              <span className={styles.srOnly}>The colours as hex codes</span>
+              <textarea
+                id="hex-list"
+                className={styles.hexField}
+                rows={2}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoComplete="off"
+                value={hexTyped ?? design.colours.join(" ")}
+                aria-invalid={(hexTyped !== null && !hexList(hexTyped)) || undefined}
+                aria-describedby="hex-list-hint"
+                onFocus={() => setHexTyped(design.colours.join(" "))}
+                onChange={(event) => {
+                  setHexTyped(event.target.value);
+                  const colours = hexList(event.target.value);
+                  if (colours && colours.join(" ") !== design.colours.join(" ")) {
+                    setActiveColour(null);
+                    edit({ colours, locks: locksFor(colours, swatchSet) }, true);
+                  }
+                }}
+                onBlur={() => {
+                  setHexTyped(null);
+                  commit();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+              <small id="hex-list-hint">2 to 6 codes, like #1A1A1C, #F4E9DC</small>
+            </label>
+          ) : null}
         </Group>
         {paletteTiles}
       </>
     ),
     effects: () => (
       <>
-        <Group title="Your effects">
+        <Group
+          title="Your effects"
+          action={
+            design.effects.length ? (
+              <button type="button" className={styles.headAction} aria-label="Clear: take every effect off" onClick={() => { edit({ effects: [] }); setOpenEffect(null); }}>
+                <Eraser size={14} aria-hidden="true" />Clear
+              </button>
+            ) : undefined
+          }
+        >
           {design.effects.length ? (
             <ol className={styles.effectList} aria-label="Effects, in the order they apply">
               {design.effects.map((stacked) => {
@@ -1369,9 +1483,9 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
                         {effect.modes.map((mode, m) => (
                           <div key={mode.label} className={styles.field}>
                             <span className={styles.fieldLabel}>{mode.label}</span>
-                            <div className={styles.segmented} role="radiogroup" aria-label={mode.label} data-count={mode.options.length}>
+                            <div className={styles.segmented} role="radiogroup" aria-label={mode.label} data-count={mode.options.length} onKeyDown={chooseRadio}>
                               {mode.options.map((option, o) => (
-                                <button key={option} type="button" role="radio" aria-checked={stacked.modes[m] === o} onClick={() => setEffect(stacked.id, { modes: stacked.modes.map((v, k) => (k === m ? o : v)) })}>{option}</button>
+                                <button key={option} type="button" role="radio" aria-checked={stacked.modes[m] === o} tabIndex={stacked.modes[m] === o ? 0 : -1} onClick={() => setEffect(stacked.id, { modes: stacked.modes.map((v, k) => (k === m ? o : v)) })}>{option}</button>
                               ))}
                             </div>
                           </div>
@@ -1420,7 +1534,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   const keys = apple ? { undo: "⌘Z", redo: "⇧⌘Z", save: "⌘S" } : { undo: "Ctrl+Z", redo: "Ctrl+Shift+Z", save: "Ctrl+S" };
 
   return (
-    <div
+    <main
       className={styles.editor}
       data-phone={phone || undefined}
       data-wide={wide || undefined}
@@ -1528,7 +1642,28 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
       </div>
 
       <div className={styles.work}>
-        <div ref={stageRef} className={styles.stageWrap} data-idle={(fullscreen && idle) || undefined} onPointerMove={fullscreen ? wake : undefined}>
+        <div
+          ref={stageRef}
+          className={styles.stageWrap}
+          data-idle={(fullscreen && idle) || undefined}
+          onPointerMove={fullscreen ? wake : undefined}
+          onDragOver={(event) => {
+            if (!dragsFiles(event) || fullscreen) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "copy";
+            setDropping(true);
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false);
+          }}
+          onDrop={(event) => {
+            if (!dragsFiles(event)) return;
+            event.preventDefault();
+            setDropping(false);
+            const file = event.dataTransfer.files[0];
+            if (file) void coloursFromImage(file);
+          }}
+        >
           <Stage
             design={trial?.design ?? design}
             playing={playing && !viewOriginal && !exporter.busy}
@@ -1540,6 +1675,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
             controls={stageHandle}
             onShape={setStageRatio}
           />
+          {dropping ? <p className={styles.dropHint} aria-hidden="true">Drop an image to use its colours</p> : null}
           {trial && !fullscreen ? (
             <p className={styles.trying} aria-hidden="true">Trying <b>{trial.name}</b><span>Click to keep it</span></p>
           ) : null}
@@ -1624,9 +1760,14 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
             aria-expanded={phone ? undefined : section === id && panelShown}
             aria-controls="edit-panel"
             tabIndex={section === id ? 0 : -1}
+            aria-label={id === "effects" && design.effects.length ? `${label}: ${design.effects.length}` : undefined}
             onClick={() => chooseSection(id)}
           >
-            <span className={styles.railIcon}><Icon size={18} strokeWidth={1.75} aria-hidden="true" /></span>
+            <span className={styles.railIcon}>
+              <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+              {/* How many effects the stack holds; keyed by the number, so a new one pops in. */}
+              {id === "effects" && design.effects.length ? <span key={design.effects.length} className={styles.railCount} aria-hidden="true">{design.effects.length}</span> : null}
+            </span>
             <span>{label}</span>
           </button>
         ))}
@@ -1666,6 +1807,6 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
         <span aria-hidden="true">{toast?.text}</span>
         {toast?.undo ? <button type="button" onClick={toast.undo}>Undo</button> : null}
       </div>
-    </div>
+    </main>
   );
 }

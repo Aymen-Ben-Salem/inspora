@@ -9,6 +9,25 @@ export function isAppleTouch(): boolean {
   return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
 
+/** The app whose own browser this is (Instagram, TikTok…), where saving a file often does nothing; null elsewhere. */
+export function inAppBrowser(): string | null {
+  if (typeof navigator === "undefined") return null;
+  const apps: [RegExp, string][] = [
+    [/Instagram/, "Instagram"],
+    [/FB_IAB\/MESSENGER|Messenger/, "Messenger"],
+    [/FBAN|FBAV|FB_IAB/, "Facebook"],
+    [/Barcelona/, "Threads"],
+    [/LinkedInApp/, "LinkedIn"],
+    [/musical_ly|BytedanceWebview|TikTok/, "TikTok"],
+    [/Snapchat/, "Snapchat"],
+    [/Pinterest/, "Pinterest"],
+    [/\bLine\//, "LINE"],
+    [/MicroMessenger/, "WeChat"],
+    [/Twitter/, "X"],
+  ];
+  return apps.find(([pattern]) => pattern.test(navigator.userAgent))?.[1] ?? null;
+}
+
 /** Whether these files go to the share sheet here rather than downloading. */
 export function sharesFiles(files: File[]): boolean {
   return isAppleTouch() && typeof navigator.canShare === "function" && navigator.canShare({ files });

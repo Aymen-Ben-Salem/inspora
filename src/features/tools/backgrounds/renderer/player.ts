@@ -1,5 +1,4 @@
-import { changesEveryFrame } from "../effects";
-import { LOOKS } from "../looks";
+import type { Catalog } from "./catalog";
 import { LOOP_SECONDS, TAU, type BackgroundDesign, type DrawResult } from "./design";
 import { BackgroundRenderer } from "./renderer";
 import { FramePacer, ResolutionGovernor, backingSize, dprCap } from "./pacing";
@@ -16,6 +15,8 @@ import { FramePacer, ResolutionGovernor, backingSize, dprCap } from "./pacing";
 export type PlayerStatus = "waiting" | "drawing" | "failed" | "lost";
 
 export type PlayerOptions = {
+  /** The looks and effects it can draw (see catalog.ts); read when the canvas gets its player. */
+  catalog: Catalog;
   /** Called when what the canvas shows changes: linking, drawing, a shader that failed, a lost context. */
   onStatus?: (status: PlayerStatus) => void;
   /** Most pixels to draw, whatever the box: 4.2 MP by default. */
@@ -26,6 +27,10 @@ export type PlayerOptions = {
   respectReducedMotion?: boolean;
   /** Link every other look in idle time, so switching later draws at once (the editor). */
   warmOtherLooks?: boolean;
+  /** The sharpest it draws, in device pixels per CSS pixel: never above the usual cap (2, or 1.5 on touch). */
+  maxDpr?: number;
+  /** Where the ASCII effect's font is, when not the site's own copy (exported code embeds it). */
+  glyphFontUrl?: string;
 };
 
 /**
@@ -63,7 +68,7 @@ export class BackgroundPlayer {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: BackgroundRenderer;
   private design: BackgroundDesign;
-  private options: PlayerOptions = {};
+  private options: Omit<PlayerOptions, "catalog"> = {};
   private active = false;
   private raf = 0;
   private last = 0;
@@ -105,14 +110,14 @@ export class BackgroundPlayer {
    * Starts playing `design` on the canvas, or picks up the canvas's player where it stopped. Null when the
    * browser can't draw WebGL2: show the CSS fallback instead.
    */
-  static attach(canvas: HTMLCanvasElement, design: BackgroundDesign, options: PlayerOptions = {}): BackgroundPlayer | null {
+  static attach(canvas: HTMLCanvasElement, design: BackgroundDesign, options: PlayerOptions): BackgroundPlayer | null {
     let player = players.get(canvas);
     if (!player) {
-      const renderer = BackgroundRenderer.create(canvas);
+      const renderer = BackgroundRenderer.create(canvas, { catalog: options.catalog, glyphFontUrl: options.glyphFontUrl });
       if (!renderer) return null;
       player = new BackgroundPlayer(canvas, renderer, design);
       players.set(canvas, player);
-      if (options.warmOtherLooks) renderer.warm(LOOKS.filter((look) => look.id !== design.look));
+      if (options.warmOtherLooks) renderer.warm(renderer.catalog.looks.filter((look) => look.id !== design.look));
     }
     player.start(design, options);
     return player;
@@ -315,7 +320,7 @@ export class BackgroundPlayer {
    * centre is still easing toward the pointer.
    */
   private moving() {
-    return this.playing && (this.design.speed > 0 || this.settling || changesEveryFrame(this.design.effects));
+    return this.playing && (this.design.speed > 0 || this.settling || this.renderer.changesEveryFrame(this.design.effects));
   }
 
   private schedule() {
@@ -339,7 +344,7 @@ export class BackgroundPlayer {
     this.frameCounter = (this.frameCounter + 1) % 100_000; // grain seeds stay precise in float32
     const [width, height] = backingSize(this.css, {
       dpr: window.devicePixelRatio || 1,
-      cap: dprCap(this.touch),
+      cap: Math.min(dprCap(this.touch), this.options.maxDpr ?? Infinity),
       scale: this.governor.scale,
       maxPixels: this.options.maxPixels ?? 4_200_000,
       devicePixels: this.devicePixels,

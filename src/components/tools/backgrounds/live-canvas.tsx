@@ -2,7 +2,8 @@
 
 import type { CSSProperties, Ref } from "react";
 import { useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
-import { BackgroundPlayer, supportsWebGL2, type BackgroundDesign, type FollowSettings, type PlayerStats, type PlayerStatus } from "@/features/tools/backgrounds/renderer";
+import { cssStill as designStill } from "@/features/tools/backgrounds/export/css-still";
+import { BackgroundPlayer, SITE_CATALOG, supportsWebGL2, type BackgroundDesign, type FollowSettings, type PlayerStats, type PlayerStatus } from "@/features/tools/backgrounds/renderer";
 
 /** A still of the palette in plain CSS: shown behind the canvas while it links, and instead of it without WebGL2. */
 export function cssStill(colours: readonly string[]): CSSProperties {
@@ -111,7 +112,7 @@ export function LiveCanvas({
       setStatus(next);
       if (next === "lost") lostTimer = setTimeout(() => setGeneration((g) => g + 1), LOST_FOR_GOOD_MS);
     };
-    const attached = BackgroundPlayer.attach(node, latest.current.design, { onStatus, warmOtherLooks });
+    const attached = BackgroundPlayer.attach(node, latest.current.design, { catalog: SITE_CATALOG, onStatus, warmOtherLooks });
     if (!attached) {
       onStatus("failed"); // no context for this canvas (the browser's limit, or a GPU it won't use)
       return;
@@ -167,10 +168,11 @@ export function LiveCanvas({
 
   const fallback = !webgl || status === "failed";
   return (
-    <div className={className} style={cssStill(design.colours)} data-status={fallback ? "fallback" : status}>
+    // the design's own CSS still (the one its exported code shows), behind the canvas and instead of it
+    <div className={className} style={{ background: designStill(design) }} data-status={fallback ? "fallback" : status}>
       {fallback ? (
         <p role="status" style={FALLBACK_NOTE}>
-          {webgl ? "This background couldn’t be drawn here, so you see a still of its colours." : "This browser can’t draw live backgrounds, so you see a still of the colours."}
+          {webgl ? "This background couldn’t be drawn here, so you see a still of it in CSS." : "This browser can’t draw live backgrounds, so you see a still of the design in CSS."}
         </p>
       ) : (
         <>

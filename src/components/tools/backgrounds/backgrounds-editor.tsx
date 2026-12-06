@@ -76,7 +76,7 @@ import { type Frame, MAX_RATIO, MAX_SIDE, MIN_SIDE, PLACEMENTS, RATIO_FRAMES, cu
 import { LOOKS, lookById } from "@/features/tools/backgrounds/looks";
 import { LISTED_HOUSE_PRESETS, WORK_PRESETS, designKey, presetById, presetDesign, sameAsPreset, workPreset } from "@/features/tools/backgrounds/presets";
 import { type Works, workHref } from "@/features/tools/backgrounds/presets/catalog-work";
-import { type BackgroundDesign, type StillView, lookDesign, queueStill } from "@/features/tools/backgrounds/renderer";
+import { TAU, type BackgroundDesign, type StillView, lookDesign, queueStill } from "@/features/tools/backgrounds/renderer";
 import { Group, Option, OptionGroup, Picker, Switcher, usePhone, useWide } from "../picker";
 import { useTouchSlider } from "../touch-slider";
 import { ColourPicker } from "./colour-picker";
@@ -85,6 +85,7 @@ import { type SavedPreset, readDraft, readSaved, useFollowPointer, useLastTab, u
 import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportKinds, ExportMore, ExportOptions } from "./export-panel";
 import { cssStill } from "./live-canvas";
 import { Stage, type StageHandle } from "./stage";
+import { useCodeExport } from "./use-code-export";
 import { useExport } from "./use-export";
 import styles from "../tools.module.css";
 
@@ -463,7 +464,6 @@ export function BackgroundsEditor({ works }: { works: Works }) {
     setToastShown(true);
   }, []);
   const say = useCallback((text: string) => showToast({ text }), [showToast]);
-  const notYet = useCallback((what: string) => say(`${what} isn’t built yet: it comes with the code and prompt exports.`), [say]);
   const closeFrame = useCallback(() => setFrameOpen(false), []);
   const closeShape = useCallback(() => {
     setShapeOpen(false);
@@ -682,6 +682,18 @@ export function BackgroundsEditor({ works }: { works: Works }) {
   const creditLine = lineOf(credits);
   const stagePhase = useCallback(() => stageHandle.current?.phase() ?? 0, []);
   const exporter = useExport({ design, choice: exportChoice, credits, open: section === "export", phase: stagePhase, stageRatio, say });
+  // Code and prompts start where the stage is paused (what a still embed and a reduced-motion visitor see); while
+  // it plays, at the loop's start.
+  const codeStart = useCallback(() => (playing ? 0 : stagePhase() / TAU), [playing, stagePhase]);
+  const codeExporter = useCodeExport({
+    design,
+    credits,
+    choice: exportChoice,
+    open: section === "export" && (exportChoice.kind === "code" || exportChoice.kind === "prompt"),
+    start: codeStart,
+    follow: followPointer ? 1 : 0,
+    say,
+  });
   // "View original" while the design is still after a work: its clip or picture, zoomed to the matched crop.
   const after = workPreset(design.origin.preset);
   const originalCredit = after && credits.find((c) => c.post === after.post && (c.kind === "After" || c.kind === "Started from"));
@@ -1211,9 +1223,9 @@ export function BackgroundsEditor({ works }: { works: Works }) {
     ),
     export: () => (
       <>
-        <ExportOptions design={design} credits={creditLine} choice={exportChoice} onChange={setExportChoice} exporter={exporter} stageRatio={stageRatio} />
+        <ExportOptions design={design} credits={creditLine} choice={exportChoice} onChange={setExportChoice} exporter={exporter} code={codeExporter} follow={followPointer} stageRatio={stageRatio} />
         {/* Phones pin only the main action, so the short panel keeps room for the choices; the rest follow them. */}
-        {phone ? <ExportMore choice={exportChoice} exporter={exporter} onInert={notYet} onCopyLink={copyLink} /> : null}
+        {phone ? <ExportMore choice={exportChoice} exporter={exporter} code={codeExporter} onCopyLink={copyLink} /> : null}
       </>
     ),
   };
@@ -1476,7 +1488,7 @@ export function BackgroundsEditor({ works }: { works: Works }) {
             <div key={section} className={styles.sectionBody}>{body[section]()}</div>
           )}
         </div>
-        {section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} onInert={notYet} onCopyLink={copyLink} more={!phone} /> : null}
+        {section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} code={codeExporter} onCopyLink={copyLink} more={!phone} /> : null}
       </section>
 
       {/* The toast is announced from here; the pill below keeps its words while it fades out, and can't be reached once gone. */}

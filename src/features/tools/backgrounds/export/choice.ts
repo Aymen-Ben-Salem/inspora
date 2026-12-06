@@ -1,4 +1,5 @@
 import type { Design } from "../editor-state";
+import type { Placement } from "./prompt";
 import { type ClipPlan, clipPlan, loopCounts } from "./clip";
 import {
   DEFAULT_LIMITS,
@@ -38,7 +39,10 @@ export type ExportChoice = {
   colours: "64" | "128" | "256";
   loops: "1" | "2" | "3" | "4";
   code: "html" | "react" | "css" | "embed";
-  where: "Section" | "Page" | "Hero" | "Card" | "Sign-in";
+  /** The embed's options: one still frame (?still), and drawn at 1× pixels to spare the battery (?dpr=1). */
+  embedStill: boolean;
+  embedDpr1: boolean;
+  where: Placement;
 };
 
 export const EXPORT_DEFAULT: ExportChoice = {
@@ -56,6 +60,8 @@ export const EXPORT_DEFAULT: ExportChoice = {
   colours: "256",
   loops: "1",
   code: "html",
+  embedStill: false,
+  embedDpr1: false,
   where: "Hero",
 };
 

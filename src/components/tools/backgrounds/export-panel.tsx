@@ -1,14 +1,14 @@
 "use client";
 
-import { Copy, Download, Link2, Share, X } from "lucide-react";
+import { Copy, Download, ExternalLink, Link2, Share, X } from "lucide-react";
 import type { Design } from "@/features/tools/backgrounds/editor-state";
-import { effectById } from "@/features/tools/backgrounds/effects";
 import { type ExportChoice, type ExportKind } from "@/features/tools/backgrounds/export/choice";
 import { loopSeconds } from "@/features/tools/backgrounds/export/clip";
+import { PLACEMENTS } from "@/features/tools/backgrounds/export/prompt";
 import { durationText, imageSizes, videoResolutions } from "@/features/tools/backgrounds/export/sizes";
-import { lookById } from "@/features/tools/backgrounds/looks";
 import { Group, Switcher } from "../picker";
 import styles from "../tools.module.css";
+import type { CodeExporter } from "./use-code-export";
 import type { Exporter } from "./use-export";
 
 // Export lives in the right sidebar: the rail's last tab shows these choices in the panel, so the picture stays in
@@ -48,22 +48,23 @@ function Segmented<T extends string>({ label, value, options, onChange, bare }: 
   );
 }
 
-function promptFor(design: Design, where: string, credits: string) {
-  const look = lookById(design.look);
-  const effects = design.effects.map((e) => effectById(e.id)?.name.toLowerCase()).filter(Boolean).join(", ") || "none";
-  return [
-    `Add a moving background to the ${where.toLowerCase()} of this project.`,
-    `Look: ${look.name} — ${look.about.toLowerCase()}`,
-    `Colours, in order: ${design.colours.join(", ")}.`,
-    `Size ${design.size.toFixed(2)}, warp ${design.warp.toFixed(2)}, speed ${design.speed.toFixed(2)}${look.extra ? `, ${look.extra.label.toLowerCase()} ${design.extra.toFixed(2)}` : ""}.`,
-    `Effects on top, in order: ${effects}.`,
-    "Render it in WebGL2 on a full-bleed canvas behind the content; keep text readable over it.",
-    "Loop seamlessly; pause when off-screen or the tab is hidden.",
-    "Respect prefers-reduced-motion: show a still frame.",
-    "Cap device pixel ratio at 2 and fall back to a CSS gradient without WebGL2.",
-    "Keep the content's own colours; do not restyle anything else.",
-    credits ? `Credit: ${credits}.` : "Made with Inspora Moving Backgrounds.",
-  ].join("\n");
+const CODE_NOTE: Record<ExportChoice["code"], string> = {
+  html: "A page of its own, the background behind its content. It runs on its own: the renderer and this design’s shaders are in the file, nothing loads from Inspora.",
+  react: "A component that fills the element it’s in. Give that element position: relative and isolation: isolate. The renderer and shaders are in the file.",
+  css: "A still of the design in CSS gradients, without its motion or effects: for places that can’t run WebGL, or as a placeholder.",
+  embed: "One line that shows the background from this site in an iframe, behind your content.",
+};
+
+function SwitchRow({ label, hint, checked, onChange }: { label: string; hint: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className={styles.switchRow}>
+      <span>{label}<small>{hint}</small></span>
+      <span className={styles.switch}>
+        <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+        <i aria-hidden="true" />
+      </span>
+    </label>
+  );
 }
 
 /** Image, Video, Code or Prompt: kept at the top of the panel while the choices under it scroll. */
@@ -78,6 +79,8 @@ export function ExportOptions({
   choice,
   onChange,
   exporter,
+  code,
+  follow,
   stageRatio,
 }: {
   design: Design;
@@ -85,17 +88,13 @@ export function ExportOptions({
   choice: ExportChoice;
   onChange: (choice: ExportChoice) => void;
   exporter: Exporter;
+  code: CodeExporter;
+  /** The stage follows the pointer: HTML and React do too, the embed can't. */
+  follow: boolean;
   stageRatio: number;
 }) {
   const set = (patch: Partial<ExportChoice>) => onChange({ ...choice, ...patch });
   const { image, clip, limits } = exporter;
-  const look = lookById(design.look);
-  const codeSample: Record<ExportChoice["code"], string> = {
-    html: `<!doctype html>\n<!-- Moving background: ${look.name} -->\n<canvas id="bg"></canvas>\n<script type="module">\n  // the exact renderer and shaders, no Inspora dependency\n</script>`,
-    react: `export function MovingBackground() {\n  // the exact renderer and shaders, no Inspora dependency\n  return <canvas aria-hidden="true" />;\n}`,
-    css: `.moving-background {\n  background: linear-gradient(160deg, ${design.colours[0]}, ${design.colours.at(-1)});\n}`,
-    embed: `<iframe src="https://inspora.design/tools/backgrounds/embed#…" title="Moving background" loading="lazy"></iframe>`,
-  };
   const gif = choice.video === "gif";
   // a phone or tablet makes the smaller sizes only
   const fewerSizes = limits.touch && image.sizes.length < imageSizes(design.frame, choice.layout, stageRatio).length;
@@ -178,22 +177,29 @@ export function ExportOptions({
         <>
           <Group title="Format">
             <Segmented bare label="Format" value={choice.code} options={[["html", "HTML"], ["react", "React"], ["css", "CSS"], ["embed", "Embed"]]} onChange={(code) => set({ code })} />
+            <p className={styles.note}>{CODE_NOTE[choice.code]}</p>
+            {choice.code === "embed" ? (
+              <>
+                <SwitchRow label="Still" hint="One frame, the one on the stage while it’s paused." checked={choice.embedStill} onChange={(embedStill) => set({ embedStill })} />
+                <SwitchRow label="Spare the battery" hint="Drawn at 1× pixels: softer on sharp screens." checked={choice.embedDpr1} onChange={(embedDpr1) => set({ embedDpr1 })} />
+                {follow ? <p className={styles.note}>An embed can’t follow the pointer: the page it’s on keeps the pointer to itself. HTML and React follow it.</p> : null}
+              </>
+            ) : null}
           </Group>
           <Group title="Preview">
-            <pre className={styles.code} tabIndex={0} aria-label="Code preview"><code>{codeSample[choice.code]}</code></pre>
+            <pre className={styles.code} tabIndex={0} aria-label="Code preview"><code>{code.preview}</code></pre>
           </Group>
-          <p className={styles.note}>{choice.code === "css" ? "A still fallback for places that can't run WebGL." : choice.code === "embed" ? "One line. Add ?still for a still frame, ?dpr=1 to save battery." : "Runs on its own: the exact renderer and shaders, nothing loaded from Inspora."}</p>
         </>
       ) : null}
       {choice.kind === "prompt" ? (
         <>
           <Group title="Where it goes">
-            <Segmented bare label="Where it goes" value={choice.where} options={[["Section", "Section"], ["Page", "Page"], ["Hero", "Hero"], ["Card", "Card"], ["Sign-in", "Sign-in"]]} onChange={(where) => set({ where })} />
+            <Segmented bare label="Where it goes" value={choice.where} options={PLACEMENTS.map((where) => [where, where] as const)} onChange={(where) => set({ where })} />
           </Group>
           <Group title="Preview">
-            <pre className={styles.code} tabIndex={0} aria-label="Prompt preview"><code>{promptFor(design, choice.where, credits)}</code></pre>
+            <pre className={styles.code} tabIndex={0} aria-label="Prompt preview"><code>{code.preview}</code></pre>
           </Group>
-          <p className={styles.note}>For a coding agent. The .md file adds the renderer and exact shaders.</p>
+          <p className={styles.note}>For a coding agent: the design in words, with where it goes and that place’s rules. The .md file adds the exact settings, shaders and renderer.</p>
         </>
       ) : null}
       <p className={styles.note}>{credits ? `Credits travel with the file: ${credits}.` : "Made with Inspora Moving Backgrounds."}</p>
@@ -201,23 +207,21 @@ export function ExportOptions({
   );
 }
 
-const SECOND: Record<ExportKind, string | null> = { image: "Copy image", video: null, code: "Download", prompt: "Download .md" };
-
 /** The chosen export's second action and a link to the design: under the main action, or on phones after the choices. */
-export function ExportMore({ choice, exporter, onInert, onCopyLink }: { choice: ExportChoice; exporter: Exporter; onInert: (what: string) => void; onCopyLink: () => void }) {
-  // a pair has no single picture to copy
-  const second = choice.kind === "image" && choice.layout !== "one" ? null : SECOND[choice.kind];
+export function ExportMore({ choice, exporter, code, onCopyLink }: { choice: ExportChoice; exporter: Exporter; code: CodeExporter; onCopyLink: () => void }) {
   const busy = exporter.job.state === "working";
+  const embed = choice.kind === "code" && choice.code === "embed";
   return (
     <div className={styles.footRow}>
-      {second ? (
-        <button
-          type="button"
-          className={styles.textButton}
-          disabled={choice.kind === "image" && (busy || exporter.blocked !== null)}
-          onClick={() => (choice.kind === "image" ? exporter.copy() : onInert(second))}
-        >
-          {second}
+      {/* a pair has no single picture to copy; a clip has no second action */}
+      {choice.kind === "image" && choice.layout === "one" ? (
+        <button type="button" className={styles.textButton} disabled={busy || exporter.blocked !== null} onClick={exporter.copy}>
+          Copy image
+        </button>
+      ) : choice.kind === "code" || choice.kind === "prompt" ? (
+        <button type="button" className={styles.textButton} disabled={!embed && (!code.ready || code.blocked !== null)} onClick={code.more}>
+          {embed ? <ExternalLink size={14} aria-hidden="true" /> : null}
+          {code.second}
         </button>
       ) : (
         <span />
@@ -232,7 +236,7 @@ export function ExportMore({ choice, exporter, onInert, onCopyLink }: { choice: 
  * to the design. While an export runs, its progress and Cancel take their place; once saved, "Save again". Phones
  * pass `more={false}` and show the second row after the choices instead, so the short panel keeps room.
  */
-export function ExportActions({ choice, exporter, onInert, onCopyLink, more = true }: { choice: ExportChoice; exporter: Exporter; onInert: (what: string) => void; onCopyLink: () => void; more?: boolean }) {
+export function ExportActions({ choice, exporter, code, onCopyLink, more = true }: { choice: ExportChoice; exporter: Exporter; code: CodeExporter; onCopyLink: () => void; more?: boolean }) {
   const { job } = exporter;
   const format = choice.kind === "image" ? choice.format : exporter.clipFormat;
   const main = {
@@ -243,7 +247,7 @@ export function ExportActions({ choice, exporter, onInert, onCopyLink, more = tr
   }[choice.kind];
   const Icon = main.icon;
   const exportable = choice.kind === "image" || choice.kind === "video";
-  const moreRow = more ? <ExportMore choice={choice} exporter={exporter} onInert={onInert} onCopyLink={onCopyLink} /> : null;
+  const moreRow = more ? <ExportMore choice={choice} exporter={exporter} code={code} onCopyLink={onCopyLink} /> : null;
 
   if (job.state === "working") {
     const percent = job.progress === null ? null : Math.round(job.progress * 100);
@@ -278,7 +282,7 @@ export function ExportActions({ choice, exporter, onInert, onCopyLink, more = tr
   }
 
   const summary = !exportable
-    ? null
+    ? (code.blocked ?? code.summary)
     : exporter.blocked
       ? exporter.blocked
       : job.state === "failed"
@@ -292,14 +296,14 @@ export function ExportActions({ choice, exporter, onInert, onCopyLink, more = tr
           <span>{saved}</span> · <button type="button" className={styles.link} onClick={exporter.saveAgain}>{job.state === "done" && job.outcome === "dismissed" ? "Save" : "Save again"}</button>
         </p>
       ) : summary ? (
-        <p id="export-summary" className={styles.exportSummary} data-problem={exporter.blocked !== null || job.state === "failed" || undefined}>{summary}</p>
+        <p id="export-summary" className={styles.exportSummary} data-problem={(exportable ? exporter.blocked !== null || job.state === "failed" : code.blocked !== null) || undefined}>{summary}</p>
       ) : null}
       <button
         type="button"
         className={styles.primary}
-        disabled={(choice.kind === "video" && !exporter.clip) || (exportable && exporter.blocked !== null)}
+        disabled={(choice.kind === "video" && !exporter.clip) || (exportable ? exporter.blocked !== null : !code.ready || code.blocked !== null)}
         aria-describedby={summary && !saved ? "export-summary" : undefined}
-        onClick={() => (exportable ? exporter.run() : onInert(main.label))}
+        onClick={() => (exportable ? exporter.run() : code.copy())}
       >
         <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
         {main.label}

@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/dev-server.mjs",
-    "prebuild": "node scripts/prepare-sitemap.mjs",
+    "prebuild": "node scripts/prepare-sitemap.mjs && node scripts/build-tools-bundles.mjs",
     "build": "next build",
     "build:preview": "tsx scripts/build-preview.ts",
     "start": "next start",
@@ -63,6 +63,7 @@
     "@types/react-dom": "19.2.4",
     "dotenv": "17.4.2",
     "drizzle-kit": "0.31.10",
+    "esbuild": "0.28.1",
     "eslint": "9.39.5",
     "eslint-config-next": "16.2.11",
     "happy-dom": "20.14.6",

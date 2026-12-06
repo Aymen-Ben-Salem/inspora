@@ -193,6 +193,14 @@ export function previewBuildCommands(
     {
       executable: process.execPath,
       args: [
+        resolve(cwd, "scripts", "build-tools-bundles.mjs"),
+      ],
+      cwd,
+      environment,
+    },
+    {
+      executable: process.execPath,
+      args: [
         resolve(cwd, "node_modules", "next", "dist", "bin", "next"),
         "build",
       ],

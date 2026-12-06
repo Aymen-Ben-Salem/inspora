@@ -1,4 +1,4 @@
-import { BackgroundRenderer, supportsWebGL2, type BackgroundDesign, type FrameRequest } from "../renderer";
+import { BackgroundRenderer, SITE_CATALOG, supportsWebGL2, type BackgroundDesign, type FrameRequest } from "../renderer";
 import { DEFAULT_LIMITS, type DeviceLimits } from "./sizes";
 
 // Exports draw on a canvas of their own, never the stage's: the stage keeps its size and its place in the loop
@@ -37,7 +37,7 @@ function engine(): Engine {
   const canvas = document.createElement("canvas");
   canvas.width = 1;
   canvas.height = 1;
-  const renderer = BackgroundRenderer.create(canvas, { preserveDrawingBuffer: true });
+  const renderer = BackgroundRenderer.create(canvas, { catalog: SITE_CATALOG, preserveDrawingBuffer: true });
   if (!renderer) throw new ExportError("The graphics card wouldn’t draw here. Close other tabs that use 3D and try again.");
   shared = { canvas, renderer };
   return shared;

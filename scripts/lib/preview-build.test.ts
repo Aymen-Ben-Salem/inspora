@@ -327,9 +327,10 @@ CLERK_SECRET_KEY=sk_test_preview
       },
     });
 
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(3);
     expect(calls[0]?.join(" ")).toContain("prepare-sitemap.mjs");
-    expect(calls[1]?.join(" ")).toContain("next build");
+    expect(calls[1]?.join(" ")).toContain("build-tools-bundles.mjs");
+    expect(calls[2]?.join(" ")).toContain("next build");
   });
 
   it("preloads the production-config blocker for the Next build command", () => {

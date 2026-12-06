@@ -1,5 +1,4 @@
-import type { EffectModule } from "../effects/types";
-import type { Look } from "../looks/types";
+import type { EffectProgram, LookProgram } from "./catalog";
 import {
   BLUR_DOWN, BLUR_UP, EFFECT_DISPLAY_IO, EFFECT_DISPLAY_MAIN, EFFECT_LINEAR_IO, EFFECT_LINEAR_MAIN, EFFECT_PRELUDE,
   FLIP, LOOK_MAIN, LOOK_PRELUDE, RESOLVE, TONE, fragment,
@@ -35,16 +34,16 @@ const PASSES: Record<PassName, { body: string; defines?: string[] }> = {
 
 const switches = (targets8bit: boolean, ...more: string[]) => [...(targets8bit ? ["TARGETS_8BIT"] : []), ...more];
 
-export const lookKey = (look: Look, variant: LookVariant) => `look:${look.id}:${variant}`;
+export const lookKey = (look: LookProgram, variant: LookVariant) => `look:${look.id}:${variant}`;
 
-export function lookSource(look: Look, variant: LookVariant, targets8bit: boolean) {
+export function lookSource(look: LookProgram, variant: LookVariant, targets8bit: boolean) {
   const stage = variant === "pre-pass" ? ["PRE_PASS"] : variant === "with-pre-pass" ? ["USE_PRE_PASS"] : [];
   return fragment(LOOK_PRELUDE + look.glsl + LOOK_MAIN, switches(targets8bit, ...stage));
 }
 
-export const effectKey = (effect: EffectModule) => `effect:${effect.id}`;
+export const effectKey = (effect: EffectProgram) => `effect:${effect.id}`;
 
-export function effectSource(effect: EffectModule, targets8bit: boolean) {
+export function effectSource(effect: EffectProgram, targets8bit: boolean) {
   const [io, main] = effect.stage === "linear" ? [EFFECT_LINEAR_IO, EFFECT_LINEAR_MAIN] : [EFFECT_DISPLAY_IO, EFFECT_DISPLAY_MAIN];
   // without float targets, an effect that reads only the blur's light gets it in 16 bits (blurPasses in the renderer)
   return fragment(EFFECT_PRELUDE + io + effect.glsl + main, switches(targets8bit, ...(targets8bit && effect.blur?.light ? ["BLUR_LIGHT"] : [])));

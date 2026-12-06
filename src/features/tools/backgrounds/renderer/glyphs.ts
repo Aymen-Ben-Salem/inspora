@@ -58,7 +58,8 @@ export function glyphFontFamily(url: string, now = performance.now()): string | 
     const entry: FontLoad = { family: `Inspora Glyphs ${fontLoads.size + 1}`, state: "loading", started: now };
     fontLoads.set(url, entry);
     const fonts = fontSet();
-    if (typeof FontFace === "undefined" || !fonts) entry.state = "failed";
+    // no file (exported code without one): the system's monospace font at once
+    if (!url || typeof FontFace === "undefined" || !fonts) entry.state = "failed";
     else {
       new FontFace(entry.family, `url(${JSON.stringify(url)})`, { weight: "500" }).load().then(
         (face) => {

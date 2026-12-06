@@ -33,5 +33,8 @@ pnpm-debug.log*
 # generated SEO assets
 /public/sitemap.xml
 
+# Moving Backgrounds' standalone scripts, bundled from src by scripts/build-tools-bundles.mjs
+/public/tools/backgrounds/scripts/
+
 # typescript
 *.tsbuildinfo

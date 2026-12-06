@@ -1,5 +1,6 @@
 import type { BackgroundDesign, DrawResult } from "./design";
 import { BackgroundRenderer, supportsWebGL2 } from "./renderer";
+import { SITE_CATALOG } from "./site-catalog";
 
 // Stills for tiles (presets, shapes, effects, the contact sheets): one hidden canvas and its renderer draw each
 // still, which is then copied into the tile's own 2D canvas, so a page full of tiles holds one WebGL context, not
@@ -141,7 +142,7 @@ export function queueStill(design: BackgroundDesign, target: HTMLCanvasElement, 
   if (!supportsWebGL2()) return false;
   if (!shared) {
     const canvas = document.createElement("canvas");
-    const renderer = BackgroundRenderer.create(canvas);
+    const renderer = BackgroundRenderer.create(canvas, { catalog: SITE_CATALOG });
     renderer?.onContextRestored(schedule);
     shared = { canvas, renderer };
   }

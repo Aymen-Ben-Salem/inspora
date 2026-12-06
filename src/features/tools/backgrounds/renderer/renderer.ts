@@ -1,14 +1,14 @@
 import { hexToOklab } from "../color/oklab";
-import { EFFECTS } from "../effects";
-import type { EffectModule, EffectSetting } from "../effects/types";
-import { lookById } from "../looks";
-import type { Look } from "../looks/types";
+import type { EffectSetting } from "../effects/types";
+import { type Catalog, type EffectProgram, type LookProgram, changesEveryFrameIn, lookIn } from "./catalog";
 import type { BackgroundDesign, DrawResult, FrameRequest } from "./design";
 import { VERTEX } from "./glsl";
 import { GLYPH_FONT_URL, asciiCell, drawGlyphAtlas, glyphFontFamily } from "./glyphs";
 import { effectKey, effectSource, lookKey, lookSource, passKey, passSource, type LookVariant, type PassName } from "./programs";
 
-// The WebGL2 renderer: framework-free, so the Code export can carry it as it is (ticket 08).
+// The WebGL2 renderer: framework-free, so the Code export carries it as it is (ticket 08). It draws the looks and
+// effects of the catalog it is given and imports no others: the editor gives it all of them, exported code only
+// its design's own.
 //
 // A frame, in passes:
 //   1. a look with a pre-pass draws its slow field into a texture (Contours' terrain);
@@ -61,7 +61,7 @@ type Frame = {
 type Samplers = { uSource?: WebGLTexture; uBlur?: WebGLTexture; uLevel?: WebGLTexture; uPrePass?: WebGLTexture; uGlyphs?: WebGLTexture };
 const UNITS: Record<keyof Samplers, number> = { uSource: 0, uBlur: 1, uLevel: 1, uPrePass: 2, uGlyphs: 2 };
 
-type ActiveEffect = { effect: EffectModule; setting: EffectSetting };
+type ActiveEffect = { effect: EffectProgram; setting: EffectSetting };
 
 /** Whether this effect, set this way, reads the blur: some read it in one mode's option only (Torch's Frost). */
 function wantsBlur({ effect, setting }: ActiveEffect): boolean {
@@ -71,10 +71,10 @@ function wantsBlur({ effect, setting }: ActiveEffect): boolean {
 }
 
 export type RendererOptions = {
+  /** The looks and effects it can draw: the site's catalog in the editor, a design's own in exported code. */
+  catalog: Catalog;
   /** Keep the picture readable after the frame is shown (an image export reading it back later). */
   preserveDrawingBuffer?: boolean;
-  /** The effects list; tests pass their own. */
-  effects?: readonly EffectModule[];
   /** Draw as a device without float render targets does (8-bit pictures between passes): for tests. */
   forceTargets8bit?: boolean;
   /** Where the ASCII effect's font is: the site's own copy of Inter unless the page says otherwise. */
@@ -110,7 +110,8 @@ export function supportsWebGL2(): boolean {
 export class BackgroundRenderer {
   readonly canvas: HTMLCanvasElement | OffscreenCanvas;
   private readonly gl: WebGL2RenderingContext;
-  private readonly effects: readonly EffectModule[];
+  /** What it can draw. */
+  readonly catalog: Catalog;
   private readonly force8bit: boolean;
   private readonly glyphFontUrl: string;
   private parallel: KHR_parallel_shader_compile | null = null;
@@ -144,7 +145,7 @@ export class BackgroundRenderer {
   private constructor(canvas: HTMLCanvasElement | OffscreenCanvas, gl: WebGL2RenderingContext, options: RendererOptions) {
     this.canvas = canvas;
     this.gl = gl;
-    this.effects = options.effects ?? EFFECTS;
+    this.catalog = options.catalog;
     this.force8bit = options.forceTargets8bit ?? false;
     this.glyphFontUrl = options.glyphFontUrl ?? GLYPH_FONT_URL;
     this.setUp();
@@ -153,7 +154,7 @@ export class BackgroundRenderer {
   }
 
   /** The canvas's renderer, made the first time it's asked for. Null when the browser can't draw WebGL2. */
-  static create(canvas: HTMLCanvasElement | OffscreenCanvas, options: RendererOptions = {}): BackgroundRenderer | null {
+  static create(canvas: HTMLCanvasElement | OffscreenCanvas, options: RendererOptions): BackgroundRenderer | null {
     const kept = renderers.get(canvas);
     if (kept) return kept;
     let gl: WebGL2RenderingContext | null = null;
@@ -173,6 +174,11 @@ export class BackgroundRenderer {
     const renderer = new BackgroundRenderer(canvas, gl, options);
     renderers.set(canvas, renderer);
     return renderer;
+  }
+
+  /** Whether this design changes on every frame even when its loop stands still (grain is on). */
+  changesEveryFrame(effects: readonly EffectSetting[] | undefined): boolean {
+    return changesEveryFrameIn(this.catalog, effects);
   }
 
   /** True while the GPU has dropped the context; nothing draws until the browser gives it back. */
@@ -305,7 +311,7 @@ export class BackgroundRenderer {
     }
   }
 
-  private lookProgram(look: Look, variant: LookVariant) {
+  private lookProgram(look: LookProgram, variant: LookVariant) {
     return this.request(lookKey(look, variant), () => lookSource(look, variant, !this.floatTargets));
   }
 
@@ -313,12 +319,12 @@ export class BackgroundRenderer {
     return this.request(passKey(pass), () => passSource(pass, !this.floatTargets));
   }
 
-  private effectProgram(effect: EffectModule) {
+  private effectProgram(effect: EffectProgram) {
     return this.request(effectKey(effect), () => effectSource(effect, !this.floatTargets));
   }
 
   /** The look programs a design needs: with float targets, a look with a pre-pass runs as two programs. */
-  private lookVariants(look: Look): LookVariant[] {
+  private lookVariants(look: LookProgram): LookVariant[] {
     return look.prePass && this.floatTargets ? ["with-pre-pass", "pre-pass"] : ["single"];
   }
 
@@ -326,7 +332,7 @@ export class BackgroundRenderer {
    * Starts linking the programs these looks need, one at a time in idle moments, so picking one later draws at
    * once. The tone pass comes first: every frame needs it.
    */
-  warm(looks: readonly Look[]) {
+  warm(looks: readonly LookProgram[]) {
     const queue = [{ key: passKey("tone"), source: () => passSource("tone", !this.floatTargets) }];
     for (const look of looks) {
       for (const variant of this.lookVariants(look)) {
@@ -379,7 +385,7 @@ export class BackgroundRenderer {
    * The blur passes for an effect. In 8 bits a display effect's blur keeps sRGB as it is, and an effect that reads
    * only the blur's light gets the light alone, in 16 bits (in 8 its slopes and contours turn to noise or steps).
    */
-  private blurPasses(effect: EffectModule): [PassName, PassName] {
+  private blurPasses(effect: EffectProgram): [PassName, PassName] {
     if (this.floatTargets) return ["blur-down", "blur-up"];
     const display = effect.stage === "display";
     if (effect.blur?.light) return display ? ["blur-down-light-display", "blur-up-light-display"] : ["blur-down-light", "blur-up-light"];
@@ -388,7 +394,7 @@ export class BackgroundRenderer {
 
   /** Every program a frame of this design needs, asked for together so they link side by side. */
   private programsFor(design: BackgroundDesign, supersample: 1 | 2) {
-    const look = lookById(design.look);
+    const look = lookIn(this.catalog, design.look);
     const keys: { key: string; entry: Program }[] = [];
     const add = (key: string, entry: Program) => {
       if (!keys.some((known) => known.key === key)) keys.push({ key, entry });
@@ -405,11 +411,11 @@ export class BackgroundRenderer {
     return keys;
   }
 
-  /** The design's effects that exist, in the effects list's order (the order they stack in). */
+  /** The design's effects that exist, in the catalog's order (the order they stack in). */
   private activeEffects(settings: readonly EffectSetting[] | undefined): ActiveEffect[] {
     if (!settings?.length) return [];
     const on = new Map(settings.map((setting) => [setting.id, setting]));
-    return this.effects.flatMap((effect) => {
+    return this.catalog.effects.flatMap((effect) => {
       const setting = on.get(effect.id);
       return setting ? [{ effect, setting }] : [];
     });
@@ -518,7 +524,7 @@ export class BackgroundRenderer {
   }
 
   /** A blurred copy of `source` at half its size: down the pyramid with the threshold, then back up. */
-  private blur(set: TargetSet, source: Target, frame: Frame, threshold: number, radius: number, effect: EffectModule): Target {
+  private blur(set: TargetSet, source: Target, frame: Frame, threshold: number, radius: number, effect: EffectProgram): Target {
     if (!set.down || !set.up) {
       set.down = [];
       set.up = [];
@@ -617,12 +623,12 @@ export class BackgroundRenderer {
     }
     if (waiting) return "waiting";
 
-    const look = lookById(design.look);
+    const look = lookIn(this.catalog, design.look);
     const width = Math.max(1, Math.round(request.width));
     const height = Math.max(1, Math.round(request.height));
     const effects = this.activeEffects(design.effects);
     // ASCII's glyphs are drawn for the final frame's height, once their font is in
-    const atlases = new Map<EffectModule, Atlas>();
+    const atlases = new Map<EffectProgram, Atlas>();
     for (const { effect, setting } of effects) {
       if (!effect.glyphs) continue;
       const atlas = this.glyphAtlas(setting, height);

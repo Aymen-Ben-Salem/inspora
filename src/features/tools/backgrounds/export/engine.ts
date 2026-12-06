@@ -88,10 +88,12 @@ export const wait = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 
-/** Lets the page paint and answer clicks between frames; unlike a timer, not slowed in a background tab. */
+/**
+ * Lets the page catch up between frames: the panel's progress renders and paints, and clicks are answered. A message
+ * rather than a timer, which a background tab slows; and not scheduler.yield(), whose continuation goes ahead of
+ * ordinary tasks, React's renders among them, so a GIF's progress stood at 0% until the file was done.
+ */
 export function yieldToPage(): Promise<void> {
-  const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
-  if (typeof scheduler?.yield === "function") return scheduler.yield();
   return new Promise((resolve) => {
     const channel = new MessageChannel();
     channel.port1.onmessage = () => {

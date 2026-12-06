@@ -1,6 +1,6 @@
 "use client";
 
-import { type PointerEvent, type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+import { type PointerEvent, type ReactNode, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { Pipette } from "lucide-react";
 import { type Hsv, hexToHsv, hsvToHex } from "@/features/tools/backgrounds/color/hsv";
 import { toHex } from "@/features/tools/backgrounds/color/palette";
@@ -14,7 +14,9 @@ const clamp = (v: number) => Math.max(0, Math.min(1, v));
 /**
  * Our colour picker: a saturation and brightness square, a hue strip, the hex code (with or without #, 3 or 6
  * digits) and, where the browser has one, the eyedropper. Every change shows at once (`onLive`); the editor holds
- * them as one step until the picker closes. Escape anywhere in it calls `onCancel`, which puts the colour back.
+ * them as one step until the picker closes. Escape calls `onCancel`, which puts the colour back and closes it,
+ * wherever the focus is: a click on the panel can leave it on the page itself, and Safari doesn't focus a swatch
+ * it clicks. A text field or a popup elsewhere keeps its own Escape, and so does the eyedropper.
  * `children` sit at the end of the hex row (the editor's lock and remove).
  */
 export function ColourPicker({ colour, onLive, onCancel, children }: { colour: string; onLive: (hex: string) => void; onCancel: () => void; children?: ReactNode }) {
@@ -26,6 +28,24 @@ export function ColourPicker({ colour, onLive, onCancel, children }: { colour: s
   const cancelled = useRef(false);
   // Escape also ends the eyedropper: that one is the eyedropper's, not a cancel.
   const dropping = useRef(false);
+  const root = useRef<HTMLDivElement>(null);
+
+  const onEscape = useEffectEvent((event: KeyboardEvent) => {
+    const node = root.current;
+    // Not while hidden with its panel, nor once something has handled this Escape.
+    if (event.key !== "Escape" || event.defaultPrevented || dropping.current || !node?.getClientRects().length) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target && !node.contains(target) && target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], dialog')) return;
+    if ([...document.querySelectorAll('[aria-modal="true"]')].some((modal) => !modal.contains(node))) return;
+    event.preventDefault();
+    cancelled.current = true;
+    onCancel();
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onEscape(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   // The colour changed from outside (undo, Shuffle, another swatch's value): follow it, keeping the hue strip
   // where it was for a grey and the hex field as typed while it already says this colour.
@@ -57,15 +77,7 @@ export function ColourPicker({ colour, onLive, onCancel, children }: { colour: s
   };
 
   return (
-    <div
-      className={styles.colourEditor}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || dropping.current) return;
-        event.preventDefault();
-        cancelled.current = true;
-        onCancel();
-      }}
-    >
+    <div ref={root} className={styles.colourEditor}>
       <div
         className={styles.svSquare}
         style={{ background: `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${hsv[0]} 100% 50%))` }}

@@ -586,8 +586,8 @@ export function BackgroundsMockup({ works }: { works: Works }) {
   // The swatches: add, remove, reverse, lock and pick keep each lock with its colour.
   const swatchSet: SwatchSet = { colours: design.cols, locks: design.locks };
   const editSwatches = (next: SwatchSet) => edit({ cols: [...next.colours], locks: [...next.locks] });
-  // A visit to a colour in the picker is one step, landed when the picker closes; Escape drops it, and a colour
-  // just added with it.
+  // A visit to a colour in the picker is one step, landed when the picker closes; Escape (heard by the picker,
+  // wherever the focus is) drops it, and a colour just added with it.
   const pick = (next: SwatchSet) => {
     endTrial();
     dispatch({ type: "pick", patch: { cols: [...next.colours], locks: [...next.locks] } });
@@ -888,17 +888,7 @@ export function BackgroundsMockup({ works }: { works: Works }) {
     colours: (
       <>
         <Group title="Your colours">
-          <div
-            ref={swatchRow}
-            className={styles.swatchRow}
-            role="group"
-            aria-label="Colours"
-            onKeyDown={(event) => {
-              if (event.key !== "Escape" || activeColour === null) return;
-              event.preventDefault();
-              cancelColour(activeColour);
-            }}
-          >
+          <div ref={swatchRow} className={styles.swatchRow} role="group" aria-label="Colours">
             {design.cols.map((col, i) => (
               <button
                 key={i}

@@ -15,7 +15,7 @@ async function headersFor(path: string) {
 }
 
 it("lets only the site itself frame its pages", async () => {
-  for (const path of ["/", "/posts/a-post", "/sponsor", "/sponsor/dashboard", "/sponsor/dashboard/campaigns", "/admin/upload", "/sign-in", "/api/anything", "/brand/inspora-icon-v1.svg"]) {
+  for (const path of ["/", "/posts/a-post", "/sponsor", "/sponsor/dashboard", "/sponsor/dashboard/campaigns", "/admin/upload", "/sign-in", "/api/anything", "/brand/inspora-icon-v1.svg", "/tools", "/tools/backgrounds", "/tools/backgrounds/s/abc"]) {
     const headers = await headersFor(path);
     expect(headers.get("x-frame-options"), path).toBe("SAMEORIGIN");
     expect(headers.get("content-security-policy"), path).toBe("frame-ancestors 'self'");

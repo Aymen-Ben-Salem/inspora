@@ -42,6 +42,7 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   Pause,
+  Pencil,
   Play,
   Plus,
   Redo2,
@@ -76,17 +77,22 @@ import { type Frame, MAX_RATIO, MAX_SIDE, MIN_SIDE, PLACEMENTS, RATIO_FRAMES, cu
 import { LOOKS, lookById } from "@/features/tools/backgrounds/looks";
 import { LISTED_HOUSE_PRESETS, WORK_PRESETS, designKey, presetById, presetDesign, sameAsPreset, workPreset } from "@/features/tools/backgrounds/presets";
 import { type Works, workHref } from "@/features/tools/backgrounds/presets/catalog-work";
+import { sharePreview } from "@/features/tools/backgrounds/export/share-preview";
 import { TAU, type BackgroundDesign, type StillView, lookDesign, queueStill } from "@/features/tools/backgrounds/renderer";
+import { createShareLink } from "@/features/tools/shares/actions";
+import type { ShareFailure } from "@/features/tools/shares/service";
 import { Group, Option, OptionGroup, Picker, Switcher, usePhone, useWide } from "../picker";
+import { useToolsAccount } from "../tools-account";
 import { useTouchSlider } from "../touch-slider";
 import { ColourPicker } from "./colour-picker";
 import { CroppedMedia } from "./cropped-media";
-import { type SavedPreset, readDraft, readSaved, useFollowPointer, useLastTab, useSavedPresets, writeDraft, writeSaved, writeTab } from "./editor-storage";
+import { holdSaveForSignIn, readDraft, takeHeldSave, useBrowserSaves, useFollowPointer, useLastTab, writeDraft, writeTab } from "./editor-storage";
 import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportKinds, ExportMore, ExportOptions } from "./export-panel";
 import { cssStill } from "./live-canvas";
 import { Stage, type StageHandle } from "./stage";
 import { useCodeExport } from "./use-code-export";
 import { useExport } from "./use-export";
+import { type SaveFailure, type SavedPreset, useSavedDesigns } from "./use-saved-designs";
 import styles from "../tools.module.css";
 
 type Section = "presets" | "shape" | "colours" | "effects" | "export";
@@ -232,14 +238,31 @@ function savedName(design: Design, saved: SavedPreset[], works: Works) {
   for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
   return name;
 }
-const newId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 /** After a saved preset goes or comes back: focus its tile (or a neighbour's) once drawn and on screen, else `fallback`. */
-function focusSaved(id: string | undefined, fallback: () => HTMLElement | null) {
+function focusSaved(key: string | undefined, fallback: () => HTMLElement | null) {
   requestAnimationFrame(() => {
-    const tile = id ? document.querySelector<HTMLElement>(`[data-saved-tile="${id}"]`) : null;
+    const tile = key ? document.querySelector<HTMLElement>(`[data-saved-tile="${key}"]`) : null;
     (tile?.offsetParent ? tile : fallback())?.focus();
   });
 }
+
+/** Why a change to the saved presets didn't go through. */
+function savedFailureText(failure: SaveFailure, doing: string): string {
+  if (failure === "full") return "Your account holds as many saved designs as it can. Remove some to save more.";
+  if (failure === "signed-out") return "Sign in again to keep saving designs.";
+  return `Couldn’t ${doing} just now. Try again.`;
+}
+
+/** Why Copy link gave the long link instead of a short one. */
+function shortLinkFailureText(failure: ShareFailure): string {
+  if (failure === "limited") return "Short links are paused on this account for a while, so the long link is copied.";
+  if (failure === "taken-down") return "This design can’t have a short link, so the long link is copied.";
+  if (failure === "signed-out") return "Sign in again for a short link. The long link is copied.";
+  return "Couldn’t make a short link just now, so the long link is copied.";
+}
+
+/** A name as typed for a saved preset: one line, at most 60 characters (the server cleans it again). */
+const typedName = (value: string) => [...value.normalize("NFC").replace(/\s+/g, " ").trim()].slice(0, 60).join("").trim();
 
 /** The presets' search field; Escape clears it, and "/" anywhere else brings the focus here. */
 function SearchField({ value, onChange, inputRef, placeholder }: { value: string; onChange: (value: string) => void; inputRef: RefObject<HTMLInputElement | null>; placeholder: string }) {
@@ -350,9 +373,14 @@ function turnIcon(event: ReactMouseEvent<HTMLElement>, degrees: number) {
 }
 
 /** The address without its hash, keeping Next's own history state. */
-function clearAddressHash() {
-  if (!window.location.hash) return;
-  window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+/** The editor's own address; a short link (/s/<id>) is the editor too, opened on that link's design. */
+const TOOL_PATH = "/tools/backgrounds";
+
+/** The address goes back to the editor's own, with no design in it (a link's #code or a short link's /s/<id>). */
+function clearAddressDesign() {
+  const { pathname, search, hash } = window.location;
+  if (pathname === TOOL_PATH && !hash) return;
+  window.history.replaceState(window.history.state, "", TOOL_PATH + search);
 }
 
 /** A design being tried by hovering over a choice; clicking keeps it. */
@@ -364,8 +392,17 @@ type Toast = { text: string; undo?: () => void };
 const TRY_AFTER_MS = 120;
 const TRY_END_MS = 80;
 
-export function BackgroundsEditor({ works }: { works: Works }) {
-  const [steps, dispatch] = useReducer(historyReducer, undefined, () => initialHistory());
+/** A short link the page opened: its id and design code, or "missing" (an unknown or taken-down link). */
+export type OpenedShare = { id: string; code: string } | "missing";
+
+function sharedDesign(share: OpenedShare | undefined): Design | undefined {
+  const link = share && share !== "missing" ? decodeDesign(share.code) : null;
+  return link ? fromLink(link) : undefined;
+}
+
+export function BackgroundsEditor({ works, share }: { works: Works; share?: OpenedShare }) {
+  // A short link's design is known on the server, so the page renders it from the start.
+  const [steps, dispatch] = useReducer(historyReducer, share, (opened) => initialHistory(sharedDesign(opened)));
   const design = steps.present;
   // The design as last shown, for the tiles' handlers, which need it only when they run: the grids of tiles then
   // stay put while the centre or a slider moves (the stage alone draws each step of a drag).
@@ -403,7 +440,6 @@ export function BackgroundsEditor({ works }: { works: Works }) {
   // The stage's shape on screen: what a Fill export comes out at.
   const [stageRatio, setStageRatio] = useState(16 / 9);
   const [presetsView, setPresetsView] = useState<"inspora" | "saved">("inspora");
-  const saved = useSavedPresets();
   const [viewOriginal, setViewOriginal] = useState(false);
   const [activeColour, setActiveColour] = useState<number | null>(null);
   const [openEffect, setOpenEffect] = useState<string | null>(null);
@@ -464,6 +500,16 @@ export function BackgroundsEditor({ works }: { works: Works }) {
     setToastShown(true);
   }, []);
   const say = useCallback((text: string) => showToast({ text }), [showToast]);
+  // Saved presets live in the account: signed out, the Saved view offers sign-in instead.
+  const account = useToolsAccount();
+  const { items: saved, status: savedStatus, save: keepSaved, remove: dropSaved, rename: renameSaved, retry: retrySaved } = useSavedDesigns(account, (count) =>
+    say(count === 1 ? "Moved the design saved in this browser into your account." : `Moved ${count} designs saved in this browser into your account.`),
+  );
+  const browserSaves = useBrowserSaves();
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [linkBusy, setLinkBusy] = useState(false);
+  // Short links made in this visit, by design code: copying the same design again gives the same link at once.
+  const [shortLinks] = useState(() => new Map<string, string>(share && share !== "missing" ? [[share.code, `${TOOL_PATH}/s/${share.id}`]] : []));
   const closeFrame = useCallback(() => setFrameOpen(false), []);
   const closeShape = useCallback(() => {
     setShapeOpen(false);
@@ -490,7 +536,7 @@ export function BackgroundsEditor({ works }: { works: Works }) {
   const applyLink = useEffectEvent((code: string, first: boolean) => {
     const decoded = decodeDesign(code);
     if (!decoded) {
-      clearAddressHash();
+      clearAddressDesign();
       linkCode.current = null;
       link.current = null;
       say(first ? "That link’s design couldn’t be read, so Folio is open instead." : "That link’s design couldn’t be read. Your design is as it was.");
@@ -509,20 +555,29 @@ export function BackgroundsEditor({ works }: { works: Works }) {
     linkCode.current = code;
     link.current = { code: encodeDesign(next), seen: false };
   });
+  // The first showing: a short link's design is on the stage already (the address drops it once the design changes);
+  // an unknown or taken-down short link opens Folio, with a message; else a link's #code, or else the draft.
+  const openFirst = useEffectEvent((code: string | null) => {
+    const shared = sharedDesign(share);
+    if (shared) link.current = { code: encodeDesign(shared), seen: false };
+    else if (share === "missing") {
+      clearAddressDesign();
+      say("That link’s design isn’t available any more, so Folio is open instead.");
+    } else if (code) applyLink(code, true);
+    else {
+      const draft = readDraft();
+      if (draft) dispatch({ type: "load", design: draft });
+    }
+  });
   useEffect(() => {
     const fromAddress = () => codeFromHash(window.location.hash);
     const code = fromAddress();
     if (!opened.current) {
       opened.current = true;
-      // The address and the draft exist only in the browser: the server renders Folio, and the design they hold
-      // loads once mounted (before the stage's first frame), as a reducer can't start from them without a
-      // hydration mismatch.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      if (code) applyLink(code, true);
-      else {
-        const draft = readDraft();
-        if (draft) dispatch({ type: "load", design: draft });
-      }
+      // The address and the draft exist only in the browser: the server renders Folio (or a short link's design),
+      // and the design they hold loads once mounted (before the stage's first frame), as a reducer can't start
+      // from them without a hydration mismatch.
+      openFirst(code);
     } else if (code && code !== linkCode.current) {
       applyLink(code, false); // shown again (Next keeps this page) with another link
     }
@@ -543,7 +598,7 @@ export function BackgroundsEditor({ works }: { works: Works }) {
       else if (shown.seen) {
         link.current = null;
         linkCode.current = null;
-        clearAddressHash();
+        clearAddressDesign();
       }
     }
     const t = setTimeout(() => writeDraft(design), 300);
@@ -558,41 +613,104 @@ export function BackgroundsEditor({ works }: { works: Works }) {
   }, [design, saved]);
   const saveDesign = useCallback(() => {
     if (savedMatch) return say(`Already saved as “${savedMatch.name}”`);
-    const item: SavedPreset = { id: newId(), name: savedName(design, saved, works), design };
-    writeSaved([item, ...saved]);
-    say(`Saved as “${item.name}”`);
-  }, [design, saved, savedMatch, say, works]);
+    if (!account.userId) {
+      // Signed out: sign in over the page, then the design is saved on coming back (held for this tab, and the draft).
+      if (!account.loaded) return say("Checking your sign-in. Try again in a moment.");
+      if (!account.signIn) return say("Saving designs needs an Inspora sign-in, which this site doesn’t have.");
+      holdSaveForSignIn(design);
+      writeDraft(design);
+      account.signIn();
+      return;
+    }
+    const name = savedName(design, saved, works);
+    say(`Saved as “${name}”`);
+    void keepSaved(name, design).then((failure) => failure && say(savedFailureText(failure, `save “${name}”`)));
+  }, [account, design, keepSaved, saved, savedMatch, say, works]);
+  // A design held for saving while its owner signed in is saved once their saved presets have loaded.
+  const saveHeld = useEffectEvent(() => {
+    const held = takeHeldSave();
+    if (!held) return;
+    const key = designKey(held);
+    const already = saved.find((p) => designKey(p.design) === key);
+    if (already) return say(`Already saved as “${already.name}”`);
+    const name = savedName(held, saved, works);
+    say(`Saved as “${name}”`);
+    void keepSaved(name, held).then((failure) => failure && say(savedFailureText(failure, `save “${name}”`)));
+  });
+  useEffect(() => {
+    // The held design waits in this tab's storage, outside React; it's taken once the account's list is here.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (account.userId && savedStatus === "ready") saveHeld();
+  }, [account.userId, savedStatus]);
   const removeSaved = useCallback((item: SavedPreset) => {
-    const index = saved.findIndex((p) => p.id === item.id);
-    writeSaved(saved.filter((p) => p.id !== item.id));
+    if (!item.id) return say(`Still saving “${item.name}”. Try again in a moment.`);
+    const at = Math.max(0, saved.findIndex((p) => p.key === item.key));
+    void dropSaved(item).then((failure) => failure && failure !== "missing" && say(savedFailureText(failure, `remove “${item.name}”`)));
     showToast({
       text: `Removed “${item.name}”`,
       undo: () => {
         const fromToast = toastRef.current?.contains(document.activeElement) ?? false;
-        const now = readSaved().filter((p) => p.id !== item.id);
-        writeSaved([...now.slice(0, index), item, ...now.slice(index)]);
+        void keepSaved(item.name, item.design, { preset: item, at }).then((failure) => failure && say(savedFailureText(failure, `restore “${item.name}”`)));
         showToast({ text: `Restored “${item.name}”` });
         // Undo goes with the toast, so its focus moves to the restored preset (or back to the bookmark).
-        if (fromToast) focusSaved(item.id, () => saveButton.current);
+        if (fromToast) focusSaved(item.key, () => saveButton.current);
       },
     });
-  }, [saved, showToast]);
+  }, [dropSaved, keepSaved, saved, say, showToast]);
+  const finishRename = (item: SavedPreset, typed: string | null) => {
+    setRenaming(null);
+    focusSaved(item.key, () => document.getElementById("presets-view-saved"));
+    const name = typed === null ? "" : typedName(typed);
+    if (!name || name === item.name) return;
+    void renameSaved(item, name).then((failure) => failure && say(savedFailureText(failure, `rename “${item.name}”`)));
+  };
 
-  // Copy link: the long link, which opens this design for anyone (short links come with sign-in, ticket 09). Where
-  // the clipboard is refused, the link goes in the address bar to copy from there.
+  // Copy link. Signed in: a short link (/s/<id>) whose preview shows the design on X, WhatsApp and Slack, made on the
+  // server from a picture drawn here; while it's made the clipboard waits (Safari copies only straight from the
+  // click), and if it can't be made the long link goes in its place. Signed out: the long link (#<code>), which
+  // opens this design for anyone. Where the clipboard is refused, the link goes in the address bar to copy from there.
   const copyLink = useCallback(async () => {
+    if (linkBusy) return;
     const code = encodeDesign(design);
-    const url = `${window.location.origin}${window.location.pathname}#${code}`;
+    const longPath = `${TOOL_PATH}#${code}`;
+    const known = shortLinks.get(code);
+    const making: Promise<{ path: string; failure: ShareFailure | null }> =
+      !account.userId || known
+        ? Promise.resolve({ path: known ?? longPath, failure: null })
+        : (async () => {
+            try {
+              const form = new FormData();
+              form.set("tool", "backgrounds");
+              form.set("code", code);
+              form.set("image", await sharePreview(design), "preview.jpg");
+              const made = await createShareLink(form);
+              if (!made.ok) return { path: longPath, failure: made.reason };
+              shortLinks.set(code, made.path);
+              return { path: made.path, failure: null };
+            } catch {
+              return { path: longPath, failure: "unavailable" as const };
+            }
+          })();
+    const short = Boolean(account.userId);
+    if (short && !known) setLinkBusy(true);
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(url);
-      say("Link copied. It opens this design for anyone.");
+      const text = making.then(({ path }) => new Blob([window.location.origin + path], { type: "text/plain" }));
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
+      else await navigator.clipboard.writeText(await text.then((blob) => blob.text()));
+      copied = true;
     } catch {
-      window.history.replaceState(window.history.state, "", `#${code}`);
-      linkCode.current = code;
-      link.current = { code, seen: true };
-      say("Couldn’t copy here, so the link is in the address bar.");
+      copied = false;
     }
-  }, [design, say]);
+    const { path, failure } = await making;
+    setLinkBusy(false);
+    if (copied) return say(failure ? shortLinkFailureText(failure) : short ? "Link copied. Its preview shows this design." : "Link copied. It opens this design for anyone.");
+    // The address holds the link until the design changes.
+    window.history.replaceState(window.history.state, "", path);
+    linkCode.current = path.includes("#") ? code : null;
+    link.current = { code, seen: true };
+    say("Couldn’t copy here, so the link is in the address bar.");
+  }, [account.userId, design, linkBusy, say, shortLinks]);
 
   // Full screen shows the stage alone; its controls fade when the mouse rests and come back when it moves.
   const wake = useCallback(() => {
@@ -867,50 +985,101 @@ export function BackgroundsEditor({ works }: { works: Works }) {
       {searching && !found ? noMatch("presets") : null}
     </>
   ), [presetGroups, chosenPreset, searching, found, noMatch, tryOn, choosePreset, leaveTrial]);
-  // Saved presets: newest first, tried by hovering and kept by clicking, like the others; × takes one out (with Undo).
-  const savedList = saved.length ? (
-    <>
-      <ul className={styles.savedGrid} aria-label="Saved presets" onPointerLeave={leaveTrial}>
-        {saved.map((item) => (
-          <li key={item.id} hidden={!savedShown.includes(item)}>
-            <button
-              type="button"
-              className={styles.savedTile}
-              data-saved-tile={item.id}
-              aria-current={item === savedMatch || undefined}
-              onClick={() => loadSaved(item)}
-              onPointerEnter={(event) => event.pointerType === "mouse" && tryOn(item.name, { ...item.design, frame: design.frame })}
-            >
-              <Still design={item.design} className={styles.tileThumb} width={160} height={112} />
-              <span className={styles.tileName}>{item.name}</span>
-            </button>
-            <button
-              type="button"
-              className={styles.savedRemove}
-              aria-label={`Remove ${item.name}`}
-              onClick={(event) => {
-                // The focus moves on to the preset that takes its place (or the one before, or the Saved tab).
-                const hadFocus = event.currentTarget === document.activeElement;
-                const at = savedShown.indexOf(item);
-                const next = savedShown[at + 1] ?? savedShown[at - 1];
-                removeSaved(item);
-                if (hadFocus) focusSaved(next?.id, () => document.getElementById("presets-view-saved"));
-              }}
-            >
-              <X size={12} strokeWidth={2.25} aria-hidden="true" />
-            </button>
-          </li>
-        ))}
-      </ul>
-      {searching && !savedShown.length ? noMatch("saved presets") : null}
-    </>
-  ) : (
-    <div className={styles.savedEmpty}>
+  // Saved presets: newest first, tried by hovering and kept by clicking, like the others; the pencil renames one,
+  // × takes one out (with Undo). They're the account's: signed out, the view offers sign-in instead.
+  const savedNote = (title: string, text: string, action?: ReactNode, busy?: boolean) => (
+    <div className={styles.savedEmpty} aria-busy={busy || undefined}>
       <span className={styles.savedEmptyIcon}><Bookmark size={18} strokeWidth={1.75} aria-hidden="true" /></span>
-      <p><b>No saved presets yet</b>Designs you save with the bookmark in the toolbar show up here.</p>
-      <button type="button" className={styles.secondary} onClick={saveDesign}>Save this design</button>
+      <p><b>{title}</b>{text}</p>
+      {action}
     </div>
   );
+  const fromBrowser = browserSaves.length
+    ? ` ${browserSaves.length === 1 ? "The design saved in this browser moves" : `The ${browserSaves.length} designs saved in this browser move`} there when you sign in.`
+    : "";
+  const savedList =
+    savedStatus === "signed-out" ? (
+      savedNote(
+        "Save designs to your account",
+        `Sign in to keep the designs you save and open them on any device.${fromBrowser}`,
+        account.signIn ? <button type="button" className={styles.secondary} onClick={account.signIn}>Sign in</button> : null,
+      )
+    ) : savedStatus === "loading" ? (
+      savedNote("Saved presets", "Loading your saved designs…", null, true)
+    ) : savedStatus === "failed" ? (
+      savedNote("Couldn’t load your saved designs", "Check your connection and try again.", <button type="button" className={styles.secondary} onClick={retrySaved}>Try again</button>)
+    ) : saved.length ? (
+      <>
+        <ul className={styles.savedGrid} aria-label="Saved presets" onPointerLeave={leaveTrial}>
+          {saved.map((item) => (
+            <li key={item.key} hidden={!savedShown.includes(item)}>
+              {renaming === item.key ? (
+                <div className={styles.savedTile} data-renaming>
+                  <Still design={item.design} className={styles.tileThumb} width={160} height={112} />
+                  <input
+                    className={styles.savedNameInput}
+                    defaultValue={item.name}
+                    maxLength={60}
+                    aria-label={`New name for ${item.name}`}
+                    autoFocus
+                    autoComplete="off"
+                    spellCheck={false}
+                    enterKeyHint="done"
+                    onFocus={(event) => event.currentTarget.select()}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") finishRename(item, event.currentTarget.value);
+                      else if (event.key === "Escape") {
+                        event.stopPropagation();
+                        finishRename(item, null);
+                      }
+                    }}
+                    onBlur={(event) => renaming === item.key && finishRename(item, event.currentTarget.value)}
+                  />
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.savedTile}
+                  data-saved-tile={item.key}
+                  aria-current={item === savedMatch || undefined}
+                  onClick={() => loadSaved(item)}
+                  onPointerEnter={(event) => event.pointerType === "mouse" && tryOn(item.name, { ...item.design, frame: design.frame })}
+                >
+                  <Still design={item.design} className={styles.tileThumb} width={160} height={112} />
+                  <span className={styles.tileName}>{item.name}</span>
+                </button>
+              )}
+              {renaming === item.key ? null : (
+                <>
+                  <button type="button" className={styles.savedRename} aria-label={`Rename ${item.name}`} disabled={!item.id} onClick={() => setRenaming(item.key)}>
+                    <Pencil size={11} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.savedRemove}
+                    aria-label={`Remove ${item.name}`}
+                    disabled={!item.id}
+                    onClick={(event) => {
+                      // The focus moves on to the preset that takes its place (or the one before, or the Saved tab).
+                      const hadFocus = event.currentTarget === document.activeElement;
+                      const at = savedShown.indexOf(item);
+                      const next = savedShown[at + 1] ?? savedShown[at - 1];
+                      removeSaved(item);
+                      if (hadFocus) focusSaved(next?.key, () => document.getElementById("presets-view-saved"));
+                    }}
+                  >
+                    <X size={12} strokeWidth={2.25} aria-hidden="true" />
+                  </button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+        {searching && !savedShown.length ? noMatch("saved presets") : null}
+      </>
+    ) : (
+      savedNote("No saved presets yet", "Designs you save with the bookmark in the toolbar show up here.", <button type="button" className={styles.secondary} onClick={saveDesign}>Save this design</button>)
+    );
   // Inspora's presets or your saved ones, then the search, kept at the top while the presets scroll.
   const presetsTop = (
     <div className={styles.pinned}>
@@ -919,9 +1088,9 @@ export function BackgroundsEditor({ works }: { works: Works }) {
         label="Presets to show"
         value={presetsView}
         onChange={(view) => { endTrial(); setPresetsView(view); }}
-        options={[{ value: "inspora", label: "Inspora" }, { value: "saved", label: "Saved", count: saved.length }]}
+        options={[{ value: "inspora", label: "Inspora" }, { value: "saved", label: "Saved", count: savedStatus === "ready" ? saved.length : undefined }]}
       />
-      {presetsView === "inspora" || saved.length ? (
+      {presetsView === "inspora" || (savedStatus === "ready" && saved.length) ? (
         <SearchField value={query} onChange={setQuery} inputRef={searchRef} placeholder={presetsView === "saved" ? "Search saved presets" : `Search ${presetCount} presets`} />
       ) : null}
     </div>
@@ -1225,7 +1394,7 @@ export function BackgroundsEditor({ works }: { works: Works }) {
       <>
         <ExportOptions design={design} credits={creditLine} choice={exportChoice} onChange={setExportChoice} exporter={exporter} code={codeExporter} stageRatio={stageRatio} />
         {/* Phones pin only the main action, so the short panel keeps room for the choices; the rest follow them. */}
-        {phone ? <ExportMore choice={exportChoice} exporter={exporter} code={codeExporter} onCopyLink={copyLink} /> : null}
+        {phone ? <ExportMore choice={exportChoice} exporter={exporter} code={codeExporter} onCopyLink={copyLink} copyingLink={linkBusy} /> : null}
       </>
     ),
   };
@@ -1488,7 +1657,7 @@ export function BackgroundsEditor({ works }: { works: Works }) {
             <div key={section} className={styles.sectionBody}>{body[section]()}</div>
           )}
         </div>
-        {section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} code={codeExporter} onCopyLink={copyLink} more={!phone} /> : null}
+        {section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} code={codeExporter} onCopyLink={copyLink} copyingLink={linkBusy} more={!phone} /> : null}
       </section>
 
       {/* The toast is announced from here; the pill below keeps its words while it fades out, and can't be reached once gone. */}

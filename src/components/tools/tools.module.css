@@ -690,7 +690,8 @@
 .view { display: flex; flex-direction: column; gap: 18px; animation: section-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .view[hidden] { display: none; }
 
-/* Saved presets: the same small tiles, three a row; × (on hover, always on touch) takes one out. */
+/* Saved presets: the same small tiles, three a row; the pencil renames one and × takes one out (both on hover,
+   always on touch). */
 .savedGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; margin: 0; padding: 0; list-style: none; }
 .savedGrid li { position: relative; min-width: 0; }
 .savedGrid li[hidden] { display: none; }
@@ -724,6 +725,50 @@
 .savedGrid li:hover .savedRemove, .savedRemove:focus-visible { opacity: 1; transform: scale(1); }
 .savedRemove:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 @media (hover: none) { .savedRemove { opacity: 1; transform: none; } }
+/* The pencil sits left of ×, the same round chip. */
+.savedRename {
+  position: absolute;
+  top: 4px;
+  right: 28px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: var(--ink);
+  background: rgb(255 255 255 / 0.92);
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.16), 0 0 0 0.5px rgb(0 0 0 / 0.08);
+  opacity: 0;
+  transform: scale(0.8);
+  transition: opacity 120ms ease, transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  cursor: pointer;
+}
+.savedRename::before { content: ""; position: absolute; inset: -6px -2px -8px -8px; }
+.savedGrid li:hover .savedRename, .savedRename:focus-visible { opacity: 1; transform: scale(1); }
+.savedRename:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+@media (hover: none) { .savedRename { opacity: 1; transform: none; } }
+/* A design still being saved can be neither renamed nor removed for that moment. */
+.savedGrid li .savedRemove:disabled, .savedGrid li .savedRename:disabled { cursor: default; opacity: 0; pointer-events: none; }
+/* Renaming: the name becomes a field in its place, the same size, so the grid doesn't move. */
+.savedTile[data-renaming] { cursor: default; }
+.savedNameInput {
+  width: 100%;
+  min-width: 0;
+  height: 18px;
+  margin: -2px 0 0;
+  padding: 0 4px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  line-height: 14px;
+  background: #fff;
+  border: 0;
+  border-radius: 5px;
+  box-shadow: 0 0 0 1.5px var(--ink);
+  outline: none;
+}
+@media (pointer: coarse) { .savedNameInput { height: 28px; font-size: 16px; } }
 
 .savedEmpty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 28px 18px; text-align: center; background: var(--well); border-radius: var(--r-group); }
 .savedEmptyIcon { display: grid; place-items: center; width: 40px; height: 40px; color: var(--muted); background: #fff; border-radius: 50%; box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }

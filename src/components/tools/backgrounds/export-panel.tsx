@@ -185,7 +185,7 @@ export function ExportOptions({
 }
 
 /** The chosen export's second action and a link to the design: under the main action, or on phones after the choices. */
-export function ExportMore({ choice, exporter, code, onCopyLink }: { choice: ExportChoice; exporter: Exporter; code: CodeExporter; onCopyLink: () => void }) {
+export function ExportMore({ choice, exporter, code, onCopyLink, copyingLink = false }: { choice: ExportChoice; exporter: Exporter; code: CodeExporter; onCopyLink: () => void; copyingLink?: boolean }) {
   const busy = exporter.job.state === "working";
   return (
     <div className={styles.footRow}>
@@ -201,7 +201,11 @@ export function ExportMore({ choice, exporter, code, onCopyLink }: { choice: Exp
       ) : (
         <span />
       )}
-      <button type="button" className={styles.textButton} onClick={onCopyLink}><Link2 size={14} aria-hidden="true" />Copy link</button>
+      {/* a short link takes a moment to make: the button says so meanwhile */}
+      <button type="button" className={styles.textButton} aria-disabled={copyingLink || undefined} onClick={copyingLink ? undefined : onCopyLink}>
+        <Link2 size={14} aria-hidden="true" />
+        {copyingLink ? "Making link…" : "Copy link"}
+      </button>
     </div>
   );
 }
@@ -211,7 +215,7 @@ export function ExportMore({ choice, exporter, code, onCopyLink }: { choice: Exp
  * to the design. While an export runs, its progress and Cancel take their place; once saved, "Save again". Phones
  * pass `more={false}` and show the second row after the choices instead, so the short panel keeps room.
  */
-export function ExportActions({ choice, exporter, code, onCopyLink, more = true }: { choice: ExportChoice; exporter: Exporter; code: CodeExporter; onCopyLink: () => void; more?: boolean }) {
+export function ExportActions({ choice, exporter, code, onCopyLink, copyingLink = false, more = true }: { choice: ExportChoice; exporter: Exporter; code: CodeExporter; onCopyLink: () => void; copyingLink?: boolean; more?: boolean }) {
   const { job } = exporter;
   const format = choice.kind === "image" ? choice.format : exporter.clipFormat;
   const main = {
@@ -222,7 +226,7 @@ export function ExportActions({ choice, exporter, code, onCopyLink, more = true 
   }[choice.kind];
   const Icon = main.icon;
   const exportable = choice.kind === "image" || choice.kind === "video";
-  const moreRow = more ? <ExportMore choice={choice} exporter={exporter} code={code} onCopyLink={onCopyLink} /> : null;
+  const moreRow = more ? <ExportMore choice={choice} exporter={exporter} code={code} onCopyLink={onCopyLink} copyingLink={copyingLink} /> : null;
 
   if (job.state === "working") {
     const percent = job.progress === null ? null : Math.round(job.progress * 100);

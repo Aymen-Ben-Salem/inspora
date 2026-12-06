@@ -42,6 +42,23 @@ export function canSaveTools(viewer: ToolsViewer, site: ToolsSite | null = tools
   return canUseTools(viewer, site) && viewer.userId !== null;
 }
 
+/** How much one account may keep and make in the tools. */
+export type ToolsLimits = {
+  /** Designs saved in the account, for each tool. */
+  savedDesigns: number;
+  /** New short share links. A link to a design already shared is that same link, so it doesn't count again. */
+  shareLinks: { perHour: number; perDay: number };
+};
+
+// Provisional (user, 2026-12-06): the real numbers are set with the Pro plan, here, once its costs are known.
+// Until then these only bound abuse on Preview.
+const PROVISIONAL_LIMITS: ToolsLimits = { savedDesigns: 500, shareLinks: { perHour: 30, perDay: 200 } };
+
+/** The viewer's limits, or null when they can't save designs or make short links at all. */
+export function toolsLimits(viewer: ToolsViewer, site: ToolsSite | null = toolsSite()): ToolsLimits | null {
+  return canSaveTools(viewer, site) ? PROVISIONAL_LIMITS : null;
+}
+
 /** The tools the viewer can open, in list order: every tool on Preview, finished ones on the launched site. */
 export function toolsFor(viewer: ToolsViewer, site: ToolsSite | null = toolsSite(), tools: readonly Tool[] = TOOLS): Tool[] {
   if (!canUseTools(viewer, site)) return [];

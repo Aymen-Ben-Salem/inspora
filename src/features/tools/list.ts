@@ -22,6 +22,9 @@ export const TOOLS: readonly Tool[] = [
   },
 ];
 
+/** Whether a value names one of the tools (anything from a request is checked with this). */
+export const isToolSlug = (value: unknown): value is ToolSlug => TOOLS.some((tool) => tool.slug === value);
+
 export function toolHref(tool: Pick<Tool, "slug">) {
   return `/tools/${tool.slug}`;
 }

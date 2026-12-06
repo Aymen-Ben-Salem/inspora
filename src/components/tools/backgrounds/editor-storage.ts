@@ -9,8 +9,9 @@ import { isFrame } from "@/features/tools/backgrounds/frames";
 import { isLookId } from "@/features/tools/backgrounds/looks";
 
 // What this browser keeps for the editor: conveniences only (the spec's "last tab, current draft, pointer
-// setting"), and until ticket 09 moves them to the account, the saved presets. Designs are kept as link codes,
-// so they pass the same checks as a link when they come back. Storage that is full or blocked keeps nothing.
+// setting"). Saved designs live in the account (ticket 09); saves made here before then wait to move into it.
+// Designs are kept as link codes, so they pass the same checks as a link when they come back. Storage that is
+// full or blocked keeps nothing.
 
 const DRAFT_KEY = "inspora.tools.backgrounds.draft";
 const TAB_KEY = "inspora.tools.backgrounds.tab";
@@ -29,6 +30,13 @@ function write(key: string, value: string) {
     localStorage.setItem(key, value);
   } catch {
     // full or blocked: nothing is kept
+  }
+}
+function forget(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // blocked: nothing was kept
   }
 }
 
@@ -100,9 +108,9 @@ export function useFollowPointer(): [boolean, (on: boolean) => void] {
   ];
 }
 
-// ---- saved presets (in this browser until ticket 09 keeps them in the account) ----
+// ---- saves from before ticket 09, kept in this browser: they move into the account at the first signed-in visit ----
 
-export type SavedPreset = { id: string; name: string; design: Design };
+export type BrowserSave = { id: string; name: string; design: Design };
 
 /** A design kept by the mockup (before ticket 06), in its own shape; brought into this one, on the link's grid. */
 type MockupDesign = {
@@ -159,17 +167,18 @@ function fromMockup(old: MockupDesign): Design | null {
   return { ...design, locks };
 }
 
-const NO_SAVED: SavedPreset[] = [];
-let savedCache: SavedPreset[] | undefined;
-const savedListeners = new Set<() => void>();
+const NO_SAVES: BrowserSave[] = [];
+let savesCache: BrowserSave[] | undefined;
+const savesListeners = new Set<() => void>();
 
-type StoredSaved = { id?: unknown; name?: unknown; code?: unknown; locks?: unknown; design?: unknown };
+type StoredSave = { id?: unknown; name?: unknown; code?: unknown; locks?: unknown; design?: unknown };
 
-export function readSaved(): SavedPreset[] {
-  if (savedCache) return savedCache;
+/** The designs this browser saved before they were kept in the account, newest first. */
+export function readBrowserSaves(): BrowserSave[] {
+  if (savesCache) return savesCache;
   try {
     const raw: unknown = JSON.parse(read(SAVED_KEY) ?? "[]");
-    savedCache = (Array.isArray(raw) ? (raw as StoredSaved[]) : []).flatMap((item) => {
+    savesCache = (Array.isArray(raw) ? (raw as StoredSave[]) : []).flatMap((item) => {
       if (typeof item?.id !== "string" || typeof item.name !== "string") return [];
       const design =
         typeof item.code === "string"
@@ -180,30 +189,58 @@ export function readSaved(): SavedPreset[] {
       return design ? [{ id: item.id, name: item.name, design }] : [];
     });
   } catch {
-    savedCache = [];
+    savesCache = [];
   }
-  return savedCache;
+  return savesCache;
 }
 
-export function writeSaved(next: SavedPreset[]) {
-  savedCache = next;
-  write(SAVED_KEY, JSON.stringify(next.map((item) => ({ id: item.id, name: item.name, ...keep(item.design) }))));
-  savedListeners.forEach((notify) => notify());
+/** Keeps only these of the browser's old saves (the ones not in the account yet); with none left, they're gone. */
+export function keepBrowserSaves(remaining: BrowserSave[]) {
+  savesCache = remaining.length ? remaining : NO_SAVES;
+  if (remaining.length) write(SAVED_KEY, JSON.stringify(remaining.map((item) => ({ id: item.id, name: item.name, ...keep(item.design) }))));
+  else forget(SAVED_KEY);
+  savesListeners.forEach((notify) => notify());
 }
 
-function subscribeSaved(notify: () => void) {
+function subscribeSaves(notify: () => void) {
   const onStorage = (event: StorageEvent) => {
-    if (event.key !== SAVED_KEY) return;
-    savedCache = undefined;
+    if (event.key !== SAVED_KEY && event.key !== null) return;
+    savesCache = undefined;
     notify();
   };
-  savedListeners.add(notify);
+  savesListeners.add(notify);
   window.addEventListener("storage", onStorage);
   return () => {
-    savedListeners.delete(notify);
+    savesListeners.delete(notify);
     window.removeEventListener("storage", onStorage);
   };
 }
 
-/** The saved presets, newest first. */
-export const useSavedPresets = () => useSyncExternalStore(subscribeSaved, readSaved, () => NO_SAVED);
+/** The designs this browser saved before ticket 09, still to move into an account. */
+export const useBrowserSaves = () => useSyncExternalStore(subscribeSaves, readBrowserSaves, () => NO_SAVES);
+
+// ---- a save asked for while signed out: held through sign-in (this tab only), then made ----
+
+const HELD_KEY = "inspora.tools.backgrounds.saveAfterSignIn";
+const HELD_FOR_MS = 30 * 60 * 1000;
+
+export function holdSaveForSignIn(design: Design) {
+  try {
+    sessionStorage.setItem(HELD_KEY, JSON.stringify({ ...keep(design), at: Date.now() }));
+  } catch {
+    // blocked: the design is still the draft, so Save after signing in keeps it
+  }
+}
+
+/** The design held for saving, once (it's forgotten as it's taken); null when none, or held too long ago. */
+export function takeHeldSave(): Design | null {
+  try {
+    const raw = sessionStorage.getItem(HELD_KEY);
+    if (raw === null) return null;
+    sessionStorage.removeItem(HELD_KEY);
+    const held = JSON.parse(raw) as (Kept & { at?: unknown }) | null;
+    return held && typeof held.code === "string" && typeof held.at === "number" && Date.now() - held.at < HELD_FOR_MS ? restore(held) : null;
+  } catch {
+    return null;
+  }
+}

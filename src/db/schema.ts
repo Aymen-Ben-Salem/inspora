@@ -1429,3 +1429,56 @@ export const proStripeEvents = pgTable("pro_stripe_events", {
   receivedAt: timestamp("received_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
   processedAt: timestamp("processed_at", { withTimezone: true, mode: "date" }),
 });
+
+// Inspora Tools (Preview until they launch with Pro). What a tool stores is its settings: for Moving Backgrounds
+// the design's long-link code, read back with the same decoder as a link, never a picture or an uploaded photo.
+export type ToolSettings = { v: number; code: string; locks?: boolean[] };
+const TOOL_SLUGS = sql`('backgrounds', 'effects', 'mockups', 'motion')`;
+
+// A design saved in an account: the account's until it is removed or the account is deleted.
+export const toolDesigns = pgTable(
+  "tool_designs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: text("user_id").notNull(),
+    tool: text("tool").notNull(),
+    name: text("name").notNull(),
+    settings: jsonb("settings").$type<ToolSettings>().notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    index("tool_designs_user_tool_created_idx").on(t.userId, t.tool, t.createdAt.desc(), t.id.desc()),
+    check("tool_designs_tool_valid", sql`${t.tool} in ${TOOL_SLUGS}`),
+    check("tool_designs_user_not_blank", sql`length(trim(${t.userId})) > 0`),
+    check("tool_designs_name_valid", sql`char_length(${t.name}) between 1 and 60 and ${t.name} = btrim(${t.name})`),
+    check("tool_designs_settings_object", sql`jsonb_typeof(${t.settings}) = 'object'`),
+  ],
+);
+
+// A short share link (/tools/<tool>/s/<id>): stored once under a hash of what it shows (the code, the title the
+// tool wrote and the preview picture in R2) and never overwritten. Taking one down leaves a tombstone: the
+// content goes, the id stays, so the same link can't be made again. `created_by` is cleared when the account
+// that made it is deleted; the link keeps working.
+export const toolShares = pgTable(
+  "tool_shares",
+  {
+    id: text("id").primaryKey(),
+    tool: text("tool").notNull(),
+    settings: jsonb("settings").$type<ToolSettings>(),
+    title: text("title"),
+    previewKey: text("preview_key"),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).defaultNow().notNull(),
+    takenDownAt: timestamp("taken_down_at", { withTimezone: true, mode: "date" }),
+  },
+  (t) => [
+    index("tool_shares_created_by_idx").on(t.createdBy, t.createdAt.desc()),
+    check("tool_shares_id_valid", sql`${t.id} ~ '^[a-z2-7]{16}$'`),
+    check("tool_shares_tool_valid", sql`${t.tool} in ${TOOL_SLUGS}`),
+    check(
+      "tool_shares_live_or_tombstone",
+      sql`(${t.takenDownAt} is null and ${t.settings} is not null and ${t.title} is not null and ${t.previewKey} is not null) or (${t.takenDownAt} is not null and ${t.settings} is null and ${t.title} is null and ${t.previewKey} is null)`,
+    ),
+    check("tool_shares_title_valid", sql`${t.title} is null or char_length(${t.title}) between 1 and 300`),
+  ],
+);

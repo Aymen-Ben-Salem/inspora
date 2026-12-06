@@ -1,0 +1,74 @@
+import { decodeDesign } from "../backgrounds/code/link";
+import { designCredits } from "../backgrounds/credits";
+import type { Works } from "../backgrounds/presets/catalog-work";
+import type { ToolsLimits } from "../access";
+import type { ToolsData } from "../db";
+import { designSettings } from "../designs/settings";
+import { isToolSlug } from "../list";
+import { shareId } from "./ids";
+import { sharePreviewJpeg } from "./image";
+import { MAX_SHARE_IMAGE_BYTES } from "./limits";
+import { sharePath, sharePreviewKey } from "./open";
+import { findShare, liveShare, recordShare, shareAllowance } from "./repository";
+import { creditablePosts, shareTitle } from "./title";
+
+// Short links: made by signed-in accounts from the editor, opened by anyone. A link shows only what the tool wrote:
+// the design's settings (read with the link decoder), the title the server writes from the design and the catalog,
+// and the preview picture the server encoded. Each is stored once under its hash and never changed.
+
+export type ShareDeps = {
+  data: ToolsData;
+  /** The credited works that are public now, from the catalog. */
+  works: (posts: string[]) => Promise<Works>;
+  /** Stores a preview at its key, once: a key always holds the same picture. */
+  storePreview: (key: string, jpeg: Uint8Array) => Promise<void>;
+  removePreview: (key: string) => Promise<void>;
+};
+
+/** A signed-in account allowed to make short links, with its limits (access.ts decides both). */
+export type ShareAccount = { userId: string; limits: ToolsLimits };
+
+export type ShareFailure = "signed-out" | "invalid" | "limited" | "taken-down" | "unavailable";
+export type ShareResult = { ok: true; id: string; path: string } | { ok: false; reason: ShareFailure };
+
+const FIELDS = ["tool", "code", "image"] as const;
+
+/**
+ * Makes the short link for a design. The form holds exactly `tool`, `code` (the design's link code) and `image` (the
+ * 1200×630 JPEG preview); anything more, such as a title of the sender's own, is refused. The same design and picture
+ * shared again is the same link and counts nothing; an account past its limit gets no new link until it eases.
+ */
+export async function createShare(deps: ShareDeps, account: ShareAccount, form: unknown): Promise<ShareResult> {
+  const invalid = { ok: false, reason: "invalid" } as const;
+  if (!(form instanceof FormData)) return invalid;
+  const keys = [...form.keys()];
+  if (keys.length !== FIELDS.length || FIELDS.some((field) => form.getAll(field).length !== 1)) return invalid;
+  const tool = form.get("tool");
+  const code = form.get("code");
+  const image = form.get("image");
+  if (!isToolSlug(tool) || typeof code !== "string" || !(image instanceof Blob) || image.size > MAX_SHARE_IMAGE_BYTES) return invalid;
+  const settings = designSettings(tool, code);
+  const design = settings && decodeDesign(settings.code);
+  if (!settings || !design) return invalid;
+
+  const now = deps.data.now?.() ?? new Date();
+  if (!(await deps.data.read((db) => shareAllowance(db, account.userId, account.limits.shareLinks, now)))) return { ok: false, reason: "limited" };
+
+  const jpeg = await sharePreviewJpeg(new Uint8Array(await image.arrayBuffer()));
+  if (!jpeg) return invalid;
+  const works = await deps.works(creditablePosts(design));
+  const title = shareTitle(design, designCredits(design, design.origin, works));
+  const id = shareId({ tool, code: settings.code, title, image: jpeg });
+
+  const known = await deps.data.read((db) => findShare(db, id));
+  if (known) return liveShare(known) ? { ok: true, id, path: sharePath(tool, id) } : { ok: false, reason: "taken-down" };
+
+  const previewKey = sharePreviewKey(tool, id);
+  await deps.storePreview(previewKey, jpeg);
+  const outcome = await deps.data.write((tx) => recordShare(tx, { id, tool, settings, title, previewKey, createdBy: account.userId }, account.limits.shareLinks, now));
+  if (outcome.kind === "created" || outcome.kind === "existing") return { ok: true, id, path: sharePath(tool, id) };
+  // Taken down while this was being made: its id stays a tombstone, so its picture can go at once. (A link refused
+  // for the limit in a race keeps its picture: another account may be recording the same link this moment.)
+  if (outcome.kind === "taken-down") await deps.removePreview(previewKey);
+  return { ok: false, reason: outcome.kind };
+}

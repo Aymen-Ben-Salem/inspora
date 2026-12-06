@@ -194,6 +194,32 @@ export async function getR2MediaAsset(storageKey: string) {
   };
 }
 
+/**
+ * Stores public bytes the server made at a content-addressed key, once: a key that already holds an object keeps it
+ * (R2 refuses the write), since the same key always means the same bytes.
+ */
+export async function putR2PublicObjectOnce(input: { storageKey: string; bytes: Uint8Array; contentType: string }) {
+  const configuration = requireConfiguration();
+  const client = createClient(configuration);
+  try {
+    await client.send(
+      new PutObjectCommand({
+        Bucket: configuration.bucket,
+        Key: input.storageKey,
+        Body: input.bytes,
+        ContentType: input.contentType,
+        CacheControl: CACHE_CONTROL,
+        IfNoneMatch: "*",
+      }),
+      { abortSignal: AbortSignal.timeout(10000) },
+    );
+  } catch (error) {
+    if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 412) throw error;
+  } finally {
+    client.destroy();
+  }
+}
+
 export async function deleteR2StorageKeys(storageKeys: string[]) {
   const keys = [...new Set(storageKeys.filter(Boolean))];
   if (keys.length === 0) return;

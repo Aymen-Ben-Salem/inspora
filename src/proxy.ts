@@ -4,11 +4,45 @@ import { NextResponse } from "next/server";
 
 import { getClerkAuthorizedParties, isClerkConfigured } from "@/auth/config";
 import { anyone, canOpenToolsPath } from "@/features/tools/access";
+import { type ToolSlug, isToolSlug } from "@/features/tools/list";
+import { SHARE_HEADER, shareHeader } from "@/features/tools/shares/header";
 
 const authorizedParties = getClerkAuthorizedParties();
 const withClerk = clerkMiddleware(
   authorizedParties.length > 0 ? { authorizedParties } : undefined,
 );
+
+const SHARE_ROUTE = /^\/tools\/([a-z]+)\/s\/([^/]+)$/;
+const SHARE_UNAVAILABLE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Briefly unavailable — Inspora</title></head><body style="font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:20vh auto;padding:0 24px;color:#262626"><h1 style="font-size:20px;font-weight:600">This link is briefly unavailable</h1><p>Inspora couldn't open this design just now. Try the link again in a moment.</p></body></html>`;
+
+/**
+ * A short link (/tools/<tool>/s/<id>): GET and HEAD only. It is looked up here, before anything renders, so an
+ * address no link can have is the site's 404, an outage is a 503 that nothing caches, and the page gets what was
+ * found in a request header. Unknown and taken-down links open the editor (the page says so).
+ */
+async function answerShareLink(request: NextRequest, tool: ToolSlug, segment: string) {
+  const noindex = { "X-Robots-Tag": "noindex" };
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new NextResponse(null, { status: 405, headers: { Allow: "GET, HEAD", "Cache-Control": "no-store", ...noindex } });
+  }
+  let found;
+  try {
+    const { lookUpShareNow } = await import("@/features/tools/shares/lookup");
+    found = await lookUpShareNow(tool, segment);
+  } catch (error) {
+    console.error("A short link couldn't be looked up.", error);
+    return new NextResponse(request.method === "HEAD" ? null : SHARE_UNAVAILABLE, {
+      status: 503,
+      headers: { "Cache-Control": "no-store", "Retry-After": "30", "Content-Type": "text/html; charset=utf-8", ...noindex },
+    });
+  }
+  if (found.kind === "not-found") return NextResponse.rewrite(new URL("/_tools-not-served", request.url));
+  const headers = new Headers(request.headers);
+  headers.set(SHARE_HEADER, shareHeader(found));
+  const response = NextResponse.next({ request: { headers } });
+  response.headers.set("X-Robots-Tag", "noindex");
+  return response;
+}
 
 export default function proxy(request: NextRequest, event: NextFetchEvent) {
   // This dedicated Preview alias serves only the authenticated catalog feed.
@@ -23,6 +57,8 @@ export default function proxy(request: NextRequest, event: NextFetchEvent) {
   if (pathname === "/tools" || pathname.startsWith("/tools/")) {
     // A tools URL this site doesn't serve gets the site's 404 page before anything renders (see access.ts).
     if (!canOpenToolsPath(anyone, pathname)) return NextResponse.rewrite(new URL("/_tools-not-served", request.url));
+    const share = SHARE_ROUTE.exec(pathname);
+    if (share && isToolSlug(share[1]) && !request.headers.has("next-action")) return answerShareLink(request, share[1], share[2]);
     // Tools pages don't read the session; only their Server Actions need Clerk.
     if (!request.headers.has("next-action")) return NextResponse.next();
   }

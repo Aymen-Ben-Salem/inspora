@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anyone, canOpenToolsPath, canSaveTools, canUseTool, canUseToolDevPages, canUseTools, toolsFor, toolsSite } from "./access";
+import { anyone, canOpenToolsPath, canSaveTools, canUseTool, canUseToolDevPages, canUseTools, toolsFor, toolsLimits, toolsSite } from "./access";
 import { TOOLS } from "./list";
 
 const signedIn = { userId: "user_123" };
@@ -27,6 +27,12 @@ describe("where the tools are served", () => {
     expect(canSaveTools(signedIn, "preview")).toBe(true);
     expect(canSaveTools(anyone, "preview")).toBe(false);
     expect(canSaveTools(signedIn, null)).toBe(false);
+  });
+
+  it("bounds what a signed-in account keeps and makes, and gives no limits to anyone who can't save", () => {
+    expect(toolsLimits(signedIn, "preview")).toEqual({ savedDesigns: 500, shareLinks: { perHour: 30, perDay: 200 } });
+    expect(toolsLimits(anyone, "preview")).toBeNull();
+    expect(toolsLimits(signedIn, null)).toBeNull();
   });
 });
 

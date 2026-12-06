@@ -28,6 +28,7 @@ import {
 } from "../../db/schema";
 import { withWriteTransaction, type WriteTx } from "../../db/write-client";
 import { requireProClosureBeforeIdentityDeletion } from "../pro/deletion";
+import { forgetToolsAccount } from "../tools/account-deletion";
 import {
   createR2PresignedUpload,
   deleteR2StorageKeys,
@@ -572,6 +573,7 @@ async function processAccountDeletion(userId: string) {
     await tx.delete(creatorClaims).where(eq(creatorClaims.requesterUserId, userId));
     await tx.delete(profileMessages).where(eq(profileMessages.ownerUserId, userId));
     await tx.delete(savedPosts).where(eq(savedPosts.userId, userId));
+    await forgetToolsAccount(tx as never, userId);
     await tx.delete(submissionReceipts).where(eq(submissionReceipts.ownerUserId, userId));
     await tx.delete(submissionQuotaEvents).where(eq(submissionQuotaEvents.ownerUserId, userId));
     return uploads.map((upload) => upload.id);

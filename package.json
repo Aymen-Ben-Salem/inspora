@@ -28,7 +28,8 @@
     "media:cleanup:r2-orphans": "tsx scripts/cleanup-r2-orphans.ts",
     "backup:production": "tsx scripts/backup-production.ts",
     "dev:reset-samples": "tsx scripts/reset-dev-samples.ts",
-    "media:create-production-video-previews": "tsx scripts/create-production-video-previews.ts"
+    "media:create-production-video-previews": "tsx scripts/create-production-video-previews.ts",
+    "tools:takedown": "tsx scripts/takedown-tool-share.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1106.0",

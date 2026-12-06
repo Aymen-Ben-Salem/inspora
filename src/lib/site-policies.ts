@@ -10,7 +10,7 @@ export type SitePolicy = {
 
 export const privacyPolicy: SitePolicy = {
   "title": "Privacy policy",
-  "description": "How Inspora handles account information, Google and X connections, published work, payments and audience analytics.",
+  "description": "How Inspora handles account information, Google and X connections, published work, payments, Inspora Tools and audience analytics.",
   "path": "/privacy",
   "sections": [
     {
@@ -68,6 +68,15 @@ export const privacyPolicy: SitePolicy = {
           "label": "Cloudflare privacy policy",
           "href": "https://www.cloudflare.com/privacypolicy/"
         }
+      ]
+    },
+    {
+      "id": "tools",
+      "title": "Inspora Tools",
+      "paragraphs": [
+        "Inspora Tools run in your browser. A photo you use in a tool, such as one you take colours from, stays on your device; it is not uploaded. To open where you left off, the editor keeps your current design, the last tab you had open and your pointer setting in this browser's storage.",
+        "When you save a design while signed in, Inspora keeps its settings and the name you give it in your account, never a picture. A saved design stays until you remove it or delete your account; removing it deletes it.",
+        "A long link carries the design in the link itself, and nothing is stored. A short link stores the design's settings, a title the tool writes from the design and the works it credits, a preview picture of the design, and which account made it, so short links can be limited and misuse handled. Anyone with a short link can open it, and services such as X, WhatsApp and Slack show its preview. Short links are kept so they keep working: deleting your account removes your account from them, not the links. To have a short link taken down, contact us with its address."
       ]
     },
     {
@@ -151,7 +160,7 @@ export const termsPolicy: SitePolicy = {
       "id": "privacy",
       "title": "Privacy and requests",
       "paragraphs": [
-        "The Privacy policy explains account information, provider connections, payments and audience analytics. Featured work remains subject to its original rights, and following an external link takes you to a separate service.",
+        "The Privacy policy explains account information, provider connections, payments, Inspora Tools and audience analytics. Featured work remains subject to its original rights, and following an external link takes you to a separate service.",
         "For questions about your account or information, corrections, or a rights-holder removal request, contact the Inspora team using the email below. Include the relevant Inspora URL and the information needed to identify and review your request."
       ],
       "links": [

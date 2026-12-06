@@ -70,11 +70,35 @@ export const KEYFRAME_SECONDS = 2;
 export const AVC_QUANTIZER: Record<Quality, number> = { low: 30, medium: 22, high: 10, max: 8 };
 
 /**
- * The quantizer for a clip whose warm-up came to `rate` bits a second at `quantizer`: raised until the rate fits the
- * quality's bitrate, `cap` (H.264 spends about half the bits for every 6 steps), so Max stays about 20 Mbit/s at
- * 1080p60 at most however busy the picture.
+ * Where H.264's usual rule (about half the bits for every 6 steps) puts the quantizer for a clip that came to `rate`
+ * bits a second at `quantizer`, to fit the quality's bitrate, `cap`. Only a first guess: see searchQuantizer.
  */
 export function cappedQuantizer(quantizer: number, rate: number, cap: number): number {
   if (!(rate > cap) || !(cap > 0)) return quantizer;
   return Math.min(51, quantizer + Math.ceil(6 * Math.log2(rate / cap)));
+}
+
+/** The coarsest quantizer H.264 has. */
+const COARSEST = 51;
+
+/**
+ * The finest quantizer above `from` at which a clip stays within `cap` bits a second, for a clip that came to `rate`
+ * at `from`. `rateAt` measures one. The usual rule's guess is tried first, then the range left is halved down to one
+ * step. A grainy design needs the search: its bits don't fall evenly but off a cliff (one came to 200 Mbit/s at 10
+ * and 0.4 at 34, its grain gone), so the guess alone lands far too coarse.
+ */
+export async function searchQuantizer(from: number, rate: number, cap: number, rateAt: (quantizer: number) => Promise<number>): Promise<number> {
+  let over = from; // known to pass the cap
+  let within = COARSEST; // known to stay within it, or the coarsest there is
+  const guess = cappedQuantizer(from, rate, cap);
+  if (guess > over && guess < within) {
+    if ((await rateAt(guess)) <= cap) within = guess;
+    else over = guess;
+  }
+  while (within - over > 1) {
+    const middle = Math.floor((over + within) / 2);
+    if ((await rateAt(middle)) <= cap) within = middle;
+    else over = middle;
+  }
+  return within;
 }

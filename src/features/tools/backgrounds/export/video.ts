@@ -2,10 +2,10 @@ import { changesEveryFrame } from "../effects";
 import type { BackgroundDesign } from "../renderer";
 import { type ClipPlan, frameDuration, framePhase, frameTimestamp, noiseFrame } from "./clip";
 import { soundAvcC } from "./avc";
-import { ExportError, drawFrame, withEngine, yieldToPage } from "./engine";
+import { type Engine, ExportError, drawFrame, withEngine, yieldToPage } from "./engine";
 import { ByteSink } from "./sink";
 import { type DeviceLimits, type Quality, clipSupersample } from "./sizes";
-import { AVC_QUANTIZER, KEYFRAME_SECONDS, avcCodecs, cappedQuantizer, videoBitrate, vp9Codecs } from "./video-config";
+import { AVC_QUANTIZER, KEYFRAME_SECONDS, avcCodecs, searchQuantizer, videoBitrate, vp9Codecs } from "./video-config";
 
 // MP4 (H.264) and WebM (VP9) through WebCodecs: every frame is drawn at its exact place in the loop and encoded,
 // however long that takes, so the clip is smooth whatever the computer. The muxers load only when a clip is made.
@@ -27,9 +27,9 @@ export type VideoRequest = {
 export const hasVideoEncoder = () => typeof VideoEncoder !== "undefined" && typeof VideoFrame !== "undefined";
 
 /**
- * How a clip is encoded. With a `quantizer`, H.264 at that quantizer every frame (constant quality), raised after the
- * warm-up if the clip would pass `cap` bits a second; without, at the bitrate in `config`. `cap` is the quality's
- * bitrate either way.
+ * How a clip is encoded. With a `quantizer`, H.264 at that quantizer every frame (constant quality), made coarser
+ * after the warm-up if the clip would pass `cap` bits a second (see fitQuantizer); without, at the bitrate in
+ * `config`. `cap` is the quality's bitrate either way.
  */
 export type VideoSetup = { config: VideoEncoderConfig; quantizer: number | null; cap: number };
 
@@ -168,6 +168,57 @@ export async function encodesFormat(format: VideoRequest["format"], design: Back
 /** The bits a second a run of encoded frames came to. */
 const rateOf = (bytes: number, frames: number, fps: number) => (frames ? (bytes * 8 * fps) / frames : 0);
 
+/** The frames each quantizer is tried on: the clip's opening keyframe and the frames after it. */
+const FIT_FRAMES = 6;
+
+/**
+ * The quantizer that keeps the clip within its quality's bitrate, once the warm-up found the quality's own (`from`)
+ * passes it at `rate`. Each quantizer searchQuantizer asks about is tried on the clip's opening frames, with an
+ * encoder of its own, and the clip's rate worked out from them: a keyframe every two seconds and the frames between
+ * at the tried frames' mean.
+ */
+async function fitQuantizer(engine: Engine, request: VideoRequest, setup: VideoSetup, from: number, rate: number, signal?: AbortSignal): Promise<number> {
+  const { plan } = request;
+  const group = Math.max(1, Math.round(plan.fps * KEYFRAME_SECONDS));
+  const sizes: number[] = [];
+  let failure: unknown = null;
+  let tried = 0;
+  const encoder = new VideoEncoder({
+    output: (chunk) => {
+      sizes.push(chunk.byteLength);
+    },
+    error: (error) => {
+      failure ??= error;
+    },
+  });
+  try {
+    encoder.configure(setup.config);
+    return await searchQuantizer(from, rate, setup.cap, async (quantizer) => {
+      sizes.length = 0;
+      for (let i = 0; i < FIT_FRAMES; i++) {
+        signal?.throwIfAborted();
+        await drawFrame(engine, request.design, frameRequest(request, i), signal);
+        const at = tried * FIT_FRAMES + i; // the tries follow one another on the encoder's clock
+        const frame = new VideoFrame(engine.canvas, { timestamp: frameTimestamp(plan, at), duration: frameDuration(plan, at) });
+        try {
+          encoder.encode(frame, { keyFrame: i === 0, avc: { quantizer } });
+        } finally {
+          frame.close();
+        }
+        await yieldToPage();
+      }
+      tried += 1;
+      await flushWithin(encoder);
+      if (failure) throw failure;
+      const [key = 0, ...rest] = sizes;
+      const other = rest.length ? rest.reduce((sum, bytes) => sum + bytes, 0) / rest.length : key;
+      return ((key + other * (group - 1)) * 8 * plan.fps) / group;
+    });
+  } finally {
+    if (encoder.state !== "closed") encoder.close();
+  }
+}
+
 /**
  * Frames the encoder warms up on before the clip: one keyframe's group, the loop's last two seconds, so the clip's
  * opening keyframe is made in the state every later one is, and the loop's restart looks like any keyframe inside.
@@ -305,7 +356,13 @@ export async function encodeVideo(request: VideoRequest, setup: VideoSetup, onPr
         if (failure) throw failure;
         const index = i - preRoll;
         // the warm-up showed what the quantizer costs here: coarser if the clip would pass the quality's bitrate
-        if (index === 0 && quantizer !== null) quantizer = cappedQuantizer(quantizer, rateOf(warmBytes, warmFrames, plan.fps), setup.cap);
+        if (index === 0 && quantizer !== null) {
+          const rate = rateOf(warmBytes, warmFrames, plan.fps);
+          if (rate > setup.cap) {
+            quantizer = await fitQuantizer(engine, request, setup, quantizer, rate, signal);
+            lastOutput = performance.now(); // the clip's encoder waited meanwhile
+          }
+        }
         await drawFrame(engine, request.design, frameRequest(request, index), signal);
         const frame = new VideoFrame(engine.canvas, { timestamp: frameTimestamp(plan, i), duration: frameDuration(plan, i) });
         try {
@@ -386,7 +443,13 @@ export function sampleVideo(request: VideoRequest, setup: VideoSetup, signal?: A
         signal?.throwIfAborted();
         if (failure) throw failure;
         const index = i - warm;
-        if (index === 0 && quantizer !== null) quantizer = cappedQuantizer(quantizer, rateOf(warmBytes, warmFrames, plan.fps), setup.cap);
+        if (index === 0 && quantizer !== null) {
+          const rate = rateOf(warmBytes, warmFrames, plan.fps);
+          if (rate > setup.cap) {
+            quantizer = await fitQuantizer(engine, request, setup, quantizer, rate, signal);
+            lastOutput = performance.now();
+          }
+        }
         await drawFrame(engine, request.design, frameRequest(request, index), signal);
         const frame = new VideoFrame(engine.canvas, { timestamp: frameTimestamp(plan, i), duration: frameDuration(plan, i) });
         try {

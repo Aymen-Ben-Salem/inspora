@@ -99,14 +99,14 @@ export const privacyPolicy: SitePolicy = {
 
 export const termsPolicy: SitePolicy = {
   "title": "Terms of service",
-  "description": "Inspora’s archive, creator-account, attribution, submission and sponsorship policies.",
+  "description": "Inspora’s archive, creator-account, attribution, submission, tool-export and sponsorship policies.",
   "path": "/terms",
   "sections": [
     {
       "id": "archive",
       "title": "The Inspora archive",
       "paragraphs": [
-        "Inspora is a curated archive of visual design inspiration and creative work from around the web. These terms describe the policies for using the archive, creator features and sponsorship features when available.",
+        "Inspora is a curated archive of visual design inspiration and creative work from around the web. These terms describe the policies for using the archive, creator features, Inspora Tools and sponsorship features when available.",
         "Inspora collects noteworthy visual references that can help designers research ideas, approaches, and execution. Inclusion is selective rather than automatic.",
         "We look for strong craft, originality, relevance, clarity of execution, and usefulness as a design reference. Projects are added when approved, without a fixed publishing schedule.",
         "Categories describe the project's primary discipline and support browsing. We may update a title, category, credit, or source when better information becomes available.",
@@ -120,6 +120,15 @@ export const termsPolicy: SitePolicy = {
       "paragraphs": [
         "Featured work remains the property of its respective creator or rights holder. Inspora's role is to curate, organize, and direct visitors to the original source where one is available.",
         "If a creator name, project title, category, or source link is incomplete or incorrect, we welcome a correction. Broken source links can be reported through the same contact route."
+      ]
+    },
+    {
+      "id": "tool-exports",
+      "title": "Tool exports",
+      "paragraphs": [
+        "You may use what you export from Inspora Tools (images, videos, code and prompts) in your own and your clients' sites, apps and other projects, commercial ones included.",
+        "Exported code includes Inspora's renderer and shaders. You may change it and ship it inside your projects. You may not sell or share it on its own, or as part of a background tool, template, library or service.",
+        "Parts made by others, such as code under the MIT License or a font under the SIL Open Font License, keep their own licences, which are named in the files."
       ]
     },
     {

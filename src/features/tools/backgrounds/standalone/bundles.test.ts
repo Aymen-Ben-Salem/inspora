@@ -33,6 +33,13 @@ describe("the runtime exported code carries", () => {
     expect(code).not.toMatch(/<\/script|<!--/i);
   }, 30_000);
 
+  it("links Inspora's terms in both builds, so whoever holds an export can find them", async () => {
+    // HTML and React carry runtime.min.js; the prompt's .md carries runtime.js
+    for (const name of ["runtime.min.js", "runtime.js"]) {
+      expect(await bundle(name), name).toContain("Terms of use: https://www.inspora.design/terms#policy-tool-exports");
+    }
+  }, 30_000);
+
   it("loads where there's no page, as a server rendering a React component does", async () => {
     const code = await bundle("runtime.min.js");
     const scope: { InsporaBackground?: { play: unknown } } = {};

@@ -1,4 +1,5 @@
 /*! Inspora Moving Backgrounds: the renderer the editor draws with, for a page of your own. https://www.inspora.design/tools/backgrounds
+ * Terms of use: https://www.inspora.design/terms#policy-tool-exports
  *
  * Its shaders use Hash without Sine (hash12, hash22) by David Hoskins, https://www.shadertoy.com/view/4djSRW, under
  * the MIT License:

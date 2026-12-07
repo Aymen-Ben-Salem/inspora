@@ -1345,12 +1345,16 @@
   .toolButton[data-icon] { width: 44px; }
   .divider { display: none; }
   .primary { height: 44px; padding: 0 16px; font-size: 15px; }
-  /* The picture keeps its size on every tab, so the half under it does too: Export's taller half, with the picture
-     stepped back to a smaller preview, was unwanted (user, 2026-12-07). */
-  .work { height: 40dvh; padding-bottom: 8px; }
+  /* On Export the picture steps back a little, from 40 to 33% of the screen, so the choices get room and the format
+     buttons show in full; the other tabs keep one size (user, 2026-12-07, choosing "a bit bigger" over the earlier 28%). */
+  .work { height: 40dvh; padding-bottom: 8px; transition: height 380ms cubic-bezier(0.32, 0.72, 0, 1); }
+  .editor[data-exporting] .work { height: 33dvh; }
   .panel { border-top: 1px solid var(--hairline); }
   .panelHead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .sections { margin-inline: -6px; padding: 10px 6px 0; }
+  /* No fade at the half's foot: over the tab bar it read as a white glow (user, 2026-12-07). The settings stop at
+     the tab bar's line, or over Export's main action. */
+  .sections[data-more-below] { --fade-bottom: 0px; }
   .sectionBody { padding: 0 0 16px; gap: 18px; }
   .textButton, .iconButton { min-height: 44px; min-width: 44px; font-size: 15px; }
   .textButton { padding: 0 10px; margin-left: -10px; }
@@ -1386,13 +1390,16 @@
   .rail button[data-export] .railIcon { width: 40px; border-radius: 9px; }
   .switcher button { height: 40px; font-size: 14px; }
   .switcherCount { font-size: 12px; line-height: 18px; }
-  .panelFoot { padding: 8px 0 10px; }
-  /* Export's main action (and Cancel in its place while an export runs) at the size it has on a computer, with the
-     switch's 14px type: 48px was too big (user, 2026-12-07). A touch still lands on it 2px above and below, so
-     its target keeps the phone's 44px. */
-  .panelFoot :is(.primary, .secondary) { position: relative; height: 40px; font-size: 14px; }
+  /* Export's foot on one row (user, 2026-12-07): what the export comes to on the left, the main action beside it as
+     wide as its words. While an export runs, Cancel takes the action's place and the progress runs under the row. */
+  .panelFoot { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; padding: 8px 0 10px; }
+  .panelFoot > button { grid-row: 1; grid-column: 2; }
+  /* The main action (and Cancel) at the size it has on a computer, with the switch's 14px type: 48px was too big
+     (user, 2026-12-07). A touch still lands on it 2px above and below, so its target keeps the phone's 44px. */
+  .panelFoot :is(.primary, .secondary) { position: relative; width: auto; height: 40px; padding: 0 16px; font-size: 14px; }
   .panelFoot :is(.primary, .secondary)::after { content: ""; position: absolute; inset: -2px 0; }
-  .exportSummary { font-size: 13px; line-height: 18px; }
+  .exportSummary { margin: 0; font-size: 13px; line-height: 18px; text-align: left; }
+  .exportProgress { grid-column: 1 / -1; margin: 0; }
   .footRow .textButton { font-size: 15px; }
   /* Export's second action and Copy link follow the choices, their words in line with the text above them. */
   .sectionBody > .footRow { margin-inline: -10px; }
@@ -1431,7 +1438,7 @@
     column-gap: 12px;
     padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
   }
-  .work { height: auto; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .work, .editor[data-exporting] .work { height: auto; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
   .panel { border-top: 0; }
   .rail { margin: 0 calc(-1 * max(12px, env(safe-area-inset-right))) 0 0; }
   /* over the picture's foot, clear of the tabs */

@@ -1629,7 +1629,6 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
       data-wide={wide || undefined}
       data-library-hidden={(wide && !libraryOpen) || undefined}
       data-panel-hidden={!panelShown || undefined}
-      data-exporting={section === "export" || undefined}
       data-tips-off={tipsOff || undefined}
     >
       <h1 className={styles.srOnly}>Moving Backgrounds</h1>

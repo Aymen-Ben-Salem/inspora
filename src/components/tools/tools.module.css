@@ -1345,9 +1345,9 @@
   .toolButton[data-icon] { width: 44px; }
   .divider { display: none; }
   .primary { height: 44px; padding: 0 16px; font-size: 15px; }
-  .work { height: 40dvh; padding-bottom: 8px; transition: height 380ms cubic-bezier(0.32, 0.72, 0, 1); }
-  /* Exporting, the picture steps back to a smaller preview so the choices and the main action share the screen. */
-  .editor[data-exporting] .work { height: 28dvh; }
+  /* The picture keeps its size on every tab, so the half under it does too: Export's taller half, with the picture
+     stepped back to a smaller preview, was unwanted (user, 2026-12-07). */
+  .work { height: 40dvh; padding-bottom: 8px; }
   .panel { border-top: 1px solid var(--hairline); }
   .panelHead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .sections { margin-inline: -6px; padding: 10px 6px 0; }
@@ -1431,7 +1431,7 @@
     column-gap: 12px;
     padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
   }
-  .work, .editor[data-exporting] .work { height: auto; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .work { height: auto; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
   .panel { border-top: 0; }
   .rail { margin: 0 calc(-1 * max(12px, env(safe-area-inset-right))) 0 0; }
   /* over the picture's foot, clear of the tabs */

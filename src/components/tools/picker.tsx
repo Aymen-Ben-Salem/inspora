@@ -100,7 +100,7 @@ export function Picker({
   if (!open) return null;
   if (phone) {
     // Drawn at the page's top level: inside the editor, the toolbar's layer and the panel's fade mask would keep
-    // the sheet under the panel's pinned controls and the site's header.
+    // the sheet under the panel's top controls and the site's header.
     return createPortal(
       <div className={styles.sheetHost}>
         <BottomSheet open onClose={onClose} title={title} description={description}>

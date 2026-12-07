@@ -666,8 +666,9 @@
 .headAction:hover:not(:disabled) { color: var(--ink); background: var(--well); }
 .headAction:disabled { color: #c4c4c4; cursor: default; }
 
-/* Kept at the top of a panel while what's under it scrolls: the presets' search, the Shape tab's shape menu. */
-.pinned { position: relative; z-index: 6; display: flex; flex: none; flex-direction: column; gap: 8px; padding: 0 12px 8px; }
+/* What a panel shows first (the presets' switch and search, the Shape tab's shape menu, the export kinds): kept at the
+   top while what's under it scrolls, except on phones, where it scrolls with the rest. */
+.panelTop { position: relative; z-index: 6; display: flex; flex: none; flex-direction: column; gap: 8px; padding: 0 12px 8px; }
 
 /* Views of one place (Inspora's presets or your saved ones; Image, Video, Code or Prompt): a soft track with a
    white thumb that slides to the chosen view, as on iOS. */
@@ -1334,7 +1335,9 @@
   .toolbar { height: auto; gap: 4px; padding: 4px 0; }
   .toolGroup { gap: 0; }
   .stageArea, .stageBox, .original { border-radius: 10px; }
-  .pinned { padding: 12px 0 0; }
+  /* The half under the picture scrolls as one (user, 2026-12-07): the panel's top part sits in the scrolling
+     sections, over the settings. */
+  .panelTop { padding: 0 0 10px; }
   .search { height: 44px; }
   .search input { font-size: 16px; }
   .search button { width: 36px; height: 36px; }

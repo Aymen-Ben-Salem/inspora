@@ -496,6 +496,16 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   const stageRef = useRef<HTMLDivElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
+  // The panel's scrolling part: its fades, and held so a newly chosen tab can start at its top.
+  const panelScroll = useRef<HTMLDivElement | null>(null);
+  const panelSections = useCallback((node: HTMLDivElement | null) => {
+    panelScroll.current = node;
+    const stop = scrollFade(node);
+    return () => {
+      panelScroll.current = null;
+      stop?.();
+    };
+  }, []);
   const trialTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const trying = useRef(false);
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -959,6 +969,8 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   const panelShown = phone || panelOpen;
   const hidePanel = () => setPanelOpen(false);
   const openSection = (id: Section) => {
+    // a newly chosen tab starts at its top, not where the last one was scrolled to
+    if (id !== section) panelScroll.current?.scrollTo({ top: 0 });
     setSection(id);
     writeTab(id);
     if (id !== "export") setLastEdited(id);
@@ -1216,9 +1228,9 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     ) : (
       savedNote("No saved presets yet", "Designs you save with the bookmark in the toolbar show up here.", <button type="button" className={styles.secondary} onClick={saveDesign}>Save this design</button>)
     );
-  // Inspora's presets or your saved ones, then the search, kept at the top while the presets scroll.
+  // Inspora's presets or your saved ones, then the search, over the presets.
   const presetsTop = (
-    <div className={styles.pinned}>
+    <div className={styles.panelTop}>
       <Switcher
         id="presets-view"
         label="Presets to show"
@@ -1242,9 +1254,9 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     </>
   );
 
-  // The Shape tab starts with this menu of every shape; it stays put while the settings below it scroll.
+  // The Shape tab starts with this menu of every shape, over the shape's settings.
   const shapeMenu = (
-    <div className={styles.pinned}>
+    <div className={styles.panelTop}>
       <button
         ref={shapeTrigger}
         type="button"
@@ -1296,6 +1308,19 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
         ) : null}
       </Picker>
     </div>
+  );
+  // What the tab shows first. On larger screens it stays at the top of the panel while the rest scrolls; on phones
+  // it scrolls with the rest, so the half under the picture moves as one, as the Colours tab does (user, 2026-12-07).
+  const panelTop = (
+    <>
+      {section === "presets" ? presetsTop : null}
+      {section === "shape" ? shapeMenu : null}
+      {section === "export" ? (
+        <div className={styles.panelTop}>
+          <ExportKinds value={exportChoice.kind} onChange={(kind) => setExportChoice({ ...exportChoice, kind })} />
+        </div>
+      ) : null}
+    </>
   );
 
   // The palettes from works and the effect tiles change only with what they show: the palette or effects chosen.
@@ -1851,14 +1876,9 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
             </button>
           ) : null}
         </div>
-        {section === "presets" ? presetsTop : null}
-        {section === "shape" ? shapeMenu : null}
-        {section === "export" ? (
-          <div className={styles.pinned}>
-            <ExportKinds value={exportChoice.kind} onChange={(kind) => setExportChoice({ ...exportChoice, kind })} />
-          </div>
-        ) : null}
-        <div ref={scrollFade} className={styles.sections}>
+        {phone ? null : panelTop}
+        <div ref={panelSections} className={styles.sections}>
+          {phone ? panelTop : null}
           {section === "export" ? (
             <div key={`export-${exportChoice.kind}`} id={`export-kind-${exportChoice.kind}-panel`} role="tabpanel" aria-labelledby={`export-kind-${exportChoice.kind}`} className={styles.sectionBody}>
               {body.export()}

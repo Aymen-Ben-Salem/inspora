@@ -81,6 +81,7 @@ import { LOOKS, lookById } from "@/features/tools/backgrounds/looks";
 import { LISTED_HOUSE_PRESETS, WORK_PRESETS, designKey, presetById, presetDesign, sameAsPreset, workPreset } from "@/features/tools/backgrounds/presets";
 import { type Works, workHref } from "@/features/tools/backgrounds/presets/catalog-work";
 import { sharePreview } from "@/features/tools/backgrounds/export/share-preview";
+import { imageSizes } from "@/features/tools/backgrounds/export/sizes";
 import { TAU, type BackgroundDesign, type StillView, lookDesign, queueStill } from "@/features/tools/backgrounds/renderer";
 import { createShareLink } from "@/features/tools/shares/actions";
 import type { ShareFailure } from "@/features/tools/shares/service";
@@ -123,7 +124,7 @@ const FRAMES: [Frame, string, string][] = [
   ["fill", "Fill", "Any size"], ["16:9", "16:9", "Video, slides"], ["4:3", "4:3", "Slides"], ["1:1", "1:1", "Square post"], ["4:5", "4:5", "Portrait post"], ["9:16", "9:16", "Story, phone"],
 ];
 const PLACEMENT_MENU: [Frame, string, string][] = [
-  ["hero", "Website hero", "With a headline"], ["card", "Card", "A payment card"], ["phone", "Phone", "Lock screen"], ["xhead", "X header", "With the profile"], ["signin", "Sign-in page", "Behind a login"], ["desktop", "Desktop", "With a dock"],
+  ["hero", "Website hero", "With a headline"], ["card", "Card", "A payment card"], ["phone", "Phone", "Lock screen"], ["xhead", "X header", "With the avatar"], ["signin", "Sign-in page", "Behind a login"], ["desktop", "Desktop", "With a dock"],
 ];
 const GLYPH: Partial<Record<Frame, [number, number]>> = {
   fill: [18, 13], "16:9": [22, 12.5], "4:3": [18, 13.5], "1:1": [14, 14], "4:5": [12, 15], "9:16": [9, 16],
@@ -141,12 +142,15 @@ function FrameGlyph({ frame }: { frame: Frame }) {
   return <i className={styles.glyph} data-frame={frame} style={{ width: size[0], height: size[1] }} aria-hidden="true" />;
 }
 
-/** Arrow keys move the checked frame's focus through the whole menu, top to bottom then the next column. */
+/**
+ * Arrow keys move the checked frame's focus through the whole menu, top to bottom then the next column; Home and
+ * End go to its first and last rows.
+ */
 function moveRadio(event: ReactKeyboardEvent<HTMLElement>) {
   const radios = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
   const index = radios.indexOf(document.activeElement as HTMLElement);
   if (index < 0) return;
-  const step = { ArrowDown: 1, ArrowRight: 6, ArrowUp: -1, ArrowLeft: -6 }[event.key];
+  const step = { ArrowDown: 1, ArrowRight: 6, ArrowUp: -1, ArrowLeft: -6, Home: -radios.length, End: radios.length }[event.key];
   if (!step) return;
   event.preventDefault();
   const next = radios[Math.max(0, Math.min(radios.length - 1, index + step))];
@@ -161,9 +165,12 @@ function frameName(frame: Frame) {
   return size ? `${size[0]} × ${size[1]}` : "Fill";
 }
 
-/** A custom size from what was typed: each side brought into 64–8192 and the shape to 8:1 at most; null for an empty side. */
+/**
+ * A custom size from what was typed: each side brought into 64–8192 and the shape to 8:1 at most; null for an empty
+ * or zero side, which is marked rather than guessed.
+ */
 function customFrom(w: string, h: string): Frame | null {
-  if (!w || !h) return null;
+  if (!Number(w) || !Number(h)) return null;
   let width = Math.max(MIN_SIDE, Math.min(MAX_SIDE, Number(w)));
   let height = Math.max(MIN_SIDE, Math.min(MAX_SIDE, Number(h)));
   if (width > MAX_RATIO * height) height = Math.ceil(width / MAX_RATIO);
@@ -299,15 +306,19 @@ function SearchField({ value, onChange, inputRef, placeholder }: { value: string
   );
 }
 
-function Slider({ label, value, min = 0, max = 1, step = 0.01, onLive, onCommit }: { label: string; value: number; min?: number; max?: number; step?: number; onLive: (v: number) => void; onCommit: () => void }) {
+/**
+ * A labelled range with its value beside it. `name` is what assistive tech calls it, when the label alone isn't
+ * enough ("Grain strength" for an effect's "Strength"); the readout stays out of it, as the range says its value.
+ */
+function Slider({ label, name, value, min = 0, max = 1, step = 0.01, onLive, onCommit }: { label: string; name?: string; value: number; min?: number; max?: number; step?: number; onLive: (v: number) => void; onCommit: () => void }) {
   // The track fills up to the thumb.
   const fill = { ["--fill" as string]: `${(((value - min) / (max - min)) * 100).toFixed(1)}%` } as CSSProperties;
   const touch = useTouchSlider({ value, min, max, step, onLive, onCommit });
   return (
     <label className={styles.slider} {...touch}>
       <span className={styles.sliderLabel}>{label}</span>
-      <input type="range" min={min} max={max} step={step} value={value} style={fill} onChange={(e) => onLive(Number(e.target.value))} onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
-      <output>{value.toFixed(2)}</output>
+      <input type="range" aria-label={name ?? label} min={min} max={max} step={step} value={value} style={fill} onChange={(e) => onLive(Number(e.target.value))} onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+      <output aria-hidden="true">{value.toFixed(2)}</output>
     </label>
   );
 }
@@ -391,6 +402,13 @@ function clearAddressDesign() {
 type Trial = { name: string; design: Design };
 /** A short message at the foot of the screen, sometimes with Undo. */
 type Toast = { text: string; undo?: () => void };
+
+/** Copy link waits this long for a short link, then copies the long one. */
+const SHORT_LINK_WAIT_MS = 5000;
+/** A second Remove in an effect's row this soon after one is ignored. */
+const REMOVE_AGAIN_MS = 450;
+/** A toast stays at least this long, and longer for longer words: about the time it takes to read them. */
+const toastMs = (toast: Toast) => Math.max(toast.undo ? 5000 : 2600, 1800 + 55 * toast.text.length);
 
 /** Hovering tries a choice after this long; once trying, the next one at once. Leaving ends the try after a beat. */
 const TRY_AFTER_MS = 120;
@@ -537,8 +555,8 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
 
   useEffect(() => {
     if (!toast || !toastShown) return;
-    // A toast you can undo from stays long enough to reach it.
-    const t = setTimeout(() => setToastShown(false), toast.undo ? 5000 : 2600);
+    // A toast you can undo from stays long enough to reach it; a long one, long enough to read.
+    const t = setTimeout(() => setToastShown(false), toastMs(toast));
     return () => clearTimeout(t);
   }, [toast, toastShown]);
 
@@ -729,7 +747,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     const making: Promise<{ path: string; failure: ShareFailure | null }> =
       !account.userId || known
         ? Promise.resolve({ path: known ?? longPath, failure: null })
-        : (async () => {
+        : Promise.race([(async () => {
             try {
               const form = new FormData();
               form.set("tool", "backgrounds");
@@ -742,7 +760,10 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
             } catch {
               return { path: longPath, failure: "unavailable" as const };
             }
-          })();
+          })(),
+          // a slow server: the long link now (a short one made meanwhile is there for the next copy)
+          new Promise<{ path: string; failure: ShareFailure }>((done) => setTimeout(() => done({ path: longPath, failure: "unavailable" }), SHORT_LINK_WAIT_MS)),
+        ]);
     const short = Boolean(account.userId);
     if (short && !known) setLinkBusy(true);
     let copied = false;
@@ -908,6 +929,11 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     pick(addColour(swatchSet));
     setActiveColour(design.colours.length);
   };
+  // Enter in the hex field: the colour lands as a step and the focus goes back to its swatch.
+  const closeColour = (index: number) => {
+    openColour(null);
+    requestAnimationFrame(() => swatchRow.current?.querySelectorAll("button")[index]?.focus());
+  };
   const cancelColour = (index: number) => {
     dispatch({ type: "cancel" });
     setActiveColour(null);
@@ -920,6 +946,13 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     edit({ effects: toggledEffects(now, id) });
     if (!has) setOpenEffect(null);
   }, [edit]);
+  // The next row slides up under the pointer as one goes, so a second press this soon is the same double-click.
+  const removedAt = useRef(-Infinity);
+  const removeEffect = (id: EffectId, at: number) => {
+    if (at - removedAt.current < REMOVE_AGAIN_MS) return;
+    removedAt.current = at;
+    toggleEffect(id);
+  };
   const setEffect = (id: string, patch: Partial<Design["effects"][number]>, live?: boolean) =>
     edit({ effects: design.effects.map((e) => (e.id === id ? { ...e, ...patch } : e)) }, live);
 
@@ -982,8 +1015,33 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     const order = presetGroups.flatMap((group) => group.shown.map((item) => item.slug));
     if (!order.length) return;
     const at = order.indexOf(latest.current.origin.preset ?? "");
-    choosePreset(order[at < 0 ? (forward ? 0 : order.length - 1) : (at + (forward ? 1 : -1) + order.length) % order.length]);
+    const next = order[at < 0 ? (forward ? 0 : order.length - 1) : (at + (forward ? 1 : -1) + order.length) % order.length];
+    choosePreset(next);
+    // its tile comes into view, once marked chosen
+    requestAnimationFrame(() => document.getElementById("presets-view-inspora-panel")?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }));
   });
+  // Single keys pause while a menu or the colour picker is open; R also while Export shows, where a shuffle
+  // would change what's being exported.
+  const keysPaused = useEffectEvent((key: string) => frameOpen || shapeOpen || activeColour !== null || (key === "r" && section === "export" && panelShown));
+
+  // Escape hides a tooltip that shows; the next move of the pointer or of the focus brings tips back.
+  const [tipsOff, setTipsOff] = useState(false);
+  useEffect(() => {
+    if (tipsOff) {
+      const back = () => setTipsOff(false);
+      window.addEventListener("pointermove", back);
+      window.addEventListener("focusin", back);
+      return () => {
+        window.removeEventListener("pointermove", back);
+        window.removeEventListener("focusin", back);
+      };
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setTipsOff(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tipsOff]);
 
   // The editor's keys (the toolbar's shortcuts, the presets' arrows, play and pause).
   useEffect(() => {
@@ -1006,6 +1064,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
         event.preventDefault();
         step("redo");
       } else if (!mod && !event.altKey) {
+        if (keysPaused(key)) return;
         if (key === "r") shuffle();
         else if (key === "/" && searchRef.current?.offsetParent) {
           // "/" jumps to the presets search, while it's on screen.
@@ -1370,6 +1429,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
               colour={design.colours[activeColour]}
               onLive={(hex) => pick(setColour(swatchSet, activeColour, hex))}
               onCancel={() => cancelColour(activeColour)}
+              onDone={() => closeColour(activeColour)}
             >
               <button
                 type="button"
@@ -1476,16 +1536,16 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
                       {effect.b || effect.modes.length ? (
                         <button type="button" className={styles.iconButton} aria-expanded={expanded} aria-label={`More ${effect.name} settings`} data-tip="More settings" onClick={() => setOpenEffect(expanded ? null : stacked.id)}><Ellipsis size={16} aria-hidden="true" /></button>
                       ) : null}
-                      <button type="button" className={styles.iconButton} aria-label={`Remove ${effect.name}`} onClick={() => toggleEffect(effect.id as EffectId)}><X size={16} aria-hidden="true" /></button>
+                      <button type="button" className={styles.iconButton} aria-label={`Remove ${effect.name}`} onClick={(event) => removeEffect(effect.id as EffectId, event.timeStamp)}><X size={16} aria-hidden="true" /></button>
                     </div>
-                    <Slider label={effect.a.label} value={stacked.a} onLive={(v) => setEffect(stacked.id, { a: v }, true)} onCommit={commit} />
+                    <Slider label={effect.a.label} name={`${effect.name} ${effect.a.label.toLowerCase()}`} value={stacked.a} onLive={(v) => setEffect(stacked.id, { a: v }, true)} onCommit={commit} />
                     {expanded ? (
                       <div className={styles.effectMore}>
-                        {effect.b ? <Slider label={effect.b.label} value={stacked.b} onLive={(v) => setEffect(stacked.id, { b: v }, true)} onCommit={commit} /> : null}
+                        {effect.b ? <Slider label={effect.b.label} name={`${effect.name} ${effect.b.label.toLowerCase()}`} value={stacked.b} onLive={(v) => setEffect(stacked.id, { b: v }, true)} onCommit={commit} /> : null}
                         {effect.modes.map((mode, m) => (
                           <div key={mode.label} className={styles.field}>
                             <span className={styles.fieldLabel}>{mode.label}</span>
-                            <div className={styles.segmented} role="radiogroup" aria-label={mode.label} data-count={mode.options.length} onKeyDown={chooseRadio}>
+                            <div className={styles.segmented} role="radiogroup" aria-label={`${effect.name} ${mode.label.toLowerCase()}`} data-count={mode.options.length} onKeyDown={chooseRadio}>
                               {mode.options.map((option, o) => (
                                 <button key={option} type="button" role="radio" aria-checked={stacked.modes[m] === o} tabIndex={stacked.modes[m] === o ? 0 : -1} onClick={() => setEffect(stacked.id, { modes: stacked.modes.map((v, k) => (k === m ? o : v)) })}>{option}</button>
                               ))}
@@ -1522,8 +1582,10 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   };
   const openFrameMenu = () => {
     if (frameOpen) return setFrameOpen(false);
+    // Custom starts from the frame's own size: a custom frame's, else its first export size.
     const size = customSize(design.frame);
-    if (size) setCustom({ w: String(size[0]), h: String(size[1]) });
+    const first = size ? null : imageSizes(design.frame, "one", stageRatio)[0];
+    setCustom(size ? { w: String(size[0]), h: String(size[1]) } : { w: String(first!.width), h: String(first!.height) });
     setCustomInvalid(false);
     setFrameOpen(true);
   };
@@ -1543,6 +1605,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
       data-library-hidden={(wide && !libraryOpen) || undefined}
       data-panel-hidden={!panelShown || undefined}
       data-exporting={section === "export" || undefined}
+      data-tips-off={tipsOff || undefined}
     >
       <h1 className={styles.srOnly}>Moving Backgrounds</h1>
 
@@ -1591,18 +1654,22 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
                 onSubmit={(event) => {
                   event.preventDefault();
                   const frame = customFrom(custom.w, custom.h);
-                  if (!frame) return setCustomInvalid(true);
+                  if (!frame) {
+                    setCustomInvalid(true);
+                    event.currentTarget.querySelectorAll("input")[Number(custom.w) ? 1 : 0]?.focus();
+                    return;
+                  }
                   const [w, h] = customSize(frame)!;
                   setCustom({ w: String(w), h: String(h) });
                   pickFrame(frame);
                 }}
               >
                 <p className={styles.frameHead}>Custom</p>
-                <label><input aria-label="Width in pixels" aria-invalid={(customInvalid && !custom.w) || undefined} inputMode="numeric" value={custom.w} onChange={(e) => { setCustomInvalid(false); setCustom({ ...custom, w: e.target.value.replace(/\D/g, "").slice(0, 5) }); }} /><span aria-hidden="true">W</span></label>
+                <label><input aria-label="Width in pixels" aria-invalid={(customInvalid && !Number(custom.w)) || undefined} inputMode="numeric" value={custom.w} onFocus={(e) => e.currentTarget.select()} onChange={(e) => { setCustomInvalid(false); setCustom({ ...custom, w: e.target.value.replace(/\D/g, "").slice(0, 5) }); }} /><span aria-hidden="true">W</span></label>
                 <span aria-hidden="true">×</span>
-                <label><input aria-label="Height in pixels" aria-invalid={(customInvalid && !custom.h) || undefined} inputMode="numeric" value={custom.h} onChange={(e) => { setCustomInvalid(false); setCustom({ ...custom, h: e.target.value.replace(/\D/g, "").slice(0, 5) }); }} /><span aria-hidden="true">H</span></label>
+                <label><input aria-label="Height in pixels" aria-invalid={(customInvalid && !Number(custom.h)) || undefined} inputMode="numeric" value={custom.h} onFocus={(e) => e.currentTarget.select()} onChange={(e) => { setCustomInvalid(false); setCustom({ ...custom, h: e.target.value.replace(/\D/g, "").slice(0, 5) }); }} /><span aria-hidden="true">H</span></label>
                 <button type="submit" className={styles.textButton}>Use</button>
-                <small className={styles.customHint}>{customInvalid ? "Give a width and a height." : `${MIN_SIDE}–${MAX_SIDE} px a side, up to ${MAX_RATIO}:1.`}</small>
+                <small className={styles.customHint}>{customInvalid ? "Give a width and a height, above 0." : `${MIN_SIDE}–${MAX_SIDE} px a side, up to ${MAX_RATIO}:1.`}</small>
               </form>
             </div>
           </Picker>

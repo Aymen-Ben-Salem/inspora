@@ -1,11 +1,13 @@
 "use client";
 
 import { type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, X } from "lucide-react";
 import { BottomSheet } from "@/components/bottom-sheet";
 import styles from "./tools.module.css";
 
-const PHONE = "(max-width: 767px)";
+/** Phones, and a phone held sideways (a short touch screen): the same media as the stylesheet's phone layout. */
+const PHONE = "(max-width: 767px), (orientation: landscape) and (max-height: 520px) and (pointer: coarse)";
 const WIDE = "(min-width: 1200px)";
 
 function useMedia(media: string, onServer: boolean) {
@@ -20,7 +22,7 @@ function useMedia(media: string, onServer: boolean) {
   );
 }
 
-/** True on phone-sized screens, where pickers become bottom sheets. Server render assumes desktop. */
+/** True on phone-sized screens (held either way), where pickers become bottom sheets. Server render assumes desktop. */
 export function usePhone() {
   return useMedia(PHONE, false);
 }
@@ -32,7 +34,9 @@ export function useWide() {
 
 /**
  * A roomy choosing moment: a non-modal popover on desktop (placed by `className`), a bottom sheet on phones.
- * Escape or a click outside closes it and focus returns to the control that opened it.
+ * Escape closes it and focus returns to the control that opened it; a press outside or a Tab out of it closes it
+ * too. A press on an element marked `data-press-closes-picker` (the picture) does only that: it doesn't also
+ * move the picture's centre.
  */
 export function Picker({
   open,
@@ -76,21 +80,34 @@ export function Picker({
       const target = event.target as Node;
       if (node?.contains(target) || opener?.contains(target)) return;
       onClose();
+      // heard first (capture), so the press doesn't reach the picture
+      if (target instanceof Element && target.closest("[data-press-closes-picker]")) event.stopPropagation();
+    }
+    function onFocusOut(event: FocusEvent) {
+      const next = event.relatedTarget as Node | null;
+      if (next && !node?.contains(next) && !opener?.contains(next)) onClose();
     }
     document.addEventListener("keydown", onKey);
-    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("pointerdown", onPointer, true);
+    node?.addEventListener("focusout", onFocusOut);
     return () => {
       document.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("pointerdown", onPointer, true);
+      node?.removeEventListener("focusout", onFocusOut);
     };
   }, [open, phone, onClose, returnFocus]);
 
   if (!open) return null;
   if (phone) {
-    return (
-      <BottomSheet open onClose={onClose} title={title} description={description}>
-        <div className={styles.sheetBody}>{children}</div>
-      </BottomSheet>
+    // Drawn at the page's top level: inside the editor, the toolbar's layer and the panel's fade mask would keep
+    // the sheet under the panel's pinned controls and the site's header.
+    return createPortal(
+      <div className={styles.sheetHost}>
+        <BottomSheet open onClose={onClose} title={title} description={description}>
+          <div className={styles.sheetBody}>{children}</div>
+        </BottomSheet>
+      </div>,
+      document.body,
     );
   }
   if (bare) {

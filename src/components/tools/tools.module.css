@@ -37,7 +37,8 @@
   .editor :is(.slider, .hueTrack) input[type="range"] { pointer-events: none; }
 }
 
-.editor {
+/* The editor's measures, colours and radii; its phone sheets, drawn over the whole page, have them too. */
+.editor, .sheetHost {
   --gutter: 8px;
   --library: 272px;
   --rail: 64px;
@@ -53,6 +54,9 @@
   --r-group: 12px;
   --r-control: 9px;
   --r-tile: 8px;
+}
+.sheetHost { color: var(--ink); font-size: 15px; }
+.editor {
   position: relative;
   display: grid;
   flex: 1;
@@ -442,6 +446,7 @@
 .stageWrap:fullscreen .stageArea, .stageWrap:fullscreen .stageBox { border-radius: 0; background: #000; box-shadow: none; }
 .stageWrap:fullscreen .stageBox { cursor: default; pointer-events: none; }
 .stageWrap:fullscreen .centreHandle { display: none; }
+.stageWrap:fullscreen :is(.mockHero, .mockCard, .mockPhone, .mockDesk, .mockSignin, .mockX) { display: none; }
 .stageWrap:fullscreen .stageControls { right: 20px; bottom: 20px; background: rgb(24 24 24 / 0.56); border-color: rgb(255 255 255 / 0.12); box-shadow: 0 8px 28px rgb(0 0 0 / 0.3); }
 .stageWrap:fullscreen .stageControls button { color: #fff; }
 .stageWrap:fullscreen .stageControls button:hover { background: rgb(255 255 255 / 0.14); }
@@ -628,6 +633,8 @@
   overscroll-behavior: contain;
   scrollbar-width: none;
   mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
+  /* a control reached with Tab scrolls clear of the fades */
+  scroll-padding-block: 24px 48px;
 }
 .sections::-webkit-scrollbar { display: none; }
 .sections[data-more-above] { --fade-top: 24px; }
@@ -1294,11 +1301,17 @@
 .editor [data-tip][data-tip-side="top-end"]::after { top: auto; right: -4px; bottom: calc(100% + 10px); left: auto; transform: translateY(3px); }
 .editor [data-tip][data-tip-side="bottom-end"]::after { right: 0; left: auto; transform: translateY(-3px); }
 .editor [data-tip][data-tip-side="bottom-start"]::after { left: 0; transform: translateY(-3px); }
-.editor [data-tip]:hover::after, .editor [data-tip]:focus-visible::after { opacity: 1; transform: translate(-50%, 0); transition-delay: 450ms; }
+/* on a mouse or trackpad only: a tap leaves :hover behind */
+@media (hover: hover) {
+  .editor [data-tip]:hover::after { opacity: 1; transform: translate(-50%, 0); transition-delay: 450ms; }
+}
+.editor [data-tip]:focus-visible::after { opacity: 1; transform: translate(-50%, 0); transition-delay: 450ms; }
 .editor [data-tip][data-tip-side="top-end"]:hover::after, .editor [data-tip][data-tip-side="top-end"]:focus-visible::after,
 .editor [data-tip][data-tip-side="bottom-end"]:hover::after, .editor [data-tip][data-tip-side="bottom-end"]:focus-visible::after,
 .editor [data-tip][data-tip-side="bottom-start"]:hover::after, .editor [data-tip][data-tip-side="bottom-start"]:focus-visible::after { transform: translateY(0); }
 .editor [data-tip]:active::after { opacity: 0; transition-delay: 0ms; }
+/* Escape hides a tip that shows, until the pointer or the focus moves again */
+.editor[data-tips-off] [data-tip]::after { opacity: 0; transition-delay: 0ms; }
 
 @media (prefers-reduced-motion: reduce) {
   .editor *, .editor *::before, .editor *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
@@ -1306,7 +1319,8 @@
 
 /* ---------- phone: stage on top, section tabs, Export pinned ---------- */
 /* Phones keep the page's white, without cards: the panel under the picture, the rail as the bottom tab bar. */
-@media (max-width: 767px) {
+/* Phones, and a phone held sideways (a short touch screen), which keeps the phone's touch sizes and sheets. */
+@media (max-width: 767px), (orientation: landscape) and (max-height: 520px) and (pointer: coarse) {
   .editor {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto minmax(0, 1fr) auto;
@@ -1399,6 +1413,22 @@
   .customSize input { width: 110px; }
   .creditButton { height: 40px; font-size: 13px; }
   .stageCredit { left: 8px; bottom: 8px; max-width: calc(100% - 132px); }
+}
+
+/* A phone held sideways: the picture on the left at full height, the panel and its tabs on the right. */
+@media (orientation: landscape) and (max-height: 520px) and (pointer: coarse) {
+  .editor {
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 42%);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: "toolbar panel" "work panel" "work rail";
+    column-gap: 12px;
+    padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+  }
+  .work, .editor[data-exporting] .work { height: auto; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .panel { border-top: 0; }
+  .rail { margin: 0 calc(-1 * max(12px, env(safe-area-inset-right))) 0 0; }
+  /* over the picture's foot, clear of the tabs */
+  .toast { left: 29vw; bottom: 64px; max-width: calc(58vw - 24px); }
 }
 
 /* ---------- /tools index ---------- */

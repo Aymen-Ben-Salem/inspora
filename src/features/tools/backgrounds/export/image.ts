@@ -1,5 +1,5 @@
 import type { BackgroundDesign } from "../renderer";
-import { ExportError, canvas2d, drawFrame, freeCanvas, wait, withEngine } from "./engine";
+import { ExportError, canvas2d, drawFrame, freeCanvas, loadPart, wait, withEngine } from "./engine";
 import { type FileCredits, creditComment, withJpegComment, withPngCredits, withWebpCredits } from "./metadata";
 import { type DeviceLimits, type ImageFormat, type ImageLayout, type SizeOption, renderSize, stillSupersample } from "./sizes";
 
@@ -57,7 +57,7 @@ function toBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Prom
 
 /** WebP from the bundled encoder, for a browser that can't write WebP itself (Safari writes a PNG instead). */
 async function bundledWebp(canvas: HTMLCanvasElement): Promise<Uint8Array> {
-  const { default: encode } = await import("@jsquash/webp/encode.js");
+  const { default: encode } = await loadPart(() => import("@jsquash/webp/encode.js"));
   const g = canvas.getContext("2d")!;
   const pixels = g.getImageData(0, 0, canvas.width, canvas.height);
   return new Uint8Array(await encode(pixels, { quality: WEBP_QUALITY * 100 }));

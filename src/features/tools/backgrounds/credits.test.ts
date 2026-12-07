@@ -74,13 +74,17 @@ describe("credits", () => {
     expect(kinds(designCredits(mountains, { preset: "moving-mountains", palette: null }, WORKS))).toEqual(["After moving-mountains"]);
   });
 
-  it("credits an archive palette while every colour is still one of its own", () => {
+  it("credits an archive palette while every colour is still one of its own; part of it, as a start", () => {
     const palette = archivePalette("7-8")!;
     const start = edit(presetDesign(DEFAULT_PRESET), { preset: "folio", palette: "7-8" }, { colours: palette.colours });
     expect(kinds(start.credits)).toEqual(["Colours from 7-8"]);
-    // some removed, the order changed: still its colours
+    // the order changed: all of it still
+    const turned = edit(start.design, start.origin, { colours: [...palette.colours].reverse() });
+    expect(kinds(turned.credits)).toEqual(["Colours from 7-8"]);
+    // some removed: still its colours, but only part of them
     const fewer = edit(start.design, start.origin, { colours: [palette.colours[3], palette.colours[0], palette.colours[1]] });
-    expect(kinds(fewer.credits)).toEqual(["Colours from 7-8"]);
+    expect(kinds(fewer.credits)).toEqual(["Colours started from 7-8"]);
+    expect(leadCredit(fewer.credits, fewer.design)?.post).toBe("7-8");
     // a colour of the user's own: gone, and not back after an undo-less return
     const own = edit(fewer.design, fewer.origin, { colours: [...fewer.design.colours, "#ff0000"] });
     expect(own.credits).toEqual([]);

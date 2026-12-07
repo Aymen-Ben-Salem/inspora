@@ -2,7 +2,7 @@ import { changesEveryFrame } from "../effects";
 import type { BackgroundDesign } from "../renderer";
 import { type ClipPlan, frameDuration, framePhase, frameTimestamp, noiseFrame } from "./clip";
 import { soundAvcC } from "./avc";
-import { type Engine, ExportError, drawFrame, withEngine, yieldToPage } from "./engine";
+import { type Engine, ExportError, drawFrame, loadPart, withEngine, yieldToPage } from "./engine";
 import { ByteSink } from "./sink";
 import { type DeviceLimits, type Quality, clipSupersample } from "./sizes";
 import { AVC_QUANTIZER, KEYFRAME_SECONDS, avcCodecs, searchQuantizer, videoBitrate, vp9Codecs } from "./video-config";
@@ -229,10 +229,15 @@ const STALL_MS = 20_000;
 
 type Muxing = { add: (chunk: EncodedVideoChunk, meta?: EncodedVideoChunkMetadata) => void; finish: () => Blob };
 
+/** Starts downloading a clip's muxer before the export needs it, so Download doesn't wait; a failure waits for the export. */
+export function warmMuxer(format: "mp4" | "webm") {
+  void (format === "mp4" ? import("mp4-muxer") : import("webm-muxer")).catch(() => {});
+}
+
 async function muxer(format: "mp4" | "webm", width: number, height: number, fps: number, frames: number): Promise<Muxing> {
   const sink = new ByteSink();
   if (format === "mp4") {
-    const { Muxer, StreamTarget } = await import("mp4-muxer");
+    const { Muxer, StreamTarget } = await loadPart(() => import("mp4-muxer"));
     const mux = new Muxer({
       target: new StreamTarget({ onData: sink.write, chunked: true, chunkSize: 4 * 2 ** 20 }),
       video: { codec: "avc", width, height, frameRate: fps },
@@ -248,7 +253,7 @@ async function muxer(format: "mp4" | "webm", width: number, height: number, fps:
       },
     };
   }
-  const { Muxer, StreamTarget } = await import("webm-muxer");
+  const { Muxer, StreamTarget } = await loadPart(() => import("webm-muxer"));
   const mux = new Muxer({
     target: new StreamTarget({ onData: sink.write, chunked: true, chunkSize: 4 * 2 ** 20 }),
     video: { codec: "V_VP9", width, height, frameRate: fps },

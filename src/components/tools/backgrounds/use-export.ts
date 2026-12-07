@@ -8,7 +8,7 @@ import { changesEveryFrame } from "@/features/tools/backgrounds/effects";
 import { type ClipChoicePlan, type ExportChoice, type ImagePlan, clipChoicePlan, imagePlan, summaryLine } from "@/features/tools/backgrounds/export/choice";
 import { clipPlan } from "@/features/tools/backgrounds/export/clip";
 import { deliver } from "@/features/tools/backgrounds/export/deliver";
-import { ExportError, deviceLimits, isCancel, isTouchDevice } from "@/features/tools/backgrounds/export/engine";
+import { ExportError, PART_FAILED, deviceLimits, isCancel, isTouchDevice } from "@/features/tools/backgrounds/export/engine";
 import { sampleImage } from "@/features/tools/backgrounds/export/estimate";
 import { type GifSample, gifBytes, makeGif, sampleGif } from "@/features/tools/backgrounds/export/gif";
 import { IMAGE_EXT, copyImage, makeImages } from "@/features/tools/backgrounds/export/image";
@@ -16,7 +16,7 @@ import { creditComment, fileCredits } from "@/features/tools/backgrounds/export/
 import { exportFileName } from "@/features/tools/backgrounds/export/names";
 import { recordVideo, recorderType } from "@/features/tools/backgrounds/export/recorder";
 import { DEFAULT_LIMITS, type DeviceLimits, fileSizeText } from "@/features/tools/backgrounds/export/sizes";
-import { type VideoRequest, type VideoSample, type VideoSetup, encodeVideo, encodesFormat, hasVideoEncoder, sampleVideo, videoBytes, videoSetup } from "@/features/tools/backgrounds/export/video";
+import { type VideoRequest, type VideoSample, type VideoSetup, encodeVideo, encodesFormat, hasVideoEncoder, sampleVideo, videoBytes, videoSetup, warmMuxer } from "@/features/tools/backgrounds/export/video";
 import { videoBitrate } from "@/features/tools/backgrounds/export/video-config";
 import { supportsWebGL2 } from "@/features/tools/backgrounds/renderer";
 
@@ -30,6 +30,8 @@ const NAME: Record<string, string> = { png: "PNG", jpg: "JPG", webp: "WebP", mp4
 export const GIF_WARNING_BYTES = 10e6;
 /** The largest file this device is asked to hold while it's made. */
 const MOST_BYTES = { touch: 250e6, computer: 1e9 };
+/** Cancel takes Download's place at once, so the second click of a double-click on Download would land on it. */
+const CANCEL_AFTER_MS = 600;
 
 type Probe = { limits: DeviceLimits; webgl: boolean; encoder: boolean; recorder: boolean };
 
@@ -57,6 +59,8 @@ export type Exporter = {
   job: ExportJob;
   /** A clip is being made: the stage pauses. */
   busy: boolean;
+  /** Copy image is at work (it can take a few seconds). */
+  copying: boolean;
   run: () => void;
   cancel: () => void;
   saveAgain: () => void;
@@ -88,7 +92,9 @@ export function useExport({
   const [probe, setProbe] = useState<Probe | null>(null);
   const [measured, setMeasured] = useState<Record<string, Measured>>({});
   const [job, setJob] = useState<ExportJob>({ state: "idle" });
+  const [copying, setCopying] = useState(false);
   const controller = useRef<AbortController | null>(null);
+  const startedAt = useRef(0);
 
   // What this browser can make: checked the first time the Export tab opens (it makes the export's GPU context).
   useEffect(() => {
@@ -109,6 +115,11 @@ export function useExport({
   const image = useMemo(() => imagePlan(design, choice, stageRatio, limits), [design, choice, stageRatio, limits]);
   const clip = useMemo(() => clipChoicePlan(design, choice, stageRatio, limits, record ? "record" : "encode"), [design, choice, stageRatio, limits, record]);
   const clipFormat = clip?.method === "record" ? "webm" : choice.video;
+  // Video chosen: the muxer the clip needs downloads now, so Download doesn't wait for it.
+  const muxed = open && clip?.method === "encode" && clip.format !== "gif" ? clip.format : null;
+  useEffect(() => {
+    if (muxed) warmMuxer(muxed);
+  }, [muxed]);
   const look = pictureKey(design);
   const grain = changesEveryFrame(design.effects);
 
@@ -150,7 +161,8 @@ export function useExport({
         setMeasured((all) => ({ ...all, [key]: result }));
       } catch (error) {
         if (isCancel(error)) return;
-        setMeasured((all) => ({ ...all, [key]: error instanceof ExportError ? { problem: error.message } : { failed: true } }));
+        // A part that didn't download isn't kept as this choice's problem: the export itself tries again.
+        setMeasured((all) => ({ ...all, [key]: error instanceof ExportError && error.message !== PART_FAILED ? { problem: error.message } : { failed: true } }));
       }
     }, 350);
     return () => {
@@ -201,6 +213,7 @@ export function useExport({
     if (choice.kind !== "image" && !(choice.kind === "video" && clip)) return;
     const running = new AbortController();
     controller.current = running;
+    startedAt.current = performance.now();
     const key = jobKey;
     const file = fileCredits(credits, design, encodeDesign(design));
     const isClip = choice.kind === "video";
@@ -259,7 +272,10 @@ export function useExport({
     }
   }, [jobKey]);
 
-  const cancel = useCallback(() => controller.current?.abort(), []);
+  const cancel = useCallback(() => {
+    if (performance.now() - startedAt.current < CANCEL_AFTER_MS) return;
+    controller.current?.abort();
+  }, []);
 
   const saveAgain = useCallback(async () => {
     if (job.state !== "done") return;
@@ -267,9 +283,16 @@ export function useExport({
     setJob({ ...job, outcome });
   }, [job]);
 
+  const copyRunning = useRef(false);
   const copy = useCallback(async () => {
+    if (copyRunning.current) return;
     const { design, image, limits, phase, say } = latest.current;
-    const outcome = await copyImage({ design, phase: phase(), format: "png", layout: "one", size: image.size, limits });
+    copyRunning.current = true;
+    setCopying(true);
+    const outcome = await copyImage({ design, phase: phase(), format: "png", layout: "one", size: image.size, limits }).finally(() => {
+      copyRunning.current = false;
+      setCopying(false);
+    });
     say(
       outcome === "copied"
         ? "Image copied."
@@ -290,6 +313,7 @@ export function useExport({
     gifTooBig: choice.video === "gif" && typeof bytes === "number" && bytes > GIF_WARNING_BYTES,
     job: shownJob,
     busy: clipping,
+    copying,
     run: () => void run(),
     cancel,
     saveAgain: () => void saveAgain(),

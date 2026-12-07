@@ -16,6 +16,19 @@ export class ExportError extends Error {
 /** Whether an error is the export being cancelled. */
 export const isCancel = (error: unknown) => (error instanceof DOMException || error instanceof Error) && error.name === "AbortError";
 
+/** Said when a part of the exporter that downloads on first use (a muxer, an encoder) couldn't be fetched. */
+export const PART_FAILED = "Part of the exporter didn’t download. Check the connection and try again.";
+
+/** Loads a part of the exporter that downloads on first use; a failed download says so, rather than a general failure. */
+export async function loadPart<T>(load: () => Promise<T>): Promise<T> {
+  try {
+    return await load();
+  } catch (error) {
+    console.error(error);
+    throw new ExportError(PART_FAILED);
+  }
+}
+
 export type Engine = { canvas: HTMLCanvasElement; renderer: BackgroundRenderer };
 
 let shared: Engine | null = null;

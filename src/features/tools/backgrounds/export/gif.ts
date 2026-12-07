@@ -1,6 +1,6 @@
 import type { BackgroundDesign } from "../renderer";
 import { type ClipPlan, framePhase, gifDelays, noiseFrame } from "./clip";
-import { type Engine, drawFrame, readPixels, releaseReader, withEngine, yieldToPage } from "./engine";
+import { type Engine, drawFrame, loadPart, readPixels, releaseReader, withEngine, yieldToPage } from "./engine";
 import { PaletteIndex, type Rgb, clipPalette, ditherFrame, ditherSpread } from "./gif-palette";
 import { gifComment } from "./metadata";
 import { type DeviceLimits, clipSupersample } from "./sizes";
@@ -41,7 +41,7 @@ async function gifPalette(engine: Engine, request: GifRequest, signal?: AbortSig
 
 /** Makes the GIF; `onProgress` hears the share done, 0..1. */
 export async function makeGif(request: GifRequest, onProgress: (done: number) => void, signal?: AbortSignal): Promise<Blob> {
-  const { GIFEncoder } = await import("gifenc");
+  const { GIFEncoder } = await loadPart(() => import("gifenc"));
   return withEngine(async (engine) => {
     try {
       const { plan, width, height } = request;
@@ -72,7 +72,7 @@ export type GifSample = { header: number; perFrame: number };
 
 /** Makes the palette from the clip, then encodes three frames from across it and measures them. */
 export async function sampleGif(request: GifRequest, signal?: AbortSignal): Promise<GifSample> {
-  const { GIFEncoder } = await import("gifenc");
+  const { GIFEncoder } = await loadPart(() => import("gifenc"));
   return withEngine(async (engine) => {
     try {
       const { plan, width, height } = request;

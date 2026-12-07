@@ -17,10 +17,11 @@ const clamp = (v: number) => Math.max(0, Math.min(1, v));
  * digits) and, where the browser has one, the eyedropper. Every change shows at once (`onLive`); the editor holds
  * them as one step until the picker closes. Escape calls `onCancel`, which puts the colour back and closes it,
  * wherever the focus is: a click on the panel can leave it on the page itself, and Safari doesn't focus a swatch
- * it clicks. A text field or a popup elsewhere keeps its own Escape, and so does the eyedropper.
+ * it clicks. A text field or a popup elsewhere keeps its own Escape, and so does the eyedropper. Enter in the hex
+ * field lands the code and calls `onDone`, which closes it. It opens with the focus on the square.
  * `children` sit at the end of the hex row (the editor's lock and remove).
  */
-export function ColourPicker({ colour, onLive, onCancel, children }: { colour: string; onLive: (hex: string) => void; onCancel: () => void; children?: ReactNode }) {
+export function ColourPicker({ colour, onLive, onCancel, onDone, children }: { colour: string; onLive: (hex: string) => void; onCancel: () => void; onDone?: () => void; children?: ReactNode }) {
   const [hsv, setHsv] = useState<Hsv>(() => hexToHsv(colour));
   const [text, setText] = useState(colour);
   const [shown, setShown] = useState(colour);
@@ -30,6 +31,11 @@ export function ColourPicker({ colour, onLive, onCancel, children }: { colour: s
   // Escape also ends the eyedropper: that one is the eyedropper's, not a cancel.
   const dropping = useRef(false);
   const root = useRef<HTMLDivElement>(null);
+  const square = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    square.current?.focus({ preventScroll: true });
+  }, []);
 
   const onEscape = useEffectEvent((event: KeyboardEvent) => {
     const node = root.current;
@@ -82,6 +88,7 @@ export function ColourPicker({ colour, onLive, onCancel, children }: { colour: s
   return (
     <div ref={root} className={styles.colourEditor}>
       <div
+        ref={square}
         className={styles.svSquare}
         style={{ background: `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl(${hsv[0]} 100% 50%))` }}
         role="slider"
@@ -113,6 +120,13 @@ export function ColourPicker({ colour, onLive, onCancel, children }: { colour: s
           aria-valuetext={`Hue ${Math.round(hsv[0])}°`}
           className={styles.hue}
           onChange={(event) => apply([Number(event.target.value), hsv[1], hsv[2]])}
+          onKeyDown={(event) => {
+            // 4° an arrow (Shift: 30°), where a range's own 1° hardly shows
+            const sign = ({ ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 } as Record<string, number>)[event.key];
+            if (!sign) return;
+            event.preventDefault();
+            apply([Math.max(0, Math.min(359, Math.round(hsv[0]) + sign * (event.shiftKey ? 30 : 4))), hsv[1], hsv[2]]);
+          }}
         />
       </div>
       <div className={styles.colourRow}>
@@ -138,6 +152,7 @@ export function ColourPicker({ colour, onLive, onCancel, children }: { colour: s
             if (event.key !== "Enter") return;
             event.preventDefault();
             landText();
+            if (toHex(text)) onDone?.();
           }}
           onBlur={landText}
         />

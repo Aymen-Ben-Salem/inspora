@@ -40,29 +40,48 @@ export class FramePacer {
   }
 }
 
-/** Frames further apart than this (under 40 a second) count as slow; closer than FAST_MS (about 48) as smooth. */
-export const SLOW_MS = 25;
+/**
+ * Frames further apart than this (under about 42 a second) count as slow; closer than FAST_MS (about 48) as
+ * smooth. A frame that misses one refresh is slow at 60 Hz (33 ms) and at 120 Hz drawing every second one (25 ms).
+ */
+export const SLOW_MS = 24;
 export const FAST_MS = 21;
+
+/** Smooth seconds before a raise; each raise that soon fails doubles it, up to a minute. */
+const RAISE_AFTER_S = 5;
+const RAISE_AFTER_MAX_S = 60;
+/** A drop within this long of a raise means the raise failed. */
+const FAILED_RAISE_MS = 20_000;
 
 /**
  * Lowers the resolution when frames run slow and raises it again when there is room, counted in seconds rather
  * than frames, so a device at 5 frames a second reacts as fast as one at 30. Half a second of slow frames drops
- * the scale by 15% (down to `min`); five seconds of smooth ones raise it by 0.1. After a change it waits a second
- * for the new size to settle.
+ * the scale by 15% (down to `min`); a smooth frame takes back half its time, so a 60 Hz screen holding 50 frames
+ * a second or more keeps its resolution. Five seconds of smooth frames raise it by 0.1. A raise that fails goes
+ * back to the scale that held and waits twice as long before the next try, so a stage at the edge doesn't keep
+ * sharpening and blurring. After a change it waits a second for the new size to settle.
  */
 export class ResolutionGovernor {
   scale = 1;
   private slow = 0;
   private fast = 0;
   private settleUntil = 0;
+  private raiseAfter = RAISE_AFTER_S;
+  /** The last raise: when, and the scale it left. */
+  private raised: { at: number; from: number } | null = null;
 
   constructor(readonly min = 0.5) {}
 
-  /** Starts (or restarts) watching at `now`; the first second after a start doesn't count (loading, linking). */
+  /**
+   * Starts (or restarts) watching at `now`: after loading, a hidden tab, a scroll back on screen or a lost context.
+   * The first second doesn't count (loading, linking), and raises are tried at the usual pace again.
+   */
   start(now: number) {
     this.slow = 0;
     this.fast = 0;
     this.settleUntil = now + 1000;
+    this.raiseAfter = RAISE_AFTER_S;
+    this.raised = null;
   }
 
   /** The time between two drawn frames. Returns true when the scale changed. */
@@ -76,8 +95,19 @@ export class ResolutionGovernor {
       this.fast += seconds;
       this.slow = Math.max(0, this.slow - seconds / 2);
     }
-    if (this.slow > 0.5 && this.scale > this.min) return this.change(Math.max(this.min, this.scale * 0.85), now);
-    if (this.fast > 5 && this.scale < 1) return this.change(Math.min(1, this.scale + 0.1), now);
+    if (this.slow > 0.5 && this.scale > this.min) {
+      const raised = this.raised;
+      this.raised = null;
+      if (raised && now - raised.at < FAILED_RAISE_MS) {
+        this.raiseAfter = Math.min(RAISE_AFTER_MAX_S, this.raiseAfter * 2);
+        return this.change(raised.from, now);
+      }
+      return this.change(Math.max(this.min, this.scale * 0.85), now);
+    }
+    if (this.fast > this.raiseAfter && this.scale < 1) {
+      this.raised = { at: now, from: this.scale };
+      return this.change(Math.min(1, this.scale + 0.1), now);
+    }
     return false;
   }
 

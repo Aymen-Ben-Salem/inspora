@@ -9,9 +9,13 @@ export function isAppleTouch(): boolean {
   return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
 
-/** The app whose own browser this is (Instagram, TikTok…), where saving a file often does nothing; null elsewhere. */
+/**
+ * The app whose own browser this is (Instagram, TikTok…), where saving a file often does nothing; "this app" for
+ * another app's web view (an iPhone's without Safari's mark, Android's marked "wv"); null in a browser.
+ */
 export function inAppBrowser(): string | null {
   if (typeof navigator === "undefined") return null;
+  const ua = navigator.userAgent;
   const apps: [RegExp, string][] = [
     [/Instagram/, "Instagram"],
     [/FB_IAB\/MESSENGER|Messenger/, "Messenger"],
@@ -24,8 +28,15 @@ export function inAppBrowser(): string | null {
     [/\bLine\//, "LINE"],
     [/MicroMessenger/, "WeChat"],
     [/Twitter/, "X"],
+    [/\bReddit\//, "Reddit"],
+    [/WhatsApp/, "WhatsApp"],
+    [/Telegram/, "Telegram"],
   ];
-  return apps.find(([pattern]) => pattern.test(navigator.userAgent))?.[1] ?? null;
+  const app = apps.find(([pattern]) => pattern.test(ua))?.[1];
+  if (app) return app;
+  if (/iPhone|iPad|iPod/.test(ua) && !/Safari\//.test(ua)) return "this app";
+  if (/Android/.test(ua) && /; wv\)/.test(ua)) return "this app";
+  return null;
 }
 
 /** Whether these files go to the share sheet here rather than downloading. */

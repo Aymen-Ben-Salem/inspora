@@ -7,6 +7,7 @@ import { type ExportChoice, type ExportKind } from "@/features/tools/backgrounds
 import { loopSeconds } from "@/features/tools/backgrounds/export/clip";
 import { PLACEMENTS } from "@/features/tools/backgrounds/export/prompt";
 import { inAppBrowser, isAppleTouch } from "@/features/tools/backgrounds/export/deliver";
+import { frameRatio, isPlacement } from "@/features/tools/backgrounds/frames";
 import { durationText, imageSizes, videoResolutions } from "@/features/tools/backgrounds/export/sizes";
 import { chooseRadio, OWN_DISABLED_STATE, Group, Switcher } from "../picker";
 import styles from "../tools.module.css";
@@ -28,10 +29,13 @@ const FORMAT_NAME: Record<string, string> = { png: "PNG", jpg: "JPG", webp: "Web
 const RESOLUTION_NAME: Record<string, string> = { "720": "720p", "1080": "1080p", "1440": "1440p", "2160": "4K" };
 const PAIR_NOTE: Record<ExportChoice["layout"], string | null> = {
   one: null,
-  mirror: "Two images for one post on X: the second is the first turned over, so the pair meets in the middle.",
-  turn: "Two images for one post on X: the second is the first turned half round.",
-  split: "Two images for one post on X: one wide picture, cut in two.",
+  mirror: "Two images for one post on X: the second is the first turned over, so the pair meets in the middle. Attach the left one first.",
+  turn: "Two images for one post on X: the second is the first turned half round. Attach the left one first.",
+  split: "Two images for one post on X: one wide picture, cut in two. Attach the left one first.",
 };
+/** A clip's shapes besides the frame's own. */
+const CLIP_SHAPES = [["9:16", "Story"], ["4:5", "Post"], ["1:1", "Square"], ["16:9", "Wide"]] as const;
+const SHAPE_RATIO: Record<(typeof CLIP_SHAPES)[number][0], number> = { "9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1, "16:9": 16 / 9 };
 
 function Segmented<T extends string>({ label, value, options, onChange, bare }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void; bare?: boolean }) {
   const at = Math.max(0, options.findIndex(([v]) => v === value));
@@ -91,6 +95,18 @@ export function ExportOptions({
   const resolution = resolutions.some(([r]) => r === choice.resolution) ? choice.resolution : resolutions[resolutions.length - 1][0];
   const loop = loopSeconds(design.speed);
   const app = useSyncExternalStore(unchanging, inAppBrowser, () => null);
+  // A shape the frame already has is the Frame choice: a 16:9 frame offers no Wide.
+  const own = frameRatio(design.frame);
+  const shapes = [["frame", "Frame"] as const, ...CLIP_SHAPES.filter(([shape]) => own === null || Math.abs(SHAPE_RATIO[shape] - own) > 0.005)];
+  const shape = shapes.some(([v]) => v === choice.shape) ? choice.shape : "frame";
+  const sizesAre =
+    choice.layout !== "one"
+      ? "Each image is 7:8, the shape X shows two side by side in."
+      : isPlacement(design.frame)
+        ? "The background on its own, without the mockup over it."
+        : design.frame === "fill"
+          ? "Standard, Large and 4K keep the preview’s shape."
+          : null;
 
   return (
     <>
@@ -111,7 +127,7 @@ export function ExportOptions({
                 </button>
               ))}
             </div>
-            {fewerSizes ? <p className={styles.note}>Larger sizes are made on a computer.</p> : null}
+            {sizesAre || fewerSizes ? <p className={styles.note}>{[sizesAre, fewerSizes ? "Larger sizes are made on a computer." : null].filter(Boolean).join(" ")}</p> : null}
           </Group>
         </>
       ) : null}
@@ -141,12 +157,12 @@ export function ExportOptions({
                   <Segmented label="Resolution" value={resolution} options={resolutions} onChange={(resolution) => set({ resolution })} />
                   <Segmented label="Frame rate" value={choice.fps} options={[["24", "24"], ["30", "30"], ["60", "60"]]} onChange={(fps) => set({ fps })} />
                   <Segmented label="Quality" value={choice.quality} options={[["low", "Low"], ["medium", "Medium"], ["high", "High"], ["max", "Max"]]} onChange={(quality) => set({ quality })} />
-                  <p className={styles.note}>{choice.video === "webm" ? "WebM makes a smaller file for websites. " : ""}High keeps gradients free of bands; lower makes a smaller file.</p>
+                  <p className={styles.note}>{choice.video === "webm" ? "WebM makes a smaller file for websites; for X, QuickTime or an iPhone’s Photos, pick MP4. " : ""}High keeps gradients free of bands; lower makes a smaller file.</p>
                 </>
               )}
             </Group>
             <Group title="Clip">
-              <Segmented label="Shape" value={choice.shape} options={[["frame", "Frame"], ["9:16", "Story"], ["4:5", "Post"], ["1:1", "Square"], ["16:9", "Wide"]]} onChange={(shape) => set({ shape })} />
+              <Segmented label="Shape" value={shape} options={shapes} onChange={(shape) => set({ shape })} />
               {clip.counts.length > 1 ? (
                 <Segmented
                   label="Length"
@@ -198,8 +214,15 @@ export function ExportMore({ choice, exporter, code, onCopyLink, copyingLink = f
     <div className={styles.footRow}>
       {/* a pair has no single picture to copy; a clip has no second action */}
       {choice.kind === "image" && choice.layout === "one" ? (
-        <button type="button" className={styles.textButton} {...OWN_DISABLED_STATE} disabled={busy || exporter.blocked !== null} onClick={exporter.copy}>
-          Copy image
+        <button
+          type="button"
+          className={styles.textButton}
+          {...OWN_DISABLED_STATE}
+          disabled={busy || exporter.blocked !== null}
+          aria-disabled={exporter.copying || undefined}
+          onClick={exporter.copying ? undefined : exporter.copy}
+        >
+          {exporter.copying ? "Copying…" : "Copy image"}
         </button>
       ) : choice.kind === "code" || choice.kind === "prompt" ? (
         <button type="button" className={styles.textButton} {...OWN_DISABLED_STATE} disabled={!code.ready || code.blocked !== null} onClick={code.more}>

@@ -9,12 +9,13 @@ import type { BackgroundDesign } from "./renderer/design";
 //   After         the preset made after their work, exactly as it comes;
 //   Started from  that preset, changed, while its shape or its colours are still the work's;
 //   Shape after   a look built after their work (Contours, Ribbons), whenever the look is used;
-//   Colours from  a palette from their work, while every colour is still one of the palette's.
+//   Colours from  a palette from their work, all of it (in any order);
+//   Colours started from  part of that palette, while every colour is still one of its own.
 // A credit survives only while the look or colours are still theirs, and once nothing of the work is left it is
 // gone for good: going back to the preset's shape later doesn't bring it back (undo does). Marko's rules (dd71277),
 // with palettes picked by hand as well as by Remix.
 
-export type CreditKind = "After" | "Started from" | "Shape after" | "Colours from";
+export type CreditKind = "After" | "Started from" | "Shape after" | "Colours from" | "Colours started from";
 
 /**
  * Where a design came from: the preset it started from and the archive palette its colours came from (by post
@@ -70,7 +71,8 @@ export function designCredits(design: BackgroundDesign, origin: Origin, works: W
     else credits.push({ kind: "Shape after", post: form.post, title: form.title, creator: { name: form.creator.name, username: form.creator.handle }, href: null });
   }
 
-  if (settled.palette) credit("Colours from", settled.palette);
+  const palette = archivePalette(settled.palette);
+  if (palette) credit(sameColourSet(design.colours, palette.colours) ? "Colours from" : "Colours started from", palette.post);
   return credits;
 }
 
@@ -82,7 +84,7 @@ export function leadCredit(credits: readonly Credit[], design: Pick<BackgroundDe
   const preset = credits.find((c) => c.kind === "After" || c.kind === "Started from");
   const shape = credits.find((c) => c.kind === "Shape after");
   if (preset && (!shape || preset.kind === "After" || workPreset(preset.post)?.design.look === design.look)) return preset;
-  return shape ?? credits.find((c) => c.kind === "Colours from") ?? null;
+  return shape ?? credits.find((c) => c.kind === "Colours from" || c.kind === "Colours started from") ?? null;
 }
 
 /** The credits as one line: "After Shader Dial by @raul_dronca · Shape after Moving mountains by @nicforey". */

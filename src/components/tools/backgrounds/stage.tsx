@@ -329,6 +329,11 @@ export function Stage({
   };
 
   const onKey = (event: KeyboardEvent) => {
+    if (event.key === "Home") {
+      event.preventDefault();
+      glideTo([latest.current.home[0], latest.current.home[1]], () => latest.current.onCentreCommit());
+      return;
+    }
     const step = event.shiftKey ? 0.2 : 0.05;
     const move: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     const delta = move[event.key];
@@ -345,6 +350,7 @@ export function Stage({
         ref={box}
         className={styles.stageBox}
         data-stage
+        data-press-closes-picker
         data-fill={ratio === null}
         data-dragging={dragging || undefined}
         style={ratio ? ({ ["--ratio" as string]: ratio } as CSSProperties) : undefined}
@@ -370,7 +376,7 @@ export function Stage({
           type="button"
           className={styles.centreHandle}
           style={{ left: `${50 + design.centre[0] * 50}%`, top: `${50 + design.centre[1] * 50}%`, color: inks.centre ?? fallbackInk }}
-          aria-label={`Centre: ${label(design.centre[0])}, ${label(design.centre[1])}. Arrow keys move it.`}
+          aria-label={`Centre: ${label(design.centre[0])}, ${label(design.centre[1])}. Arrow keys move it; Home puts it back.`}
           onKeyDown={onKey}
           onKeyUp={(event) => event.key.startsWith("Arrow") && onCentreCommit()}
           onBlur={onCentreCommit}

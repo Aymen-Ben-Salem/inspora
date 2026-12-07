@@ -1387,7 +1387,11 @@
   .switcher button { height: 40px; font-size: 14px; }
   .switcherCount { font-size: 12px; line-height: 18px; }
   .panelFoot { padding: 8px 0 10px; }
-  .panelFoot .primary { height: 48px; font-size: 15px; }
+  /* Export's main action (and Cancel in its place while an export runs) at the size it has on a computer, with the
+     switch's 14px type: 48px was too big (user, 2026-12-07). A touch still lands on it 2px above and below, so
+     its target keeps the phone's 44px. */
+  .panelFoot :is(.primary, .secondary) { position: relative; height: 40px; font-size: 14px; }
+  .panelFoot :is(.primary, .secondary)::after { content: ""; position: absolute; inset: -2px 0; }
   .exportSummary { font-size: 13px; line-height: 18px; }
   .footRow .textButton { font-size: 15px; }
   /* Export's second action and Copy link follow the choices, their words in line with the text above them. */

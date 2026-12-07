@@ -18,7 +18,7 @@ export const TOOLS: readonly Tool[] = [
     slug: "backgrounds",
     name: "Moving Backgrounds",
     summary: "Looping backgrounds for heroes, cards and wallpapers. Export as image, video, code or a prompt.",
-    finished: false, // until the quality pass (ticket 10)
+    finished: true, // the user approved it after the quality pass (ticket 10, 2026-12-07)
   },
 ];
 

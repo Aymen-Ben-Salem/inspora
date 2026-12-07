@@ -5,6 +5,7 @@ import { TOOLS } from "./list";
 const signedIn = { userId: "user_123" };
 const backgrounds = TOOLS.find((tool) => tool.slug === "backgrounds")!;
 const finishedBackgrounds = { ...backgrounds, finished: true };
+const unfinishedBackgrounds = { ...backgrounds, finished: false };
 
 describe("where the tools are served", () => {
   it("serves them on Preview only until they launch", () => {
@@ -37,18 +38,18 @@ describe("where the tools are served", () => {
 });
 
 describe("the tools list", () => {
-  it("keeps Moving Backgrounds unfinished until the quality pass", () => {
-    expect(TOOLS.map((tool) => [tool.slug, tool.finished])).toEqual([["backgrounds", false]]);
+  it("marks Moving Backgrounds finished after the quality pass", () => {
+    expect(TOOLS.map((tool) => [tool.slug, tool.finished])).toEqual([["backgrounds", true]]);
   });
 
   it("lists and serves an unfinished tool on Preview, where the page tags it In progress", () => {
-    expect(toolsFor(anyone, "preview")).toEqual([backgrounds]);
-    expect(canUseTool(anyone, "backgrounds", "preview")).toBe(true);
+    expect(toolsFor(anyone, "preview", [unfinishedBackgrounds])).toEqual([unfinishedBackgrounds]);
+    expect(canUseTool(anyone, "backgrounds", "preview", [unfinishedBackgrounds])).toBe(true);
   });
 
   it("lists and serves finished tools only on the launched site", () => {
-    expect(toolsFor(anyone, "launched", [backgrounds])).toEqual([]);
-    expect(canUseTool(anyone, "backgrounds", "launched", [backgrounds])).toBe(false);
+    expect(toolsFor(anyone, "launched", [unfinishedBackgrounds])).toEqual([]);
+    expect(canUseTool(anyone, "backgrounds", "launched", [unfinishedBackgrounds])).toBe(false);
     expect(toolsFor(anyone, "launched", [finishedBackgrounds])).toEqual([finishedBackgrounds]);
     expect(canUseTool(anyone, "backgrounds", "launched", [finishedBackgrounds])).toBe(true);
   });
@@ -70,8 +71,8 @@ describe("tools URLs, as the proxy asks before anything renders", () => {
   });
 
   it("serves an unfinished tool's URLs, and a /tools page listing nothing, on Preview only", () => {
-    expect(canOpenToolsPath(anyone, "/tools/backgrounds/s/abc", "launched", [backgrounds])).toBe(false);
-    expect(canOpenToolsPath(anyone, "/tools", "launched", [backgrounds])).toBe(false);
+    expect(canOpenToolsPath(anyone, "/tools/backgrounds/s/abc", "launched", [unfinishedBackgrounds])).toBe(false);
+    expect(canOpenToolsPath(anyone, "/tools", "launched", [unfinishedBackgrounds])).toBe(false);
     expect(canOpenToolsPath(anyone, "/tools/backgrounds/s/abc", "launched", [finishedBackgrounds])).toBe(true);
     expect(canOpenToolsPath(anyone, "/tools", "launched", [finishedBackgrounds])).toBe(true);
   });

@@ -1,6 +1,6 @@
 # Inspora
 
-Inspora presents creators' work in archives, creator profiles, and saved collections. This glossary covers public-work eligibility and creator identity.
+Inspora presents creators' work in archives, creator profiles, and saved collections. This glossary covers public-work eligibility, creator identity, and Inspora Tools.
 
 ## Language
 
@@ -88,3 +88,35 @@ _Avoid_: Edited field when the distinction between owner and admin edits matters
 **Creator record origin**:
 The provenance of a creator record, distinct from its current ownership and claim status.
 _Avoid_: Unclaimed creator as a synonym for editorial origin.
+
+## Inspora Tools
+
+**Tool**:
+One of the design editors in Inspora Tools, such as Moving Backgrounds or Image Effects.
+_Avoid_: Tool for the technologies a website is built with.
+
+**Tool design**:
+Everything a tool needs to recreate what a person made in it, saved to their account or shared by link. It never includes their own pictures.
+_Avoid_: Design on its own, which is a catalog work; look; style.
+
+**Preset**:
+A ready-made tool design offered in a tool's sidebar. An Inspora preset is based on a published work and credits it.
+_Avoid_: Style, look.
+
+**Effect**:
+One treatment of a picture in Image Effects, with its own settings.
+_Avoid_: Filter.
+
+**Layer**:
+One effect in an Image Effects stack, with its blend mode, opacity and mask.
+
+**Text block**:
+Words placed on the picture in Image Effects.
+_Avoid_: Text layer.
+
+**Library image**:
+A picture Inspora provides to work on in a tool.
+
+**Your image**:
+A picture a person adds to a tool themselves. It stays on their device.
+_Avoid_: Upload.

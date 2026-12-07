@@ -1,7 +1,8 @@
 "use client";
 
-// The tools' own words when a page crashes while drawing (the site's error page speaks of the archive's posts).
-export default function ToolsErrorPage({ reset }: { reset: () => void }) {
+// The tool's own words when its page crashes while drawing (the site's error page speaks of the archive's posts).
+// It belongs to the tool's route, not /tools: every page's navbar prefetches /tools, which would load it everywhere.
+export default function ToolErrorPage({ reset }: { reset: () => void }) {
   return (
     <main className="flex min-h-[100dvh] flex-col items-center justify-center gap-4 bg-white px-6 text-center">
       <h1 className="text-xl font-medium">This tool stopped working.</h1>

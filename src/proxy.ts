@@ -13,7 +13,7 @@ const withClerk = clerkMiddleware(
 );
 
 const SHARE_ROUTE = /^\/tools\/([a-z]+)\/s\/([^/]+)$/;
-const SHARE_UNAVAILABLE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Briefly unavailable — Inspora</title></head><body style="font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:20vh auto;padding:0 24px;color:#262626"><h1 style="font-size:20px;font-weight:600">This link is briefly unavailable</h1><p>Inspora couldn't open this design just now. Try the link again in a moment.</p></body></html>`;
+const SHARE_UNAVAILABLE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Briefly unavailable — Inspora</title></head><body style="font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:20vh auto;padding:0 24px;color:#262626"><h1 style="font-size:20px;font-weight:600">This link is briefly unavailable</h1><p>Inspora couldn’t open this design just now. Try the link again in a moment.</p></body></html>`;
 
 /**
  * A short link (/tools/<tool>/s/<id>): GET and HEAD only. It is looked up here, before anything renders, so an

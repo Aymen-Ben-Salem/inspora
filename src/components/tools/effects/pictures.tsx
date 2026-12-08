@@ -81,10 +81,26 @@ function enqueue(canvas: HTMLCanvasElement, job: () => void) {
   }
 }
 
-/** Your picture in a look: a tile's still, drawn when it comes into view and again when what it shows changes. */
-export function Tile({ picture, layers, texts, className, width, height }: { picture: Picture | null; layers: readonly Layer[]; texts?: readonly TextBlock[]; className?: string; width: number; height: number }) {
+/**
+ * A look as a still: drawn when the tile comes into view and again when what it shows changes. It draws on `picture`,
+ * or, given `src` instead, on a picture of its own that it loads once in view (an effect's or a preset's tile).
+ */
+export function Tile({ picture, src, layers, texts, className, width, height }: { picture?: Picture | null; src?: string; layers: readonly Layer[]; texts?: readonly TextBlock[]; className?: string; width: number; height: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [seen, setSeen] = useState(false);
+  const [own, setOwn] = useState<{ src: string; picture: Picture } | null>(null);
+  useEffect(() => {
+    if (!src || !seen) return;
+    let live = true;
+    loadImage(src).then(
+      (image) => live && setOwn({ src, picture: { image, w: image.naturalWidth, h: image.naturalHeight } }),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [src, seen]);
+  const shown = picture ?? (own && own.src === src ? own.picture : null);
   const key = JSON.stringify([layers, texts]);
   const latest = useRef({ layers, texts });
   useEffect(() => {
@@ -99,16 +115,16 @@ export function Tile({ picture, layers, texts, className, width, height }: { pic
   }, [seen]);
   useEffect(() => {
     const node = canvas.current;
-    if (!node || !picture || !seen) return;
+    if (!node || !shown || !seen) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const w = Math.round(width * dpr);
     const h = Math.round(height * dpr);
     if (node.width !== w || node.height !== h) Object.assign(node, { width: w, height: h });
-    enqueue(node, () => renderDesign(node, picture, { framing: CENTRED, layers: latest.current.layers, texts: latest.current.texts ?? [] }, { overText: true }));
+    enqueue(node, () => renderDesign(node, shown, { framing: CENTRED, layers: latest.current.layers, texts: latest.current.texts ?? [] }, { overText: true }));
     return () => {
       queue.delete(node);
     };
     // the key holds everything the tile shows
-  }, [picture, seen, key, width, height]);
+  }, [shown, seen, key, width, height]);
   return <canvas ref={canvas} width={width} height={height} className={className} aria-hidden="true" />;
 }

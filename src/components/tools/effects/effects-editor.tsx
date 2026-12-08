@@ -25,7 +25,6 @@ import {
   Download,
   Image as ImageIcon,
   Keyboard,
-  Layers,
   LayoutGrid,
   LocateFixed,
   Maximize,
@@ -72,22 +71,22 @@ import {
   updateText,
 } from "@/features/tools/effects/design";
 import { type HistoryAction, canRedo, canUndo, historyReducer, startHistory } from "@/features/tools/effects/history";
-import { OPENING_IMAGE } from "@/features/tools/effects/library";
+import { OPENING_IMAGE, libraryUrl } from "@/features/tools/effects/library";
 import { type PresetId, presetById } from "@/features/tools/effects/presets";
 import { readDesign } from "@/features/tools/effects/stored";
 import { effectById } from "@/features/tools/effects/table";
 import { Option, OptionGroup, OWN_DISABLED_STATE, Picker, usePhone, useWide } from "../picker";
 import styles from "../tools.module.css";
-import { assignRoles, shownRoles, AdjustPanel, ColoursPanel } from "./colours-panel";
+import { AdjustPanel } from "./adjust-panel";
+import { assignRoles, shownRoles, ColoursPanel } from "./colours-panel";
 import { scrollFade } from "./controls";
 import type { EditorApi } from "./editor-api";
-import { EffectBrowser, PanelBrowser, tileLayers } from "./effect-browser";
 import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportKinds, ExportMore, ExportOptions, codeText, exportSummary, imageFormat, promptText } from "./export-panel";
-import { ImagePanel, MAX_OWN } from "./image-panel";
-import { LayersPanel } from "./layers-panel";
+import { ImagePanel, LibrarySheet, MAX_OWN, ViewAllFoot } from "./image-panel";
 import { type OwnImage, Tile, loadImage, pictureSource, usePicture } from "./pictures";
-import { PresetViewer, type SavedDesign, designKey, presetItems, savedName, usePresetsSidebar, useSavedDesigns } from "./presets-panel";
+import { PresetViewer, type SavedDesign, designKey, presetItems, savedName, useSavedDesigns } from "./presets-panel";
 import { pictureColours } from "./render";
+import { type SidebarView, useSidebar } from "./sidebar";
 import { Stage, type StageTool } from "./stage";
 import { remix, remixPresets, variations } from "./takes";
 import { TextPanel } from "./text-panel";
@@ -96,17 +95,17 @@ import fx from "./effects.module.css";
 // The Image Effects editor, as a clickable mockup (ticket 01): the real layout, controls, undo and redo and effect
 // data, drawn by a stand-in renderer. Ticket 02 shares what it has in common with Moving Backgrounds' editor.
 
-type Section = "presets" | "image" | "effects" | "colours" | "adjust" | "text" | "export";
-// From 1200px the presets have their own sidebar on the left, so the rail starts at Image. Export is the last tab.
+type Section = "effects" | "image" | "adjust" | "colours" | "text" | "export";
+// From 1200px the effects have their own sidebar on the left, so the rail starts at Image. Export is the last tab.
 const SECTIONS: { id: Section; label: string; icon: LucideIcon }[] = [
-  { id: "presets", label: "Presets", icon: LayoutGrid },
+  { id: "effects", label: "Effects", icon: LayoutGrid },
   { id: "image", label: "Image", icon: ImageIcon },
-  { id: "effects", label: "Effects", icon: Layers },
-  { id: "colours", label: "Colours", icon: Palette },
   { id: "adjust", label: "Adjust", icon: SlidersHorizontal },
+  { id: "colours", label: "Colours", icon: Palette },
   { id: "text", label: "Text", icon: Type },
   { id: "export", label: "Export", icon: Download },
 ];
+const MAX_LAYERS_SAID = `Up to ${MAX_LAYERS} layers.`;
 
 /** A design being tried by hovering over a choice; clicking keeps it. */
 type Trial = { name: string; design: Design };
@@ -222,9 +221,9 @@ function keyRows(apple: boolean): { title: string; rows: [string, string][] }[] 
   const shift = apple ? "⇧" : "Shift+";
   return [
     { title: "Design", rows: [[`${mod}Z`, "Undo"], [apple ? "⇧⌘Z" : "Ctrl+Shift+Z", "Redo"], [`${mod}S`, "Save"], ["A", "Add effect"], ["T", "Add text"], ["R", "Shuffle colours"], ["V", "Variations"]] },
-    { title: "Picture", rows: [["Hold C", "Compare with your picture"], ["F", "Full screen"], ["0", "Centre the picture"], ["← →", "Previous or next preset"], ["/", "Search presets"]] },
-    { title: "Text blocks and layers", rows: [["Arrows", `Nudge a text block, ${shift}arrows for 10`], ["Enter", "Edit a text block’s words"], ["Delete", "Delete the chosen text block"], [apple ? "⌥↑ ⌥↓" : "Alt+↑ Alt+↓", "Move the focused layer"], ["F", "In Add effect: favourite the focused effect"]] },
-    { title: "Menus", rows: [["Esc", "Close a menu or the effect browser"], ["?", "This sheet"]] },
+    { title: "Picture", rows: [["Hold C", "Compare with your picture"], ["F", "Full screen"], ["0", "Centre the picture"], ["← →", "Previous or next preset"], ["/", "Search the sidebar"]] },
+    { title: "Text blocks and layers", rows: [["Arrows", `Nudge a text block, ${shift}arrows for 10`], ["Enter", "Edit a text block’s words"], ["Delete", "Delete the chosen text block"], [apple ? "⌥↑ ⌥↓" : "Alt+↑ Alt+↓", "Move the focused layer"], ["F", "On an effect: favourite it"]] },
+    { title: "Menus", rows: [["Esc", "Close a menu, or stop adding an effect"], ["?", "This sheet"]] },
   ];
 }
 
@@ -241,12 +240,10 @@ export function EffectsEditor({ works, media }: Props) {
   const wide = useWide();
   const apple = useSyncExternalStore(unchanging, isApple, () => true);
   const fullscreenable = useSyncExternalStore(unchanging, canGoFullscreen, () => false);
-  // The mockup's other way to choose an effect, kept in the panel: /tools/effects?browser=panel
-  const panelBrowser = useSyncExternalStore(unchanging, () => new URLSearchParams(window.location.search).get("browser") === "panel", () => false);
-  const tabs = wide ? SECTIONS.filter((s) => s.id !== "presets") : SECTIONS;
-  const [chosen, setChosen] = useState<Section>("effects");
-  const section: Section = tabs.some((s) => s.id === chosen) ? chosen : "effects";
-  const [lastEdited, setLastEdited] = useState<Section>("effects");
+  const tabs = wide ? SECTIONS.filter((s) => s.id !== "effects") : SECTIONS;
+  const [chosen, setChosen] = useState<Section>("adjust");
+  const section: Section = tabs.some((s) => s.id === chosen) ? chosen : "adjust";
+  const [lastEdited, setLastEdited] = useState<Section>("adjust");
   const designTabs = tabs.filter((s) => s.id !== "export");
   const chipTab = section !== "export" ? section : designTabs.some((s) => s.id === lastEdited) ? lastEdited : designTabs[0].id;
   const [panelOpen, setPanelOpen] = useState(true);
@@ -263,7 +260,10 @@ export function EffectsEditor({ works, media }: Props) {
   const [idle, setIdle] = useState(false);
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [selectedText, setSelectedText] = useState<string | null>(null);
-  const [browser, setBrowser] = useState<{ kind: "add" } | { kind: "change"; layer: string } | null>(null);
+  const [sidebarView, setSidebarView] = useState<SidebarView>("effects");
+  // Add effect: the next effect picked in the sidebar goes on a new layer.
+  const [adding, setAdding] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [painting, setPainting] = useState({ brush: 0.08, erase: false });
   const [own, setOwn] = useState<OwnImage[]>([]);
   const [exportChoice, setExportChoice] = useState<ExportChoice>(EXPORT_DEFAULT);
@@ -295,7 +295,6 @@ export function EffectsEditor({ works, media }: Props) {
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const favouriteIds = useSyncExternalStore(FAVOURITES.subscribe, FAVOURITES.read, () => NO_IDS);
   const recent = useSyncExternalStore(RECENT.subscribe, RECENT.read, () => NO_IDS);
-  const favourites = useMemo(() => new Set(favouriteIds), [favouriteIds]);
   const saved = useSavedDesigns();
 
   // ---- the picture ----
@@ -337,7 +336,7 @@ export function EffectsEditor({ works, media }: Props) {
     setToastShown(true);
   }, []);
   const say = useCallback((text: string, undo?: () => void) => showToast({ text, undo }), [showToast]);
-  const mockup = useCallback((what: string) => say(`Mockup: ${what} comes in a later ticket.`), [say]);
+  const mockup = useCallback((what: string) => say(`Mockup: ${what} comes later.`), [say]);
   useEffect(() => {
     if (!toast || !toastShown) return;
     const t = setTimeout(() => setToastShown(false), toastMs(toast));
@@ -367,7 +366,7 @@ export function EffectsEditor({ works, media }: Props) {
     const onLibrary = typeof raw === "object" ? readDesign({ ...raw, picture: { kind: "library", id: OPENING_IMAGE } }) : null;
     if (onLibrary) {
       dispatch({ type: "replace", next: onLibrary });
-      say("The mockup doesn’t keep your images after a reload, so the library’s picture is back.");
+      say("The mockup doesn’t keep your image after a reload.");
     }
   });
   useEffect(() => {
@@ -404,15 +403,14 @@ export function EffectsEditor({ works, media }: Props) {
   }, [creditNote]);
 
   // ---- presets ----
-  const items = useMemo(() => presetItems(works), [works]);
-  const allPresets = useMemo(() => [...items.house, ...items.after], [items]);
+  const presets = useMemo(() => presetItems(works), [works]);
   const choosePreset = useCallback((id: PresetId) => {
     set(applyPreset(latest.current, id));
     setPickedId(null);
     setViewer(null);
   }, [set]);
   const after = credits.find((c) => c.kind === "After" || c.kind === "Started from");
-  const afterIndex = after ? items.after.findIndex((p) => p.post === after.post) : -1;
+  const afterIndex = after ? presets.findIndex((p) => p.post === after.post) : -1;
   const afterWork = after ? works[after.post] : undefined;
   const afterThumb = afterWork?.media?.poster ?? (afterWork?.media?.type === "image" ? afterWork.media.src : undefined);
   const openViewer = useCallback((at: number) => {
@@ -427,11 +425,11 @@ export function EffectsEditor({ works, media }: Props) {
   }, []);
   // While nothing has the focus, ← and → step through the presets as listed, round the ends.
   const stepPreset = (forward: boolean) => {
-    if (!allPresets.length) return;
-    const at = allPresets.findIndex((p) => p.id === latest.current.origin.preset);
-    const next = allPresets[at < 0 ? (forward ? 0 : allPresets.length - 1) : (at + (forward ? 1 : -1) + allPresets.length) % allPresets.length];
+    if (!presets.length) return;
+    const at = presets.findIndex((p) => p.id === latest.current.origin.preset);
+    const next = presets[at < 0 ? (forward ? 0 : presets.length - 1) : (at + (forward ? 1 : -1) + presets.length) % presets.length];
     choosePreset(next.id);
-    requestAnimationFrame(() => document.getElementById("presets-view-inspora-panel")?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }));
+    requestAnimationFrame(() => document.getElementById("sidebar-view-presets-panel")?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }));
   };
 
   // ---- saving ----
@@ -467,10 +465,12 @@ export function EffectsEditor({ works, media }: Props) {
   const panelShown = phone || panelOpen;
   const openSection = useCallback((id: Section) => {
     if (id !== chosen) panelScroll.current?.scrollTo({ top: 0 });
+    // below 1200px the effects are a tab: leaving it stops adding an effect
+    if (id !== "effects" && !wide) setAdding(false);
     setChosen(id);
     if (id !== "export") setLastEdited(id);
     setPanelOpen(true);
-  }, [chosen]);
+  }, [chosen, wide]);
   const chooseSection = (id: Section) => {
     endTrial();
     if (!phone && id === section && panelOpen) return setPanelOpen(false);
@@ -495,54 +495,51 @@ export function EffectsEditor({ works, media }: Props) {
     requestAnimationFrame(() => searchRef.current?.focus());
   };
 
-  // ---- effects: Add effect and Change ----
+  // ---- effects: the sidebar changes the picked layer's effect, or, while adding, puts one on a new layer ----
   const openAdd = useCallback(() => {
-    if (latest.current.layers.length >= MAX_LAYERS) return say("Four layers is the most a design holds: delete one to add another.");
+    if (latest.current.layers.length >= MAX_LAYERS) return say(MAX_LAYERS_SAID);
     endTrial();
-    openSection("effects");
-    setBrowser({ kind: "add" });
-  }, [endTrial, openSection, say]);
-  const closeBrowser = useCallback(() => {
+    setAdding(true);
+    setSidebarView("effects");
+    if (wide) setLibraryOpen(true);
+    else openSection("effects");
+  }, [endTrial, openSection, say, wide]);
+  const stopAdding = useCallback(() => {
     endTrial();
-    setBrowser(null);
+    setAdding(false);
   }, [endTrial]);
+  useEffect(() => {
+    if (!adding) return;
+    // Esc stops adding (a search being cleared by Esc has used the key)
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && !event.defaultPrevented && setAdding(false);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [adding]);
   const remember = (id: string) => RECENT.write([id, ...RECENT.read().filter((x) => x !== id)]);
   const toggleFavourite = useCallback((id: string) => {
     const list = FAVOURITES.read();
     FAVOURITES.write(list.includes(id) ? list.filter((x) => x !== id) : [id, ...list]);
   }, []);
-  const changing = browser?.kind === "change" ? design.layers.find((l) => l.id === browser.layer) : undefined;
-  const browserMode = browser?.kind === "add" ? ({ kind: "add", at: design.layers.length + 1 } as const) : changing ? ({ kind: "change", layer: changing } as const) : null;
-  const withEffect = useCallback((d: Design, id: string): Design => {
-    if (browser?.kind === "change") return updateLayer(d, browser.layer, (l) => swapEffect(l, id));
-    return addLayer(d, id).design;
-  }, [browser]);
+  /** The design with an effect: on a new layer while adding (or with no layer yet), else on the picked layer. */
+  const withEffect = (d: Design, id: string): Design => (adding || !layer ? addLayer(d, id).design : updateLayer(d, layer.id, (l) => swapEffect(l, id)));
+  const tryEffect = (id: string) => tryOn(effectById(id)?.name ?? id, withEffect(latest.current, id));
   const pickEffect = (id: string) => {
-    const name = effectById(id)?.name ?? id;
-    if (browser?.kind === "change") {
-      update((d) => updateLayer(d, browser.layer, (l) => swapEffect(l, id)));
-      setPickedId(browser.layer);
-      say(`Changed to ${name}`);
-    } else {
+    if (adding || !layer) {
       const { design: next, layer: added } = addLayer(latest.current, id);
-      if (!added) return say("Four layers is the most a design holds.");
+      if (!added) return say(MAX_LAYERS_SAID);
       set(next);
       setPickedId(added.id);
-    }
+      setAdding(false);
+    } else if (layer.effect !== id) {
+      update((d) => updateLayer(d, layer.id, (l) => swapEffect(l, id)));
+    } else return endTrial();
     remember(id);
-    setBrowser(null);
   };
-  // The browser's own preview: your design with the effect being tried (stable layers, so it draws once a change).
-  const previewFor = useCallback((effect: string | null) => {
-    if (!effect) return { layers: design.layers };
-    if (browser?.kind === "change") return { layers: design.layers.map((l) => (l.id === browser.layer ? { ...l, effect, values: tileLayers(effect)[0].values, tone: tileLayers(effect)[0].tone } : l)) };
-    return { layers: [...design.layers, ...tileLayers(effect)] };
-  }, [browser, design.layers]);
 
   // ---- text ----
   const addTextBlock = useCallback(() => {
     const { design: next, text } = addText(latest.current);
-    if (!text) return say("Four text blocks is the most a design holds.");
+    if (!text) return say("Up to 4 text blocks.");
     set(next);
     setSelectedText(text.id);
     openSection("text");
@@ -557,7 +554,7 @@ export function EffectsEditor({ works, media }: Props) {
 
   // ---- your images: picked, dropped or pasted; kept on this device ----
   const addOwn = useCallback(async (file: File) => {
-    if (!ACCEPTED.includes(file.type)) return say("That file isn’t a PNG, JPEG, WebP, GIF or AVIF picture.");
+    if (!ACCEPTED.includes(file.type)) return say("Use a PNG, JPEG, WebP, GIF or AVIF.");
     if (file.size > MAX_BYTES) return say("That picture is over 40 MB.");
     const url = URL.createObjectURL(file);
     try {
@@ -580,13 +577,12 @@ export function EffectsEditor({ works, media }: Props) {
         return next.slice(0, MAX_OWN);
       });
       set({ ...latest.current, picture: { kind: "own", id: image_.id }, framing: CENTRED });
-      say("Your picture is on. It stays on this device.");
     } catch {
       URL.revokeObjectURL(url);
       say("That picture couldn’t be read.");
     }
   }, [say, set]);
-  const usePictureRef = useCallback((ref: PictureRef) => {
+  const choosePicture = useCallback((ref: PictureRef) => {
     if (ref.kind === latest.current.picture.kind && ref.id === latest.current.picture.id) return;
     set({ ...latest.current, picture: ref, framing: CENTRED });
   }, [set]);
@@ -597,7 +593,7 @@ export function EffectsEditor({ works, media }: Props) {
     setOwn((list) => list.filter((o) => o.id !== id));
     URL.revokeObjectURL(gone.url);
     URL.revokeObjectURL(gone.tileUrl);
-    say(`Removed ${gone.name} from this device`);
+    say(`Removed ${gone.name}`);
   }, [own, say, set]);
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
@@ -691,8 +687,8 @@ export function EffectsEditor({ works, media }: Props) {
       event.preventDefault();
       step("redo");
     } else if (!mod && !event.altKey) {
-      // single keys pause while a menu, the effect browser or the viewer is open
-      if (frameOpen || variationsOpen || keysOpen || browser !== null || viewer !== null) return;
+      // single keys pause while a menu, the pictures sheet or the viewer is open
+      if (frameOpen || variationsOpen || keysOpen || sheetOpen || viewer !== null) return;
       const onPage = target === document.body || Boolean(target.closest("[data-stage]"));
       if (key === "a") openAdd();
       else if (key === "t") addTextBlock();
@@ -743,9 +739,9 @@ export function EffectsEditor({ works, media }: Props) {
     setPickedId(null);
   };
 
-  // ---- the stage's tool: paint or place the picked layer's mask while Effects is open, else frame the picture ----
+  // ---- the stage's tool: paint or place the picked layer's mask while Adjust is open, else frame the picture ----
   const tool: StageTool =
-    section === "effects" && layer && !browser && viewer === null && !comparing
+    section === "adjust" && layer && viewer === null && !comparing
       ? layer.mask.kind === "paint"
         ? { kind: "paint", layer: layer.id, brush: painting.brush, erase: painting.erase }
         : layer.mask.kind === "spot"
@@ -782,7 +778,32 @@ export function EffectsEditor({ works, media }: Props) {
     stagePicture,
     works,
   };
-  const presets = usePresetsSidebar({ api, saved, savedMatch, onSave: saveDesign, onRemoveSaved: removeSaved, onLoadSaved: loadSaved, onChoose: choosePreset, onView: (id) => openViewer(Math.max(0, items.after.findIndex((p) => p.id === id))), searchRef });
+  const savedPicture = (d: Design) => (d.picture.kind === "library" ? libraryUrl(media, d.picture.id, "tile") : own.find((o) => o.id === d.picture.id)?.tileUrl);
+  const sidebar = useSidebar({
+    api,
+    media,
+    view: sidebarView,
+    onView: (view) => {
+      if (view !== "effects") setAdding(false);
+      setSidebarView(view);
+    },
+    adding: adding ? design.layers.length + 1 : null,
+    onCancelAdd: stopAdding,
+    favouriteIds,
+    recent,
+    onFavourite: toggleFavourite,
+    onTryEffect: tryEffect,
+    onPickEffect: pickEffect,
+    saved,
+    savedMatch,
+    savedPicture,
+    onSave: saveDesign,
+    onRemoveSaved: removeSaved,
+    onLoadSaved: loadSaved,
+    onChoosePreset: choosePreset,
+    onViewPreset: (id) => openViewer(Math.max(0, presets.findIndex((p) => p.id === id))),
+    searchRef,
+  });
 
   // ---- export ----
   const code = useMemo(() => codeText(design, exportChoice.code), [design, exportChoice.code]);
@@ -791,31 +812,12 @@ export function EffectsEditor({ works, media }: Props) {
 
   // ---- what each tab shows ----
   const panelTop: ReactNode =
-    section === "presets" ? presets.top : section === "export" ? <div className={styles.panelTop}><ExportKinds value={exportChoice.kind} onChange={(kind) => setExportChoice({ ...exportChoice, kind })} /></div> : null;
+    section === "effects" ? sidebar.top : section === "export" ? <div className={styles.panelTop}><ExportKinds value={exportChoice.kind} onChange={(kind) => setExportChoice({ ...exportChoice, kind })} /></div> : null;
   const body: Record<Section, () => ReactNode> = {
-    presets: () => presets.body,
-    image: () => (
-      <ImagePanel api={api} media={media} own={own} picture={source ? { name: source.name, w: source.w, h: source.h } : null} onPickFile={() => imageInput.current?.click()} onUse={usePictureRef} onRemoveOwn={removeOwn} />
-    ),
-    effects: () => (
-      <LayersPanel
-        api={api}
-        onAdd={openAdd}
-        onChange={(l) => {
-          endTrial();
-          setBrowser({ kind: "change", layer: l.id });
-        }}
-        painting={painting}
-        setPainting={setPainting}
-        browser={
-          panelBrowser && browserMode ? (
-            <PanelBrowser mode={browserMode} picture={tilePicture} favourites={favourites} recent={recent} onFavourite={toggleFavourite} onTry={(id) => tryOn(effectById(id)?.name ?? id, withEffect(latest.current, id))} onTryEnd={leaveTrial} onPick={pickEffect} onClose={closeBrowser} />
-          ) : undefined
-        }
-      />
-    ),
+    effects: () => sidebar.body,
+    image: () => <ImagePanel api={api} media={media} own={own} onPickFile={() => imageInput.current?.click()} onUse={choosePicture} onRemoveOwn={removeOwn} onViewAll={() => setSheetOpen(true)} />,
+    adjust: () => <AdjustPanel api={api} onAdd={openAdd} painting={painting} setPainting={setPainting} />,
     colours: () => <ColoursPanel api={api} onFromImage={async () => (stagePicture ? pictureColours(stagePicture, 5) : null)} />,
-    adjust: () => (layer ? <AdjustPanel api={api} /> : <p className={styles.note}>Add an effect to adjust it.</p>),
     text: () => <TextPanel api={api} selected={selectedText} onSelect={setSelectedText} textArea={textArea} />,
     export: () => (
       <>
@@ -871,7 +873,6 @@ export function EffectsEditor({ works, media }: Props) {
       data-panel-hidden={!panelShown || undefined}
       data-exporting={section === "export" || undefined}
       data-tips-off={tipsOff || undefined}
-      data-browsing={(browser && !panelBrowser) || undefined}
     >
       <h1 className={styles.srOnly}>Image Effects</h1>
       <input ref={imageInput} type="file" accept={ACCEPTED.join(",")} hidden onChange={(event) => {
@@ -881,16 +882,16 @@ export function EffectsEditor({ works, media }: Props) {
       }} />
 
       {wide ? (
-        <aside id="presets" className={styles.library} aria-labelledby="presets-title" hidden={!libraryOpen}>
+        <aside id="sidebar" className={styles.library} aria-labelledby="sidebar-title" hidden={!libraryOpen}>
           <div className={styles.panelHead}>
-            <h2 id="presets-title" className={styles.panelTitle}>Presets</h2>
-            <button type="button" className={styles.iconButton} aria-label="Hide presets" data-tip="Hide presets" onClick={hideLibrary}>
+            <h2 id="sidebar-title" className={styles.panelTitle}>Effects</h2>
+            <button type="button" className={styles.iconButton} aria-label="Hide effects" data-tip="Hide effects" onClick={hideLibrary}>
               <PanelLeftClose size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </div>
-          {presets.top}
+          {sidebar.top}
           <div ref={scrollFade} className={styles.sections}>
-            <div className={styles.sectionBody}>{presets.body}</div>
+            <div className={styles.sectionBody}>{sidebar.body}</div>
           </div>
         </aside>
       ) : null}
@@ -900,7 +901,7 @@ export function EffectsEditor({ works, media }: Props) {
         <div className={styles.toolGroup}>
           {wide && !libraryOpen ? (
             <>
-              <button ref={libraryTrigger} type="button" className={styles.toolButton} data-icon aria-label="Show presets" aria-controls="presets" aria-expanded={false} data-tip="Show presets" data-tip-side="bottom-start" onClick={showLibrary}>
+              <button ref={libraryTrigger} type="button" className={styles.toolButton} data-icon aria-label="Show effects" aria-controls="sidebar" aria-expanded={false} data-tip="Show effects" data-tip-side="bottom-start" onClick={showLibrary}>
                 <PanelLeftOpen size={16} strokeWidth={1.75} aria-hidden="true" />
               </button>
               <span className={styles.divider} aria-hidden="true" />
@@ -933,7 +934,6 @@ export function EffectsEditor({ works, media }: Props) {
                 <div className={styles.frameCol}>
                   <p className={styles.frameHead}>Split for X</p>
                   {SPLITS.map((s) => frameOption(s.id, s.label, "One wide picture, in parts"))}
-                  <p className={fx.frameNote}>X shows the parts side by side with a small gap. The seams on the stage show where each image ends.</p>
                 </div>
               </div>
             </div>
@@ -962,8 +962,8 @@ export function EffectsEditor({ works, media }: Props) {
           </button>
           {phone ? null : fullscreenButton}
         </div>
-        <Picker open={variationsOpen} onClose={closeVariations} title="Variations" description="Six takes on your design. Hover to try one, click to keep it." className={fx.popVariations} returnFocus={variationsTrigger}>
-          <OptionGroup label={phone ? "Tap one to keep it" : "Hover to try, click to keep"} columns="small" onPreviewEnd={leaveTrial}>
+        <Picker open={variationsOpen} onClose={closeVariations} title="Variations" description={phone ? "Tap one to keep it." : "Hover to try, click to keep."} className={fx.popVariations} returnFocus={variationsTrigger}>
+          <OptionGroup label="Six takes" columns="small" onPreviewEnd={leaveTrial}>
             {takes.map((take, i) => (
               <Option
                 key={`${variationSeed}-${i}`}
@@ -1036,7 +1036,7 @@ export function EffectsEditor({ works, media }: Props) {
             <p className={styles.trying} aria-hidden="true"><b>Your picture</b><span>Let go to see the design</span></p>
           ) : null}
           {viewer !== null ? (
-            <PresetViewer items={items.after} at={viewer} onAt={setViewer} onUse={(id) => { choosePreset(id); closeViewer(); }} onClose={closeViewer} api={api} backRef={backButton} />
+            <PresetViewer items={presets} at={viewer} onAt={setViewer} onUse={(id) => { choosePreset(id); closeViewer(); }} onClose={closeViewer} api={api} backRef={backButton} />
           ) : (
             <div className={styles.stageControls} role="group" aria-label="Picture">
               {afterWork && afterIndex >= 0 ? (
@@ -1069,24 +1069,6 @@ export function EffectsEditor({ works, media }: Props) {
         </div>
       </div>
 
-      {/* Add effect covers the presets, the toolbar and the stage (the layers stay beside it); it has its own preview. */}
-      {browser && browserMode && !panelBrowser ? (
-        <EffectBrowser
-          mode={browserMode}
-          picture={tilePicture}
-          favourites={favourites}
-          recent={recent}
-          onFavourite={toggleFavourite}
-          onTry={() => undefined}
-          onTryEnd={() => undefined}
-          onPick={pickEffect}
-          onClose={closeBrowser}
-          phone={phone}
-          preview={previewFor}
-          previewPicture={tilePicture}
-        />
-      ) : null}
-
       <div
         className={styles.rail}
         role="tablist"
@@ -1097,7 +1079,7 @@ export function EffectsEditor({ works, media }: Props) {
         onKeyDown={moveTab}
       >
         {tabs.map(({ id, label, icon: Icon }) => {
-          const count = id === "effects" ? design.layers.length : id === "text" ? design.texts.length : 0;
+          const count = id === "adjust" ? design.layers.length : id === "text" ? design.texts.length : 0;
           return (
             <button
               key={id}
@@ -1143,9 +1125,21 @@ export function EffectsEditor({ works, media }: Props) {
           )}
         </div>
         {section === "export" ? <ExportActions choice={exportChoice} summary={summary} format={imageFormat(exportChoice, design)} more={!phone} onMockup={mockup} /> : null}
+        {section === "image" && !phone ? <ViewAllFoot onViewAll={() => setSheetOpen(true)} /> : null}
       </section>
 
-      <Picker open={keysOpen} onClose={closeKeys} title="Keyboard shortcuts" description="Single keys work while the focus isn’t in a field." className={fx.popKeys} returnFocus={keysTrigger}>
+      <LibrarySheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        media={media}
+        current={design.picture.kind === "library" ? design.picture.id : null}
+        onPick={(id) => {
+          choosePicture({ kind: "library", id });
+          setSheetOpen(false);
+        }}
+      />
+
+      <Picker open={keysOpen} onClose={closeKeys} title="Keyboard shortcuts" description="Single keys work outside text fields." className={fx.popKeys} returnFocus={keysTrigger}>
         <div className={fx.keys}>
           {keyRows(apple).map((group) => (
             <section key={group.title}>

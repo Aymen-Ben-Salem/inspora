@@ -1,7 +1,8 @@
 "use client";
 
-import { ImagePlus, Replace, X } from "lucide-react";
-import { LIBRARY, LIBRARY_SERIES, libraryUrl } from "@/features/tools/effects/library";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { ImagePlus, X } from "lucide-react";
+import { LIBRARY, LIBRARY_SERIES, type LibrarySeries, libraryUrl } from "@/features/tools/effects/library";
 import { Group, Option, OptionGroup } from "../picker";
 import styles from "../tools.module.css";
 import type { EditorApi } from "./editor-api";
@@ -10,42 +11,37 @@ import fx from "./effects.module.css";
 
 /** Up to 12 of your images are kept (in the mockup, for this visit). */
 export const MAX_OWN = 12;
-const megabytes = (bytes: number) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
 type Props = {
   api: EditorApi;
   media: string;
   own: readonly OwnImage[];
-  picture: { name: string; w: number; h: number } | null;
   onPickFile: () => void;
   onUse: (ref: EditorApi["design"]["picture"]) => void;
   onRemoveOwn: (id: string) => void;
+  onViewAll: () => void;
 };
 
-/** The Image panel: the picture in use, your images, and the library by series. */
-export function ImagePanel({ api, media, own, picture, onPickFile, onUse, onRemoveOwn }: Props) {
+/**
+ * The Image tab: Upload and your images in one grid, then every Inspora picture in one list, pictures only (their
+ * names are in View all). View all opens them by series; on a computer it is pinned under the panel (ViewAllFoot),
+ * on a phone it floats over the list's foot.
+ */
+export function ImagePanel({ api, media, own, onPickFile, onUse, onRemoveOwn, onViewAll }: Props) {
   const ref = api.design.picture;
-  const count = api.design.layers.filter((l) => !l.hidden).length;
+  const inLibrary = ref.kind === "library" && LIBRARY.some((image) => image.id === ref.id);
   return (
     <>
-      <Group title="Your picture">
-        <div className={fx.pictureLine}>
-          {ref.kind === "library" ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={libraryUrl(media, ref.id, "tile")} alt="" />
-          ) : (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={own.find((o) => o.id === ref.id)?.tileUrl} alt="" />
-          )}
-          <span>
-            <b>{picture?.name ?? "Loading…"}</b>
-            <small>{picture ? `${picture.w} × ${picture.h} · ${count ? `${count} ${count === 1 ? "effect" : "effects"}` : "no effect"}` : ""}</small>
-          </span>
-        </div>
-        <button type="button" className={styles.secondary} onClick={onPickFile}><Replace size={14} aria-hidden="true" />Replace image</button>
-      </Group>
-      <Group title={`Your images${own.length ? ` · ${own.length} of ${MAX_OWN}` : ""}`}>
+      <Group title="Your images">
         <ul className={fx.ownGrid} aria-label="Your images">
+          {own.length < MAX_OWN ? (
+            <li>
+              <button type="button" className={fx.addTile} aria-label="Upload an image: pick, drop or paste one" onClick={onPickFile}>
+                <ImagePlus size={18} strokeWidth={1.75} aria-hidden="true" />
+                <span>Upload</span>
+              </button>
+            </li>
+          ) : null}
           {own.map((image) => (
             <li key={image.id}>
               <button type="button" className={fx.ownTile} aria-pressed={ref.kind === "own" && ref.id === image.id} aria-label={`Use ${image.name}`} onClick={() => onUse({ kind: "own", id: image.id })}>
@@ -57,35 +53,119 @@ export function ImagePanel({ api, media, own, picture, onPickFile, onUse, onRemo
               </button>
             </li>
           ))}
-          {own.length < MAX_OWN ? (
-            <li>
-              <button type="button" className={fx.addTile} onClick={onPickFile}>
-                <ImagePlus size={18} strokeWidth={1.75} aria-hidden="true" />
-                <span>Add image</span>
-              </button>
-            </li>
-          ) : null}
         </ul>
-        <p className={styles.note}>Pick a file, drop one on the tool or paste one. PNG, JPEG, WebP, GIF or AVIF up to 40 MB. Your images stay on this device{own.length ? `; ${megabytes(own.reduce((sum, o) => sum + o.bytes, 0))} here now` : ""}.</p>
+        <p className={styles.note}>Stays on this device.</p>
       </Group>
-      {LIBRARY_SERIES.map((series) => {
-        const images = LIBRARY.filter((image) => image.series === series);
-        if (!images.length) return null;
-        // the picture in use takes the group's tab stop; else its first tile
-        const inUse = ref.kind === "library" && images.some((image) => image.id === ref.id);
-        return (
-          <OptionGroup key={series} label={series} count={images.length} columns="small" onPreviewEnd={api.leaveTrial}>
-            {images.map((image, i) => (
-              <Option key={image.id} label={image.title} selected={ref.kind === "library" && ref.id === image.id} focusable={inUse ? ref.id === image.id : i === 0} onSelect={() => onUse({ kind: "library", id: image.id })}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img className={`${styles.tileThumb} ${fx.libraryThumb}`} src={libraryUrl(media, image.id, "tile")} alt="" loading="lazy" decoding="async" />
-                <span className={styles.tileName}>{image.title}</span>
-              </Option>
-            ))}
-          </OptionGroup>
-        );
-      })}
-      <p className={styles.note}>The library holds 513 pictures in 9 series; this mockup carries 20 of them.</p>
+      <div className={fx.libraryList}>
+        <OptionGroup label="Inspora pictures" columns="small" onPreviewEnd={api.leaveTrial}>
+          {LIBRARY.map((image, i) => (
+            <Option key={image.id} label={image.title} selected={ref.kind === "library" && ref.id === image.id} focusable={inLibrary ? ref.id === image.id : i === 0} onSelect={() => onUse({ kind: "library", id: image.id })}>
+              {/* CORS, as the effect tiles load these same pictures to draw on: one download serves both */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img className={`${styles.tileThumb} ${fx.libraryThumb}`} src={libraryUrl(media, image.id, "tile")} alt="" crossOrigin="anonymous" loading="lazy" decoding="async" />
+            </Option>
+          ))}
+        </OptionGroup>
+        {api.phone ? (
+          <button type="button" className={fx.viewAllPill} aria-haspopup="dialog" onClick={onViewAll}>View all</button>
+        ) : null}
+      </div>
     </>
+  );
+}
+
+/** View all, pinned under the Image tab on a computer. */
+export function ViewAllFoot({ onViewAll }: { onViewAll: () => void }) {
+  return (
+    <div className={styles.panelFoot}>
+      <button type="button" className={styles.secondary} aria-haspopup="dialog" onClick={onViewAll}>View all pictures</button>
+    </div>
+  );
+}
+
+type SheetProps = {
+  open: boolean;
+  onClose: () => void;
+  media: string;
+  /** The library picture in use, if one is. */
+  current: string | null;
+  onPick: (id: string) => void;
+};
+
+/** Every Inspora picture, by series: chips filter to one series; choosing a picture puts it on and closes the sheet. */
+export function LibrarySheet({ open, onClose, media, current, onPick }: SheetProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const [series, setSeries] = useState<LibrarySeries | "All">("All");
+  useEffect(() => {
+    const node = dialog.current;
+    if (!node) return;
+    if (open && !node.open) {
+      node.showModal();
+      // the sheet itself takes the focus (no ring on Close), and opens on the picture in use
+      node.focus();
+      const box = grid.current;
+      const at = box?.querySelector<HTMLElement>('[aria-pressed="true"]');
+      if (box && at) {
+        const g = box.getBoundingClientRect();
+        const r = at.getBoundingClientRect();
+        box.scrollTop += r.top + r.height / 2 - (g.top + g.height / 2);
+      }
+    } else if (!open && node.open) node.close();
+  }, [open]);
+  const kept = LIBRARY_SERIES.filter((s) => LIBRARY.some((image) => image.series === s));
+  const shown = series === "All" ? kept : [series];
+  return (
+    <dialog
+      ref={dialog}
+      className={fx.sheet}
+      tabIndex={-1}
+      aria-labelledby="library-sheet-title"
+      onClose={onClose}
+      onClick={(event) => {
+        // a click on the backdrop closes it
+        const box = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) onClose();
+      }}
+    >
+      <div className={fx.sheetHead}>
+        <div>
+          <h2 id="library-sheet-title">Inspora pictures ({LIBRARY.length})</h2>
+          <p>Choose one to work on.</p>
+        </div>
+        <button type="button" className={styles.iconButton} aria-label="Close" onClick={onClose}>
+          <X size={16} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </div>
+      <div className={`${fx.chips} ${fx.sheetChips}`} role="group" aria-label="Series">
+        {(["All", ...kept] as const).map((s) => (
+          <button
+            key={s}
+            type="button"
+            aria-pressed={series === s}
+            onClick={() => {
+              setSeries(s);
+              grid.current?.scrollTo({ top: 0 });
+            }}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+      <div ref={grid} className={fx.sheetGrid}>
+        {shown.map((s) => (
+          <Fragment key={s}>
+            <p className={fx.sheetGroup}>{s}</p>
+            {LIBRARY.filter((image) => image.series === s).map((image) => (
+              <button key={image.id} type="button" className={fx.sheetTile} aria-pressed={current === image.id} onClick={() => onPick(image.id)}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={libraryUrl(media, image.id, "tile")} alt="" crossOrigin="anonymous" loading="lazy" decoding="async" />
+                <span>{image.title}</span>
+              </button>
+            ))}
+          </Fragment>
+        ))}
+      </div>
+    </dialog>
   );
 }

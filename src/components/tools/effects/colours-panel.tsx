@@ -10,7 +10,7 @@ import { type ColourRole, type EffectEntry, effectById } from "@/features/tools/
 import { ColourPicker } from "../backgrounds/colour-picker";
 import { Group, Option, OptionGroup, OWN_DISABLED_STATE, Switcher } from "../picker";
 import styles from "../tools.module.css";
-import { Choice, RoleSwatch, Slider, Toggle } from "./controls";
+import { Choice, RoleSwatch } from "./controls";
 import type { EditorApi } from "./editor-api";
 import fx from "./effects.module.css";
 
@@ -74,9 +74,7 @@ export function ColoursPanel({ api, onFromImage }: Props) {
   if (effect.ownColours || !roles.length) {
     return (
       <>
-        <Group title={effect.name}>
-          <p className={styles.note}>{effect.name} keeps your picture’s own colours. Chroma, Light and Contrast in Adjust change how they come out.</p>
-        </Group>
+        <p className={styles.note}>{effect.name} uses your picture’s colours.</p>
         {effect.colours.fixed ? (
           <Group title="Palette">
             <Choice label={effect.colours.fixed.label} value={String(layer.values[effect.colours.fixed.key])} options={effect.colours.fixed.options} onChange={(v) => api.setLayer((l) => setValue(l, effect.colours.fixed!.key, v))} />
@@ -111,7 +109,6 @@ export function ColoursPanel({ api, onFromImage }: Props) {
           </button>
         }
       >
-        {original ? <p className={styles.note}>The effect prints in the colours of your picture. {roles.some((r) => r.key === "paper") ? "Its paper stays yours to choose." : ""}</p> : null}
         <div className={fx.roles}>
           {roles.filter((r) => !original || r.key === "paper").map((role) => (
             <RoleSwatch key={role.key} label={role.label} colour={String(layer.values[role.key] ?? "")} open={open === role.key} onClick={() => setOpen(open === role.key ? null : role.key)} />
@@ -200,41 +197,6 @@ export function ColoursPanel({ api, onFromImage }: Props) {
           })}
         </OptionGroup>
       ) : null}
-    </>
-  );
-}
-
-/** The Adjust panel: the picked layer's tone pass. */
-export function AdjustPanel({ api }: { api: EditorApi }) {
-  const { layer } = api;
-  const effect = layer ? effectById(layer.effect) : undefined;
-  if (!layer || !effect) return <p className={styles.note}>Add an effect to adjust it.</p>;
-  const tone = layer.tone;
-  const set = (patch: Partial<Layer["tone"]>, live?: boolean) => api.setLayer((l) => ({ ...l, tone: { ...l.tone, ...patch } }), live);
-  const slider = (key: "contrast" | "light" | "grain" | "glow" | "chroma" | "vignette", label: string, min: number, max: number) => (
-    <Slider key={key} label={label} name={`${effect.name} ${label.toLowerCase()}`} value={tone[key]} min={min} max={max} step={0.01} onLive={(v) => set({ [key]: v }, true)} onCommit={api.commit} />
-  );
-  return (
-    <>
-      <Group
-        title={`Adjust · ${effect.name}`}
-        action={
-          <button type="button" className={styles.headAction} aria-label={`Reset ${effect.name}’s adjustments`} onClick={() => api.setLayer((l) => ({ ...l, tone: { ...effect.tone } }))}>
-            <RotateCcw size={13} aria-hidden="true" />Reset
-          </button>
-        }
-      >
-        {slider("contrast", "Contrast", 0.5, 2)}
-        {slider("light", "Light", -0.5, 0.5)}
-        <hr className={styles.groupRule} />
-        {slider("grain", "Grain", 0, 1)}
-        {slider("glow", "Glow", 0, 1)}
-        {slider("chroma", "Chroma", 0, 1)}
-        {slider("vignette", "Vignette", 0, 1)}
-        <hr className={styles.groupRule} />
-        {effect.invert ? <Toggle label="Invert" note="Light becomes dark before the effect." checked={tone.invert} onChange={(invert) => set({ invert })} /> : <p className={styles.note}>{effect.name} has no Invert.</p>}
-      </Group>
-      <p className={styles.note}>Contrast, Light and Invert change the picture before the effect; Grain, Glow, Chroma and Vignette come after it. Each layer has its own.</p>
     </>
   );
 }

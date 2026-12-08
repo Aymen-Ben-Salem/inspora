@@ -7,6 +7,8 @@ export type LayerValues = Readonly<Record<string, number | string>>;
 export type EffectPreset = {
   /** The work it is after, by its catalog slug: credited "After <title> by <creator>", hidden while the work isn't public. */
   post: string;
+  /** The library picture its tile is drawn on. */
+  image: string;
   effect: string;
   values: LayerValues;
   tone?: Partial<Tone>;

@@ -1,0 +1,423 @@
+"use client";
+
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useId, useMemo, useState } from "react";
+import { Bookmark, Maximize2, Pencil, Star, X } from "lucide-react";
+import { type Design, type Layer, applyPreset, newLayer } from "@/features/tools/effects/design";
+import { effectPicture, libraryUrl } from "@/features/tools/effects/library";
+import { EFFECT_CATEGORIES, EFFECTS, type EffectCategory, type EffectEntry, effectById } from "@/features/tools/effects/table";
+import { Option, OptionGroup, Switcher } from "../picker";
+import styles from "../tools.module.css";
+import { SearchField } from "./controls";
+import type { EditorApi } from "./editor-api";
+import { Tile } from "./pictures";
+import { type SavedDesign, fold, presetItems, searchWords, useSavedDesigns } from "./presets-panel";
+import fx from "./effects.module.css";
+
+// The sidebar, titled Effects: on a computer from 1200px it sits left of the picture, and below that it is the rail's
+// Effects tab. A switch picks what it lists:
+// - Effects: the 80 effects, two a row, each drawn on a picture of its own. Picking one changes the picked layer's
+//   effect (or adds the first layer); while adding a layer, it goes on a new one. Hovering tries it on the stage.
+//   The search brings out filters by category and Favourites.
+// - Presets: the looks after works on Inspora, each on its own picture.
+// - Saved: your saved designs.
+
+export type SidebarView = "effects" | "presets" | "saved";
+type Filter = "all" | "favourites" | EffectCategory;
+
+const CATEGORY_LABEL = Object.fromEntries(EFFECT_CATEGORIES.map((c) => [c.id, c.label])) as Record<EffectCategory, string>;
+/** Recent shows this many: two rows. */
+const RECENT_SHOWN = 4;
+
+/** Every word typed must match an effect's name, its category or its description. */
+export function findEffects(query: string): EffectEntry[] {
+  const words = searchWords(query);
+  if (!words.length) return [...EFFECTS];
+  return EFFECTS.filter((effect) => {
+    const text = fold(`${effect.name} ${CATEGORY_LABEL[effect.category]} ${effect.description}`);
+    return words.every((word) => text.includes(word));
+  });
+}
+
+// Each effect's tile shows it at its defaults: one layer per effect, made once, so a tile draws once.
+const TILE_LAYERS = new Map<string, Layer[]>();
+function tileLayers(effect: string): Layer[] {
+  let layers = TILE_LAYERS.get(effect);
+  if (!layers) {
+    layers = [{ ...newLayer(effect), id: `tile-${effect}` }];
+    TILE_LAYERS.set(effect, layers);
+  }
+  return layers;
+}
+
+type GridProps = {
+  effects: readonly EffectEntry[];
+  /** What a search keeps: the rest stay mounted but hidden, so their tiles aren't drawn again. */
+  shown: ReadonlySet<string> | null;
+  media: string;
+  current: string | null;
+  favourites: ReadonlySet<string>;
+  onFavourite: (id: string) => void;
+  onTry: (id: string) => void;
+  onPick: (id: string) => void;
+  labelledBy: string;
+};
+
+/** A group's effects as tiles: arrow keys move, Enter picks, F marks a favourite. */
+function EffectGrid({ effects, shown, media, current, favourites, onFavourite, onTry, onPick, labelledBy }: GridProps) {
+  const [focus, setFocus] = useState<string | null>(null);
+  const visible = shown ? effects.filter((e) => shown.has(e.id)) : effects;
+  const stop = (visible.find((e) => e.id === focus) ?? visible.find((e) => e.id === current) ?? visible[0])?.id;
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]:not([hidden])')];
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (index < 0) return;
+    const id = items[index].dataset.effect ?? "";
+    const columns = Math.max(1, Math.round(event.currentTarget.clientWidth / Math.max(1, items[0].offsetWidth)));
+    const next = { ArrowRight: index + 1, ArrowLeft: index - 1, ArrowDown: index + columns, ArrowUp: index - columns, Home: 0, End: items.length - 1 }[event.key];
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onPick(id);
+    } else if (event.key.toLowerCase() === "f" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      onFavourite(id);
+    } else if (next !== undefined && next >= 0 && next < items.length) {
+      event.preventDefault();
+      items[next].focus();
+    }
+  };
+  return (
+    <div role="listbox" aria-labelledby={labelledBy} aria-orientation="horizontal" className={styles.optionGrid} onKeyDown={onKeyDown}>
+      {effects.map((effect) => {
+        const favourite = favourites.has(effect.id);
+        const picture = effectPicture(effect.id);
+        return (
+          <div
+            key={effect.id}
+            role="option"
+            data-effect={effect.id}
+            aria-selected={current === effect.id}
+            aria-label={`${effect.name}${favourite ? ", favourite" : ""}: ${effect.description}`}
+            hidden={shown ? !shown.has(effect.id) : undefined}
+            tabIndex={effect.id === stop ? 0 : -1}
+            className={`${styles.option} ${fx.effectTile}`}
+            onClick={() => onPick(effect.id)}
+            onFocus={() => setFocus(effect.id)}
+            onPointerEnter={(event) => event.pointerType === "mouse" && onTry(effect.id)}
+          >
+            <span className={fx.effectThumb}>
+              <Tile src={picture ? libraryUrl(media, picture, "tile") : undefined} layers={tileLayers(effect.id)} className={styles.tileThumb} width={160} height={112} />
+              <span
+                className={fx.star}
+                data-on={favourite || undefined}
+                aria-hidden="true"
+                title={favourite ? "Unfavourite · F" : "Favourite · F"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onFavourite(effect.id);
+                }}
+              >
+                <Star size={13} strokeWidth={2} fill={favourite ? "currentColor" : "none"} />
+              </span>
+            </span>
+            <span className={styles.tileName}>{effect.name}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+type Props = {
+  api: EditorApi;
+  media: string;
+  view: SidebarView;
+  onView: (view: SidebarView) => void;
+  /** The layer being added, by number, while Add effect waits for an effect; else null. */
+  adding: number | null;
+  onCancelAdd: () => void;
+  favouriteIds: readonly string[];
+  recent: readonly string[];
+  onFavourite: (id: string) => void;
+  onTryEffect: (id: string) => void;
+  onPickEffect: (id: string) => void;
+  saved: ReturnType<typeof useSavedDesigns>;
+  savedMatch: SavedDesign | undefined;
+  /** The tile picture of a saved design: its own picture while this device has it. */
+  savedPicture: (design: Design) => string | undefined;
+  onSave: () => void;
+  onRemoveSaved: (item: SavedDesign) => void;
+  onLoadSaved: (item: SavedDesign) => void;
+  onChoosePreset: (id: string) => void;
+  onViewPreset: (id: string) => void;
+  searchRef: RefObject<HTMLInputElement | null>;
+};
+
+/** The sidebar's switch, search and filters (`top`, kept in view), and its three views (`body`, all kept mounted). */
+export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
+  const { api, media, view, onView, adding, onCancelAdd, favouriteIds, recent, onFavourite, onTryEffect, onPickEffect, saved, savedMatch, savedPicture, onSave, onRemoveSaved, onLoadSaved, onChoosePreset, onViewPreset, searchRef } = props;
+  const id = useId();
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  // Favourites and Recent hold still while the mouse is over the effects, so no tile moves under a click.
+  const [held, setHeld] = useState<{ favourites: readonly string[]; recent: readonly string[] } | null>(null);
+  const { works, design, layer, tryOn, leaveTrial } = api;
+  const presets = useMemo(() => presetItems(works), [works]);
+  const favourites = useMemo(() => new Set(favouriteIds), [favouriteIds]);
+  const words = searchWords(query);
+  const searching = words.length > 0;
+  const current = adding !== null ? null : (layer?.effect ?? null);
+
+  // ---- effects ----
+  const matches = useMemo(() => (searching ? new Set(findEffects(query).map((e) => e.id)) : null), [searching, query]);
+  const listed = (ids: readonly string[]) => ids.map((x) => effectById(x)).filter((e): e is EffectEntry => Boolean(e));
+  const favouriteList = listed(held?.favourites ?? favouriteIds);
+  const recentList = listed((held?.recent ?? recent).slice(0, RECENT_SHOWN));
+  const groups = [
+    { key: "favourites", label: "Favourites", effects: favouriteList, shown: null, on: !searching && (filter === "favourites" || (filter === "all" && favouriteList.length > 0)) },
+    { key: "recent", label: "Recent", effects: recentList, shown: null, on: !searching && filter === "all" && recentList.length > 0 },
+    ...EFFECT_CATEGORIES.map((c) => {
+      const effects = EFFECTS.filter((e) => e.category === c.id);
+      return { key: c.id, label: c.label, effects, shown: matches, on: matches ? effects.some((e) => matches.has(e.id)) : filter === "all" || filter === c.id };
+    }),
+  ];
+  const found = matches?.size ?? 0;
+  const filtersOn = view === "effects" && (searchFocused || searching || filter !== "all");
+  const filters: { value: Filter; label: string }[] = [{ value: "all", label: "All" }, { value: "favourites", label: "Favourites" }, ...EFFECT_CATEGORIES.map((c) => ({ value: c.id as Filter, label: c.label }))];
+
+  // ---- presets and saved designs ----
+  const presetsShown = searching ? presets.filter((p) => words.every((w) => p.find.includes(w))) : presets;
+  const chosen = design.origin.preset;
+  const presetStop = presetsShown.find((p) => p.id === chosen)?.id ?? presetsShown[0]?.id;
+  const savedShown = searching ? saved.items.filter((s) => words.every((w) => fold(s.name).includes(w))) : saved.items;
+
+  const switchView = (next: SidebarView) => {
+    api.endTrial();
+    setQuery("");
+    setFilter("all");
+    onView(next);
+  };
+  const noMatch = (
+    <div className={styles.empty}>
+      <p>Nothing matches “{query.trim()}”.</p>
+      <button type="button" className={styles.textButton} onClick={() => { setQuery(""); searchRef.current?.focus(); }}>Clear search</button>
+    </div>
+  );
+
+  const top = (
+    <div className={styles.panelTop}>
+      <Switcher
+        id="sidebar-view"
+        label="Show"
+        value={view}
+        onChange={switchView}
+        options={[{ value: "effects", label: "Effects" }, { value: "presets", label: "Presets" }, { value: "saved", label: "Saved", count: saved.items.length || undefined }]}
+      />
+      {view !== "saved" || saved.items.length ? (
+        <div
+          className={fx.find}
+          onFocus={() => setSearchFocused(true)}
+          onBlur={(event) => !event.currentTarget.contains(event.relatedTarget as Node | null) && setSearchFocused(false)}
+        >
+          <SearchField
+            value={query}
+            // a search looks through every effect; the filter comes back when it is cleared
+            onChange={setQuery}
+            inputRef={searchRef}
+            placeholder={view === "effects" ? "Search effects" : view === "presets" ? "Search presets" : "Search saved"}
+            label={view === "effects" ? "Search effects" : view === "presets" ? "Search presets" : "Search saved designs"}
+            shortcut="/"
+          />
+          {filtersOn ? (
+            <div className={`${fx.chips} ${fx.filters}`} role="group" aria-label="Show">
+              {filters.map((f) => (
+                <button
+                  key={f.value}
+                  type="button"
+                  aria-pressed={!searching && filter === f.value}
+                  // a click keeps the search focused, so the filters stay out
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    api.endTrial();
+                    setQuery("");
+                    setFilter(f.value);
+                  }}
+                >
+                  {f.value === "favourites" ? <Star size={12} strokeWidth={2} aria-hidden="true" /> : null}
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {adding !== null && view === "effects" ? (
+        <div className={fx.adding} role="status">
+          <span>Pick an effect for layer {adding}</span>
+          <button type="button" className={styles.textButton} onClick={onCancelAdd}>Cancel</button>
+        </div>
+      ) : null}
+    </div>
+  );
+
+  const body = (
+    <>
+      <div
+        id="sidebar-view-effects-panel"
+        role="tabpanel"
+        aria-labelledby="sidebar-view-effects"
+        className={styles.view}
+        hidden={view !== "effects"}
+        onPointerEnter={(event) => event.pointerType === "mouse" && setHeld({ favourites: favouriteIds, recent })}
+        onPointerLeave={() => {
+          setHeld(null);
+          leaveTrial();
+        }}
+      >
+        {groups.map((group) => (
+          <section key={group.key} className={styles.optionGroup} hidden={!group.on}>
+            <h3 id={`${id}-${group.key}`}>{group.label}</h3>
+            {group.effects.length ? (
+              <EffectGrid
+                effects={group.effects}
+                shown={group.shown}
+                media={media}
+                current={current}
+                favourites={favourites}
+                onFavourite={onFavourite}
+                onTry={onTryEffect}
+                onPick={onPickEffect}
+                labelledBy={`${id}-${group.key}`}
+              />
+            ) : (
+              <p className={styles.note}>Star an effect to keep it here.</p>
+            )}
+          </section>
+        ))}
+        {searching && !found ? noMatch : null}
+      </div>
+
+      <div id="sidebar-view-presets-panel" role="tabpanel" aria-labelledby="sidebar-view-presets" className={styles.view} hidden={view !== "presets"}>
+        <OptionGroup label="After works on Inspora" hidden={!presetsShown.length} onPreviewEnd={leaveTrial}>
+          {presets.map((item) => (
+            <Option
+              key={item.id}
+              label={`${item.title}, after ${item.by.name}`}
+              selected={chosen === item.id}
+              focusable={item.id === presetStop}
+              hidden={searching && !presetsShown.includes(item)}
+              onPreview={() => tryOn(item.title, applyPreset(api.design, item.id))}
+              onSelect={() => onChoosePreset(item.id)}
+            >
+              <span className={fx.presetThumb}>
+                <Tile src={libraryUrl(media, item.image, "tile")} layers={item.layers} className={styles.tileThumb} width={160} height={112} />
+                {item.poster ? (
+                  // the work it is after, shown while the tile is hovered
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img className={fx.presetWork} src={item.poster} alt="" loading="lazy" decoding="async" />
+                ) : null}
+                {/* A mouse's shortcut to the viewer; keyboards and screen readers reach it from the stage's View original. */}
+                <span
+                  className={fx.presetView}
+                  aria-hidden="true"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onViewPreset(item.id);
+                  }}
+                >
+                  <Maximize2 size={11} strokeWidth={2} />
+                </span>
+              </span>
+              <span className={styles.tileName}>{item.title}</span>
+              <span className={`${styles.tileMeta} ${fx.byline}`}>
+                {item.by.avatar ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={item.by.avatar} alt="" loading="lazy" decoding="async" />
+                ) : null}
+                {item.by.name}
+              </span>
+            </Option>
+          ))}
+        </OptionGroup>
+        {searching && !presetsShown.length ? noMatch : null}
+      </div>
+
+      <div id="sidebar-view-saved-panel" role="tabpanel" aria-labelledby="sidebar-view-saved" className={styles.view} hidden={view !== "saved"}>
+        {saved.items.length ? (
+          <>
+            <ul className={`${styles.savedGrid} ${fx.savedGrid}`} aria-label="Saved designs" onPointerLeave={leaveTrial}>
+              {saved.items.map((item) => (
+                <li key={item.key} hidden={!savedShown.includes(item)}>
+                  {renaming === item.key ? (
+                    <div className={styles.savedTile} data-renaming>
+                      <Tile src={savedPicture(item.design)} picture={savedPicture(item.design) ? null : api.tilePicture} layers={item.design.layers} texts={item.design.texts} className={styles.tileThumb} width={160} height={112} />
+                      <input
+                        className={styles.savedNameInput}
+                        defaultValue={item.name}
+                        maxLength={60}
+                        aria-label={`New name for ${item.name}`}
+                        autoFocus
+                        autoComplete="off"
+                        spellCheck={false}
+                        enterKeyHint="done"
+                        onFocus={(event) => event.currentTarget.select()}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            const name = event.currentTarget.value.replace(/\s+/g, " ").trim();
+                            if (name) saved.rename(item.key, name);
+                            setRenaming(null);
+                          } else if (event.key === "Escape") {
+                            event.stopPropagation();
+                            setRenaming(null);
+                          }
+                        }}
+                        onBlur={(event) => {
+                          const name = event.currentTarget.value.replace(/\s+/g, " ").trim();
+                          if (name && name !== item.name) saved.rename(item.key, name);
+                          setRenaming(null);
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className={styles.savedTile}
+                      aria-current={item === savedMatch || undefined}
+                      onClick={() => onLoadSaved(item)}
+                      onPointerEnter={(event) => event.pointerType === "mouse" && tryOn(item.name, { ...item.design, picture: api.design.picture })}
+                    >
+                      <Tile src={savedPicture(item.design)} picture={savedPicture(item.design) ? null : api.tilePicture} layers={item.design.layers} texts={item.design.texts} className={styles.tileThumb} width={160} height={112} />
+                      <span className={styles.tileName}>{item.name}</span>
+                    </button>
+                  )}
+                  {renaming === item.key ? null : (
+                    <>
+                      <button type="button" className={styles.savedRename} aria-label={`Rename ${item.name}`} onClick={() => setRenaming(item.key)}>
+                        <Pencil size={11} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                      <button type="button" className={styles.savedRemove} aria-label={`Remove ${item.name}`} onClick={() => onRemoveSaved(item)}>
+                        <X size={12} strokeWidth={2.25} aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {searching && !savedShown.length ? noMatch : null}
+          </>
+        ) : (
+          <div className={styles.savedEmpty}>
+            <span className={styles.savedEmptyIcon}><Bookmark size={18} strokeWidth={1.75} aria-hidden="true" /></span>
+            <p><b>No saved designs yet</b></p>
+            <button type="button" className={styles.secondary} onClick={onSave}>Save this design</button>
+          </div>
+        )}
+      </div>
+      <p className={styles.srOnly} aria-live="polite">
+        {!searching ? "" : view === "effects" ? `${found} ${found === 1 ? "effect" : "effects"} found` : view === "presets" ? `${presetsShown.length} ${presetsShown.length === 1 ? "preset" : "presets"} found` : `${savedShown.length} saved ${savedShown.length === 1 ? "design" : "designs"} found`}
+      </p>
+    </>
+  );
+  return { top, body };
+}

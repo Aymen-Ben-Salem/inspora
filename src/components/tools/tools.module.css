@@ -850,7 +850,8 @@
   appearance: none;
 }
 .search input::placeholder { color: var(--muted); opacity: 1; }
-.search input::-webkit-search-cancel-button, .search input::-webkit-search-decoration { appearance: none; }
+/* our own Clear stands in for the browser's: WebKit keeps drawing its button whatever the appearance, so it goes */
+.search input::-webkit-search-cancel-button, .search input::-webkit-search-decoration { display: none; }
 .search button { display: grid; flex: none; place-items: center; width: 26px; height: 26px; padding: 0; color: var(--muted); background: transparent; border-radius: 50%; cursor: pointer; }
 .search button:hover { color: var(--ink); background: rgb(0 0 0 / 0.06); }
 .search button:focus-visible { outline: 2px solid var(--ink); outline-offset: 0; }

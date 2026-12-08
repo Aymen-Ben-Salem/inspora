@@ -1037,7 +1037,7 @@ export function EffectsEditor({ works, media }: Props) {
           ) : null}
           {viewer !== null ? (
             <PresetViewer items={presets} at={viewer} onAt={setViewer} onUse={(id) => { choosePreset(id); closeViewer(); }} onClose={closeViewer} api={api} backRef={backButton} />
-          ) : (
+          ) : phone || (afterWork && afterIndex >= 0) || !centred ? (
             <div className={styles.stageControls} role="group" aria-label="Picture">
               {afterWork && afterIndex >= 0 ? (
                 <button ref={originalButton} type="button" className={styles.originalThumb} aria-label={`View the original, ${afterWork.title} by ${afterWork.creator.name}`} data-tip={`View original: ${afterWork.title}`} data-tip-side="top-end" onClick={() => openViewer(afterIndex)}>
@@ -1057,11 +1057,9 @@ export function EffectsEditor({ works, media }: Props) {
                   <button type="button" data-tip="Hold to compare" data-tip-side="top-end" {...compareProps}><Columns2 size={15} strokeWidth={1.75} aria-hidden="true" /></button>
                   {fullscreenButton}
                 </>
-              ) : (
-                <button ref={keysTrigger} type="button" aria-label="Keyboard shortcuts" aria-haspopup="dialog" aria-expanded={keysOpen} data-tip="Keyboard shortcuts · ?" data-tip-side="top-end" onClick={() => setKeysOpen(!keysOpen)}><Keyboard size={15} strokeWidth={1.75} aria-hidden="true" /></button>
-              )}
+              ) : null}
             </div>
-          )}
+          ) : null}
           {viewer === null && !fullscreen ? (
             <p className={styles.stageCredit} data-show={creditNote.shown || undefined} aria-hidden="true">{creditNote.text}</p>
           ) : null}
@@ -1070,38 +1068,42 @@ export function EffectsEditor({ works, media }: Props) {
       </div>
 
       <div
-        className={styles.rail}
-        role="tablist"
-        aria-label="Edit the picture"
-        aria-orientation={phone ? "horizontal" : "vertical"}
+        className={`${styles.rail} ${fx.rail}`}
         data-on-export={section === "export" || undefined}
         style={{ ["--tab" as string]: designTabs.findIndex((s) => s.id === chipTab) } as CSSProperties}
-        onKeyDown={moveTab}
       >
-        {tabs.map(({ id, label, icon: Icon }) => {
-          const count = id === "adjust" ? design.layers.length : id === "text" ? design.texts.length : 0;
-          return (
-            <button
-              key={id}
-              id={`tab-${id}`}
-              type="button"
-              role="tab"
-              data-export={id === "export" || undefined}
-              aria-selected={section === id}
-              aria-expanded={phone ? undefined : section === id && panelShown}
-              aria-controls="edit-panel"
-              tabIndex={section === id ? 0 : -1}
-              aria-label={count ? `${label}: ${count}` : undefined}
-              onClick={() => chooseSection(id)}
-            >
-              <span className={styles.railIcon}>
-                <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
-                {count ? <span key={count} className={styles.railCount} aria-hidden="true">{count}</span> : null}
-              </span>
-              <span>{label}</span>
-            </button>
-          );
-        })}
+        <div className={fx.railTabs} role="tablist" aria-label="Edit the picture" aria-orientation={phone ? "horizontal" : "vertical"} onKeyDown={moveTab}>
+          {tabs.map(({ id, label, icon: Icon }) => {
+            const count = id === "adjust" ? design.layers.length : id === "text" ? design.texts.length : 0;
+            return (
+              <button
+                key={id}
+                id={`tab-${id}`}
+                type="button"
+                role="tab"
+                data-export={id === "export" || undefined}
+                aria-selected={section === id}
+                aria-expanded={phone ? undefined : section === id && panelShown}
+                aria-controls="edit-panel"
+                tabIndex={section === id ? 0 : -1}
+                aria-label={count ? `${label}: ${count}` : undefined}
+                onClick={() => chooseSection(id)}
+              >
+                <span className={styles.railIcon}>
+                  <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+                  {count ? <span key={count} className={styles.railCount} aria-hidden="true">{count}</span> : null}
+                </span>
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+        {/* at the rail's foot on a computer (user, 2026-12-08); the sheet still opens over the stage */}
+        {!phone ? (
+          <button ref={keysTrigger} type="button" className={fx.railKeys} aria-label="Keyboard shortcuts" aria-haspopup="dialog" aria-expanded={keysOpen} data-tip="Keyboard shortcuts · ?" onClick={() => setKeysOpen(!keysOpen)}>
+            <Keyboard size={18} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
 
       <section id="edit-panel" className={styles.panel} role="tabpanel" aria-labelledby={`tab-${section}`} hidden={!panelShown}>
@@ -1114,7 +1116,7 @@ export function EffectsEditor({ works, media }: Props) {
           ) : null}
         </div>
         {phone ? null : panelTop}
-        <div ref={panelSections} className={styles.sections}>
+        <div ref={panelSections} className={`${styles.sections} ${section === "image" && !phone ? fx.footFade : ""}`}>
           {phone ? panelTop : null}
           {section === "export" ? (
             <div key={`export-${exportChoice.kind}`} id={`export-kind-${exportChoice.kind}-panel`} role="tabpanel" aria-labelledby={`export-kind-${exportChoice.kind}`} className={styles.sectionBody}>

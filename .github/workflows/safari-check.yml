@@ -1,0 +1,65 @@
+# THROWAWAY, with Image Effects ticket 03's engine test (ticket 04 points it at the real engine). The team has no
+# iPhone to hand, so this runs the engine test in Safari on GitHub's Macs: in macOS Safari and in iPhone simulators.
+# A simulator runs iOS's own Safari, so what works there and its canvas limits are real; its speed, memory and GPU
+# are the Mac's, not a phone's. Results come back as notices (see scripts/safari-check/annotate.mjs).
+name: Safari check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [preview/archive-updates]
+    paths:
+      - .github/workflows/safari-check.yml
+      - scripts/safari-check/**
+
+concurrency:
+  group: safari-check
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  safari:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS 15, Safari and iOS 18
+            os: macos-15
+            targets: macos-safari ios-18
+          - name: macOS 26, iOS 26
+            os: macos-26
+            targets: ios-26
+          - name: Xcode 27, iOS 27
+            os: xcode-27
+            targets: ios-27
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/safari-check
+            src/features/tools/effects/engine-test
+            src/assets/fonts
+      - name: Build the page
+        run: |
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/esbuild" esbuild@0.28.1
+          node scripts/safari-check/build.mjs "$RUNNER_TEMP/esbuild/node_modules/esbuild" "$RUNNER_TEMP/site"
+      - name: Run the engine test
+        run: node scripts/safari-check/run.mjs "$RUNNER_TEMP/site" "$RUNNER_TEMP/out" ${{ matrix.targets }}
+      - name: Results, part 1
+        if: always()
+        run: node scripts/safari-check/annotate.mjs "$RUNNER_TEMP/out" 0
+      - name: Results, part 2
+        if: always()
+        run: node scripts/safari-check/annotate.mjs "$RUNNER_TEMP/out" 1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: safari-check-${{ matrix.os }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14

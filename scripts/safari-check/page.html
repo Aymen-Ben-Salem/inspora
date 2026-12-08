@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Engine test, Safari check</title>
+<style>
+  @font-face { font-family: Inter; src: url("inter.woff2") format("woff2"); font-display: block; }
+  body { font-family: Inter, sans-serif; margin: 16px; color: #111; background: #fff; }
+  #status { font-size: 14px; white-space: pre-wrap; }
+  .canvases { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  canvas { width: 30vw; max-width: 320px; height: auto; border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<p>Image Effects engine test, run in Safari by a GitHub Mac (throwaway).</p>
+<p id="status">Starting…</p>
+<div class="canvases">
+  <canvas id="bitmap" width="4" height="3"></canvas>
+  <canvas id="gpu" width="4" height="3"></canvas>
+  <canvas id="put" width="4" height="3"></canvas>
+</div>
+<script type="module" src="page.js"></script>
+</body>
+</html>

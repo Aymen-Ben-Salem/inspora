@@ -12,10 +12,6 @@ on:
       - .github/workflows/safari-check.yml
       - scripts/safari-check/**
 
-concurrency:
-  group: safari-check
-  cancel-in-progress: true
-
 permissions:
   contents: read
 

@@ -8,7 +8,7 @@
  *   targets: macos-safari, ios-<major version> (the newest iOS of that version installed here), or manual (prints
  *   the address for a browser you open yourself, on any machine)
  */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { basename, extname, join } from "node:path";
@@ -29,7 +29,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const stamp = () => new Date().toISOString();
 const say = (line) => console.log(`[${stamp().slice(11, 19)}] ${line}`);
 const run = (cmd, args, timeout = 120_000) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout }).trim();
-const tryRun = (cmd, args) => { try { return run(cmd, args); } catch (error) { return `(${cmd} failed: ${String(error.message).split("\n")[0]})`; } };
+const firstLine = (error) => String(error?.message ?? error).split("\n")[0];
+const tryRun = (cmd, args) => { try { return run(cmd, args); } catch (error) { return `(${cmd} failed: ${firstLine(error)})`; } };
+/** Like run, without holding up the server while it waits. */
+const later = (cmd, args, timeout = 120_000) => new Promise((resolve, reject) => {
+  execFile(cmd, args, { encoding: "utf8", timeout }, (error, stdout, stderr) => (error ? reject(new Error(`${cmd} ${args.join(" ")}: ${firstLine(error)} ${String(stderr).trim().slice(0, 300)}`)) : resolve(stdout.trim())));
+});
+const tryLater = (cmd, args, timeout) => later(cmd, args, timeout).catch((error) => `(${firstLine(error)})`);
 const fileFor = (id, ext) => join(outDir, `${id.replace(/[^\w.-]/g, "_")}${ext}`);
 const versionOrder = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0); return 0; };
 
@@ -79,10 +85,10 @@ function macosSafari() {
   return {
     id: "macos-safari",
     label: `Safari ${version} on macOS ${tryRun("sw_vers", ["-productVersion"])}`,
-    start: () => undefined,
-    open: (url) => run("open", ["-a", "Safari", url]),
-    picture: (path) => tryRun("screencapture", ["-x", path]),
-    stop: () => tryRun("killall", ["Safari"]),
+    start: async () => undefined,
+    open: (url) => later("open", ["-a", "Safari", url]),
+    picture: (path) => tryLater("screencapture", ["-x", path]),
+    stop: () => tryLater("killall", ["Safari"]),
   };
 }
 
@@ -90,10 +96,10 @@ function manual() {
   return {
     id: "manual",
     label: "a browser opened by hand",
-    start: () => undefined,
-    open: (url) => say(`open ${url}`),
-    picture: () => undefined,
-    stop: () => undefined,
+    start: async () => undefined,
+    open: async (url) => say(`open ${url}`),
+    picture: async () => undefined,
+    stop: async () => undefined,
   };
 }
 
@@ -116,13 +122,16 @@ function iphone(major) {
   return {
     id: `iphone-ios-${runtime.version}`,
     label: `${name} simulator, iOS ${runtime.version} (${runtime.buildversion})`,
-    start: () => {
-      run("xcrun", ["simctl", "bootstatus", udid, "-b"], 900_000);
-      tryRun("open", ["-a", "Simulator", "--args", "-CurrentDeviceUDID", udid]); // on screen, so it draws frames
+    start: async () => {
+      await later("xcrun", ["simctl", "bootstatus", udid, "-b"], 900_000);
+      await tryLater("open", ["-a", "Simulator", "--args", "-CurrentDeviceUDID", udid]); // on screen, so it draws frames
+      // Safari's first start on a new simulator can take minutes on these machines: start it before giving it the page
+      await later("xcrun", ["simctl", "launch", udid, "com.apple.mobilesafari"], 600_000);
+      await sleep(10_000);
     },
-    open: (url) => run("xcrun", ["simctl", "openurl", udid, url]),
-    picture: (path) => tryRun("xcrun", ["simctl", "io", udid, "screenshot", path]),
-    stop: () => tryRun("xcrun", ["simctl", "shutdown", udid]),
+    open: (url) => later("xcrun", ["simctl", "openurl", udid, url], 600_000),
+    picture: (path) => tryLater("xcrun", ["simctl", "io", udid, "screenshot", path]),
+    stop: () => tryLater("xcrun", ["simctl", "shutdown", udid]),
   };
 }
 
@@ -131,25 +140,38 @@ async function check(browser) {
   const page = pageOf(browser.id), began = Date.now();
   const url = `http://localhost:${PORT}/page.html?device=${encodeURIComponent(browser.id)}&part=${PART}`;
   writeFileSync(fileFor(browser.id, ".label"), browser.label);
-  say(`${browser.id}: ${browser.label}`);
-  browser.start();
-  let opens = 0, outcome = "";
-  const open = () => { opens++; page.heardAt = page.stepAt = Date.now(); say(`${browser.id}: opening the page (${opens})`); browser.open(url); };
-  open();
-  while (!page.done) {
-    await sleep(5000);
-    const now = Date.now();
-    if (now - began > DEVICE_MINUTES * 60_000) { outcome = `stopped: out of time after ${DEVICE_MINUTES} minutes`; break; }
-    if (now - page.stepAt > STALLED_S * 1000) { outcome = `stopped: no new step for ${STALLED_S / 60} minutes`; break; }
-    if (now - page.heardAt > SILENT_S * 1000) {
-      if (opens >= MAX_OPENS) { outcome = `stopped: the page went silent ${opens} times`; break; }
-      appendFileSync(fileFor(browser.id, ".log"), `${stamp()} watchdog: no word from the page for ${SILENT_S} s (crashed or hung), opening it again\n`);
-      open();
+  const note = (line) => { appendFileSync(fileFor(browser.id, ".log"), `${stamp()} ${line}\n`); say(`${browser.id}: ${line}`); };
+  note(browser.label);
+  let opens = 0, outcome = "", opening = null;
+  const open = () => { // one at a time; the silence is counted from when the browser has taken the page
+    opens++;
+    page.heardAt = page.stepAt = Date.now();
+    note(`opening the page (${opens})`);
+    opening = browser.open(url)
+      .catch((error) => note(`opening the page failed: ${firstLine(error)}`))
+      .finally(() => { opening = null; page.heardAt = Math.max(page.heardAt, Date.now()); });
+  };
+  try {
+    await browser.start();
+    open();
+    while (!page.done) {
+      await sleep(5000);
+      const now = Date.now();
+      if (now - began > DEVICE_MINUTES * 60_000) { outcome = `stopped: out of time after ${DEVICE_MINUTES} minutes`; break; }
+      if (now - page.stepAt > STALLED_S * 1000) { outcome = `stopped: no new step for ${STALLED_S / 60} minutes`; break; }
+      if (!opening && now - page.heardAt > SILENT_S * 1000) {
+        if (opens >= MAX_OPENS) { outcome = `stopped: the page went silent ${opens} times`; break; }
+        note(`watchdog: no word from the page for ${SILENT_S} s (crashed, hung or never opened), opening it again`);
+        open();
+      }
     }
+  } catch (error) {
+    outcome = `stopped: ${firstLine(error)}`;
+  } finally {
+    writeFileSync(fileFor(browser.id, ".outcome"), `${outcome || "done"}; the page opened ${page.copy} time(s), ${opens} by this script; ${((Date.now() - began) / 60000).toFixed(1)} minutes`);
+    await browser.picture(fileFor(browser.id, ".png"));
+    await browser.stop();
   }
-  writeFileSync(fileFor(browser.id, ".outcome"), `${outcome || "done"}; the page opened ${page.copy} time(s), ${opens} by this script; ${((Date.now() - began) / 60000).toFixed(1)} minutes`);
-  browser.picture(fileFor(browser.id, ".png"));
-  browser.stop();
 }
 
 writeFileSync(join(outDir, "machine.txt"), [

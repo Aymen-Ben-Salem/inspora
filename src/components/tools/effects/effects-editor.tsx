@@ -66,7 +66,6 @@ import {
   presetLayer,
   removeText,
   splitParts,
-  swapEffect,
   updateLayer,
   updateText,
 } from "@/features/tools/effects/design";
@@ -106,6 +105,8 @@ const SECTIONS: { id: Section; label: string; icon: LucideIcon }[] = [
   { id: "export", label: "Export", icon: Download },
 ];
 const MAX_LAYERS_SAID = `Up to ${MAX_LAYERS} layers.`;
+/** How long a layer just added from the effects keeps its ring in Adjust. */
+const FRESH_MS = 3000;
 
 /** A design being tried by hovering over a choice; clicking keeps it. */
 type Trial = { name: string; design: Design };
@@ -220,10 +221,10 @@ function keyRows(apple: boolean): { title: string; rows: [string, string][] }[] 
   const mod = apple ? "⌘" : "Ctrl+";
   const shift = apple ? "⇧" : "Shift+";
   return [
-    { title: "Design", rows: [[`${mod}Z`, "Undo"], [apple ? "⇧⌘Z" : "Ctrl+Shift+Z", "Redo"], [`${mod}S`, "Save"], ["A", "Add effect"], ["T", "Add text"], ["R", "Shuffle colours"], ["V", "Variations"]] },
+    { title: "Design", rows: [[`${mod}Z`, "Undo"], [apple ? "⇧⌘Z" : "Ctrl+Shift+Z", "Redo"], [`${mod}S`, "Save"], ["T", "Add text"], ["R", "Shuffle colours"], ["V", "Variations"]] },
     { title: "Picture", rows: [["Hold C", "Compare with your picture"], ["F", "Full screen"], ["0", "Centre the picture"], ["← →", "Previous or next preset"], ["/", "Search the sidebar"]] },
     { title: "Text blocks and layers", rows: [["Arrows", `Nudge a text block, ${shift}arrows for 10`], ["Enter", "Edit a text block’s words"], ["Delete", "Delete the chosen text block"], [apple ? "⌥↑ ⌥↓" : "Alt+↑ Alt+↓", "Move the focused layer"], ["F", "On an effect: favourite it"]] },
-    { title: "Menus", rows: [["Esc", "Close a menu, or stop adding an effect"], ["?", "This sheet"]] },
+    { title: "Menus", rows: [["Esc", "Close a menu"], ["?", "This sheet"]] },
   ];
 }
 
@@ -261,8 +262,8 @@ export function EffectsEditor({ works, media }: Props) {
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [selectedText, setSelectedText] = useState<string | null>(null);
   const [sidebarView, setSidebarView] = useState<SidebarView>("effects");
-  // Add effect: the next effect picked in the sidebar goes on a new layer.
-  const [adding, setAdding] = useState(false);
+  // The layer just added from the effects: Adjust rings it for a few seconds.
+  const [fresh, setFresh] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [painting, setPainting] = useState({ brush: 0.08, erase: false });
   const [own, setOwn] = useState<OwnImage[]>([]);
@@ -465,12 +466,10 @@ export function EffectsEditor({ works, media }: Props) {
   const panelShown = phone || panelOpen;
   const openSection = useCallback((id: Section) => {
     if (id !== chosen) panelScroll.current?.scrollTo({ top: 0 });
-    // below 1200px the effects are a tab: leaving it stops adding an effect
-    if (id !== "effects" && !wide) setAdding(false);
     setChosen(id);
     if (id !== "export") setLastEdited(id);
     setPanelOpen(true);
-  }, [chosen, wide]);
+  }, [chosen]);
   const chooseSection = (id: Section) => {
     endTrial();
     if (!phone && id === section && panelOpen) return setPanelOpen(false);
@@ -495,46 +494,39 @@ export function EffectsEditor({ works, media }: Props) {
     requestAnimationFrame(() => searchRef.current?.focus());
   };
 
-  // ---- effects: the sidebar changes the picked layer's effect, or, while adding, puts one on a new layer ----
-  const openAdd = useCallback(() => {
-    if (latest.current.layers.length >= MAX_LAYERS) return say(MAX_LAYERS_SAID);
-    endTrial();
-    setAdding(true);
-    setSidebarView("effects");
-    if (wide) setLibraryOpen(true);
-    else openSection("effects");
-  }, [endTrial, openSection, say, wide]);
-  const stopAdding = useCallback(() => {
-    endTrial();
-    setAdding(false);
-  }, [endTrial]);
-  useEffect(() => {
-    if (!adding) return;
-    // Esc stops adding (a search being cleared by Esc has used the key)
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && !event.defaultPrevented && setAdding(false);
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [adding]);
+  // ---- effects: a click in the sidebar adds the effect as a new layer on top, and Adjust shows it ----
   const remember = (id: string) => RECENT.write([id, ...RECENT.read().filter((x) => x !== id)]);
   const toggleFavourite = useCallback((id: string) => {
     const list = FAVOURITES.read();
     FAVOURITES.write(list.includes(id) ? list.filter((x) => x !== id) : [id, ...list]);
   }, []);
-  /** The design with an effect: on a new layer while adding (or with no layer yet), else on the picked layer. */
-  const withEffect = (d: Design, id: string): Design => (adding || !layer ? addLayer(d, id).design : updateLayer(d, layer.id, (l) => swapEffect(l, id)));
-  const tryEffect = (id: string) => tryOn(effectById(id)?.name ?? id, withEffect(latest.current, id));
-  const pickEffect = (id: string) => {
-    if (adding || !layer) {
-      const { design: next, layer: added } = addLayer(latest.current, id);
-      if (!added) return say(MAX_LAYERS_SAID);
-      set(next);
-      setPickedId(added.id);
-      setAdding(false);
-    } else if (layer.effect !== id) {
-      update((d) => updateLayer(d, layer.id, (l) => swapEffect(l, id)));
-    } else return endTrial();
-    remember(id);
+  const tryEffect = (id: string) => {
+    // with four layers there's no room for another, so there's nothing to try
+    const { design: next, layer: added } = addLayer(latest.current, id);
+    if (added) tryOn(effectById(id)?.name ?? id, next);
   };
+  const pickEffect = (id: string) => {
+    const { design: next, layer: added } = addLayer(latest.current, id);
+    if (!added) return say(MAX_LAYERS_SAID);
+    set(next);
+    setPickedId(added.id);
+    setFresh(added.id);
+    remember(id);
+    // the new layer is the list's first row: an Adjust already open goes back up to it
+    if (section === "adjust") panelScroll.current?.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    openSection("adjust");
+    // below 1200px the effects were the tab just left: the focus goes on to the new layer rather than being lost
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) panelScroll.current?.querySelector<HTMLElement>(`[data-layer="${added.id}"] button`)?.focus({ preventScroll: true });
+    });
+  };
+  useEffect(() => {
+    if (!fresh) return;
+    const t = setTimeout(() => setFresh(null), FRESH_MS);
+    return () => clearTimeout(t);
+  }, [fresh]);
+  const freshEffect = fresh ? design.layers.find((l) => l.id === fresh)?.effect : undefined;
+  const freshName = freshEffect ? (effectById(freshEffect)?.name ?? freshEffect) : null;
 
   // ---- text ----
   const addTextBlock = useCallback(() => {
@@ -690,8 +682,7 @@ export function EffectsEditor({ works, media }: Props) {
       // single keys pause while a menu, the pictures sheet or the viewer is open
       if (frameOpen || variationsOpen || keysOpen || sheetOpen || viewer !== null) return;
       const onPage = target === document.body || Boolean(target.closest("[data-stage]"));
-      if (key === "a") openAdd();
-      else if (key === "t") addTextBlock();
+      if (key === "t") addTextBlock();
       else if (key === "r") shuffle();
       else if (key === "v") setVariationsOpen(true);
       else if (key === "c") setComparing(true);
@@ -783,12 +774,7 @@ export function EffectsEditor({ works, media }: Props) {
     api,
     media,
     view: sidebarView,
-    onView: (view) => {
-      if (view !== "effects") setAdding(false);
-      setSidebarView(view);
-    },
-    adding: adding ? design.layers.length + 1 : null,
-    onCancelAdd: stopAdding,
+    onView: setSidebarView,
     favouriteIds,
     recent,
     onFavourite: toggleFavourite,
@@ -816,7 +802,7 @@ export function EffectsEditor({ works, media }: Props) {
   const body: Record<Section, () => ReactNode> = {
     effects: () => sidebar.body,
     image: () => <ImagePanel api={api} media={media} own={own} onPickFile={() => imageInput.current?.click()} onUse={choosePicture} onRemoveOwn={removeOwn} onViewAll={() => setSheetOpen(true)} />,
-    adjust: () => <AdjustPanel api={api} onAdd={openAdd} painting={painting} setPainting={setPainting} />,
+    adjust: () => <AdjustPanel api={api} fresh={fresh} painting={painting} setPainting={setPainting} />,
     colours: () => <ColoursPanel api={api} onFromImage={async () => (stagePicture ? pictureColours(stagePicture, 5) : null)} />,
     text: () => <TextPanel api={api} selected={selectedText} onSelect={setSelectedText} textArea={textArea} />,
     export: () => (
@@ -1160,6 +1146,8 @@ export function EffectsEditor({ works, media }: Props) {
       </Picker>
 
       <p className={styles.srOnly} role="status">{toastShown ? toast?.text : ""}</p>
+      {/* the ring on a layer just added, for screen readers */}
+      <p className={styles.srOnly} role="status">{freshName ? `Added ${freshName} on top` : ""}</p>
       <div ref={toastRef} className={styles.toast} data-show={toastShown || undefined} inert={!toastShown}>
         <span aria-hidden="true">{toast?.text}</span>
         {toast?.undo ? <button type="button" onClick={toast.undo}>Undo</button> : null}

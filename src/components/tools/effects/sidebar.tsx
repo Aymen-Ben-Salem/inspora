@@ -1,6 +1,6 @@
 "use client";
 
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useId, useMemo, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useCallback, useId, useMemo, useState } from "react";
 import { Bookmark, Maximize2, Pencil, Star, X } from "lucide-react";
 import { type Design, type Layer, applyPreset, newLayer } from "@/features/tools/effects/design";
 import { effectPicture, libraryUrl } from "@/features/tools/effects/library";
@@ -15,8 +15,8 @@ import fx from "./effects.module.css";
 
 // The sidebar, titled Effects: on a computer from 1200px it sits left of the picture, and below that it is the rail's
 // Effects tab. A switch picks what it lists:
-// - Effects: the 80 effects, two a row, each drawn on a picture of its own. Picking one changes the picked layer's
-//   effect (or adds the first layer); while adding a layer, it goes on a new one. Hovering tries it on the stage.
+// - Effects: the 80 effects, two a row, each drawn on a picture of its own. Picking one adds it as a new layer on
+//   top, and the rail's Adjust tab shows it. Hovering tries it on the stage.
 //   The search brings out filters by category and Favourites.
 // - Presets: the looks after works on Inspora, each on its own picture.
 // - Saved: your saved designs.
@@ -54,7 +54,6 @@ type GridProps = {
   /** What a search keeps: the rest stay mounted but hidden, so their tiles aren't drawn again. */
   shown: ReadonlySet<string> | null;
   media: string;
-  current: string | null;
   favourites: ReadonlySet<string>;
   onFavourite: (id: string) => void;
   onTry: (id: string) => void;
@@ -62,11 +61,12 @@ type GridProps = {
   labelledBy: string;
 };
 
-/** A group's effects as tiles: arrow keys move, Enter picks, F marks a favourite. */
-function EffectGrid({ effects, shown, media, current, favourites, onFavourite, onTry, onPick, labelledBy }: GridProps) {
+/** A group's effects as tiles: arrow keys move, Enter adds the effect, F marks a favourite. None shows as chosen:
+ *  picking one adds a layer. */
+function EffectGrid({ effects, shown, media, favourites, onFavourite, onTry, onPick, labelledBy }: GridProps) {
   const [focus, setFocus] = useState<string | null>(null);
   const visible = shown ? effects.filter((e) => shown.has(e.id)) : effects;
-  const stop = (visible.find((e) => e.id === focus) ?? visible.find((e) => e.id === current) ?? visible[0])?.id;
+  const stop = (visible.find((e) => e.id === focus) ?? visible[0])?.id;
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]:not([hidden])')];
     const index = items.indexOf(document.activeElement as HTMLElement);
@@ -95,7 +95,7 @@ function EffectGrid({ effects, shown, media, current, favourites, onFavourite, o
             key={effect.id}
             role="option"
             data-effect={effect.id}
-            aria-selected={current === effect.id}
+            aria-selected={false}
             aria-label={`${effect.name}${favourite ? ", favourite" : ""}: ${effect.description}`}
             hidden={shown ? !shown.has(effect.id) : undefined}
             tabIndex={effect.id === stop ? 0 : -1}
@@ -132,9 +132,6 @@ type Props = {
   media: string;
   view: SidebarView;
   onView: (view: SidebarView) => void;
-  /** The layer being added, by number, while Add effect waits for an effect; else null. */
-  adding: number | null;
-  onCancelAdd: () => void;
   favouriteIds: readonly string[];
   recent: readonly string[];
   onFavourite: (id: string) => void;
@@ -154,7 +151,7 @@ type Props = {
 
 /** The sidebar's switch, search and filters (`top`, kept in view), and its three views (`body`, all kept mounted). */
 export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
-  const { api, media, view, onView, adding, onCancelAdd, favouriteIds, recent, onFavourite, onTryEffect, onPickEffect, saved, savedMatch, savedPicture, onSave, onRemoveSaved, onLoadSaved, onChoosePreset, onViewPreset, searchRef } = props;
+  const { api, media, view, onView, favouriteIds, recent, onFavourite, onTryEffect, onPickEffect, saved, savedMatch, savedPicture, onSave, onRemoveSaved, onLoadSaved, onChoosePreset, onViewPreset, searchRef } = props;
   const id = useId();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -162,12 +159,14 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
   const [renaming, setRenaming] = useState<string | null>(null);
   // Favourites and Recent hold still while the mouse is over the effects, so no tile moves under a click.
   const [held, setHeld] = useState<{ favourites: readonly string[]; recent: readonly string[] } | null>(null);
-  const { works, design, layer, tryOn, leaveTrial } = api;
+  // Below 1200px a pick moves to the Adjust tab, taking the effects away from under the mouse with no pointerleave:
+  // the hold goes with them.
+  const releaseHold = useCallback(() => () => setHeld(null), []);
+  const { works, design, tryOn, leaveTrial } = api;
   const presets = useMemo(() => presetItems(works), [works]);
   const favourites = useMemo(() => new Set(favouriteIds), [favouriteIds]);
   const words = searchWords(query);
   const searching = words.length > 0;
-  const current = adding !== null ? null : (layer?.effect ?? null);
 
   // ---- effects ----
   const matches = useMemo(() => (searching ? new Set(findEffects(query).map((e) => e.id)) : null), [searching, query]);
@@ -252,18 +251,13 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
           ) : null}
         </div>
       ) : null}
-      {adding !== null && view === "effects" ? (
-        <div className={fx.adding} role="status">
-          <span>Pick an effect for layer {adding}</span>
-          <button type="button" className={styles.textButton} onClick={onCancelAdd}>Cancel</button>
-        </div>
-      ) : null}
     </div>
   );
 
   const body = (
     <>
       <div
+        ref={releaseHold}
         id="sidebar-view-effects-panel"
         role="tabpanel"
         aria-labelledby="sidebar-view-effects"
@@ -283,7 +277,6 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
                 effects={group.effects}
                 shown={group.shown}
                 media={media}
-                current={current}
                 favourites={favourites}
                 onFavourite={onFavourite}
                 onTry={onTryEffect}

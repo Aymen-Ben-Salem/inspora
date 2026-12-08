@@ -1,7 +1,7 @@
 "use client";
 
 import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useRef, useState } from "react";
-import { Eye, EyeOff, GripVertical, Layers, Paintbrush, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Eye, EyeOff, GripVertical, Layers, Paintbrush, RotateCcw, Trash2 } from "lucide-react";
 import { BLENDS, type Layer, MASK_GRID, MASK_KINDS, MASK_LEVELS, MAX_LAYERS, EMPTY_PAINT, DEFAULT_MASK, isShown, moveLayer, removeLayer, resetLayer, setValue } from "@/features/tools/effects/design";
 import { type EffectEntry, type EffectSetting, effectById } from "@/features/tools/effects/table";
 import { Group, chooseRadio } from "../picker";
@@ -11,8 +11,9 @@ import type { EditorApi } from "./editor-api";
 import { Tile } from "./pictures";
 import fx from "./effects.module.css";
 
-// The Adjust tab: your layers (up to four, top first), then the picked layer's effect settings, its tone, how it
-// blends and where it shows. One Reset puts the effect's settings and tone back to its defaults.
+// The Adjust tab: your layers (up to four, top first; an effect picked in the sidebar comes in on top), then the
+// picked layer's effect settings, its tone, how it blends and where it shows. One Reset puts the effect's settings
+// and tone back to its defaults.
 
 /** Past this many settings, the rest fold under Advanced. */
 const SHOWN_SETTINGS = 5;
@@ -171,14 +172,14 @@ function MaskSettings({ layer, api, painting, setPainting }: { layer: Layer; api
 
 type Props = {
   api: EditorApi;
-  /** Add effect: the sidebar's effects wait for the new layer's effect. */
-  onAdd: () => void;
+  /** The layer just added from the sidebar, ringed for a few seconds; else null. */
+  fresh: string | null;
   painting: { brush: number; erase: boolean };
   setPainting: (p: { brush: number; erase: boolean }) => void;
 };
 
 /** The Adjust tab: the layers, then the picked layer's effect, tone, blend and mask. */
-export function AdjustPanel({ api, onAdd, painting, setPainting }: Props) {
+export function AdjustPanel({ api, fresh, painting, setPainting }: Props) {
   const { design, layer: picked } = api;
   const list = useRef<HTMLOListElement>(null);
   const [dragging, setDragging] = useState<{ id: string; over: number } | null>(null);
@@ -237,7 +238,7 @@ export function AdjustPanel({ api, onAdd, painting, setPainting }: Props) {
               const summary = layerSummary(layer);
               const isPicked = picked?.id === layer.id;
               return (
-                <li key={layer.id} data-layer={layer.id} data-picked={isPicked || undefined} data-hidden={layer.hidden || undefined} data-drop={dragging && dragging.id !== layer.id && dragging.over === i ? "true" : undefined} data-lifted={dragging?.id === layer.id || undefined}>
+                <li key={layer.id} data-layer={layer.id} data-picked={isPicked || undefined} data-fresh={fresh === layer.id || undefined} data-hidden={layer.hidden || undefined} data-drop={dragging && dragging.id !== layer.id && dragging.over === i ? "true" : undefined} data-lifted={dragging?.id === layer.id || undefined}>
                   <span
                     className={fx.grip}
                     aria-hidden="true"
@@ -271,11 +272,7 @@ export function AdjustPanel({ api, onAdd, painting, setPainting }: Props) {
             <p><b>No effect</b></p>
           </div>
         )}
-        {design.layers.length < MAX_LAYERS ? (
-          <button type="button" className={fx.addLayer} aria-keyshortcuts="A" onClick={onAdd}><Plus size={14} aria-hidden="true" />Add effect</button>
-        ) : (
-          <p className={styles.note}>Up to {MAX_LAYERS} layers.</p>
-        )}
+        {design.layers.length >= MAX_LAYERS ? <p className={styles.note}>Up to {MAX_LAYERS} layers.</p> : null}
       </Group>
       {picked && effect ? (
         <>

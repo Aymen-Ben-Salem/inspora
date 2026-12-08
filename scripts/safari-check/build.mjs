@@ -19,6 +19,8 @@ mkdirSync(siteDir, { recursive: true });
 const common = { bundle: true, format: "esm", target: "es2022", logLevel: "warning", legalComments: "none" };
 await esbuild.build({ ...common, entryPoints: [join(here, "page-entry.mjs")], outfile: join(siteDir, "page.js") });
 await esbuild.build({ ...common, entryPoints: [join(root, "src/features/tools/effects/engine-test/worker.ts")], outfile: join(siteDir, "worker.js") });
+await esbuild.build({ ...common, entryPoints: [join(here, "present-entry.mjs")], outfile: join(siteDir, "present.js") });
+await esbuild.build({ ...common, entryPoints: [join(here, "present-worker.mjs")], outfile: join(siteDir, "present-worker.js") });
 
 // the bench starts its worker from new URL("./worker.ts", import.meta.url): point it at the bundled one
 const page = join(siteDir, "page.js");
@@ -27,5 +29,6 @@ if (!code.includes('"./worker.ts"')) throw new Error("the bench no longer starts
 writeFileSync(page, code.replaceAll('"./worker.ts"', '"./worker.js"'));
 
 copyFileSync(join(here, "page.html"), join(siteDir, "page.html"));
+copyFileSync(join(here, "present.html"), join(siteDir, "present.html"));
 copyFileSync(join(root, "src/assets/fonts/inter.woff2"), join(siteDir, "inter.woff2"));
 console.log(`built the page in ${siteDir}`);

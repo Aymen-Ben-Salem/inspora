@@ -1,7 +1,7 @@
 /*
  * THROWAWAY, with Image Effects ticket 03's engine test. Run by .github/workflows/safari-check.yml on a GitHub Mac:
- * serves the page build.mjs made, opens it in this Mac's Safari and in iPhone simulators, one after the other, and
- * writes what each one reports to the out folder. The page hands its state to this server before every step, so when
+ * serves the pages build.mjs made, opens them in this Mac's Safari and in iPhone simulators, one browser after the
+ * other, and writes what each page reports to the out folder. The page hands its state to this server before every step, so when
  * a step crashes the tab, Safari's reload (or this script opening the page again) carries on from the next step.
  *
  *   node scripts/safari-check/run.mjs <site folder> <out folder> <target> [<target> …]
@@ -135,13 +135,34 @@ function iphone(major) {
   };
 }
 
-/** Opens the page in one browser and keeps it going until it is done, it stalls, or its time is up. */
+/** The pages each browser opens, in order: the presentation test (a minute or two), then the engine test. */
+const PAGES = {
+  present: { file: "present.html", suffix: "-present", label: " (presentation test)", minutes: 8 },
+  engine: { file: "page.html", suffix: "", label: "", minutes: DEVICE_MINUTES },
+};
+const PAGE_ORDER = (process.env.SAFARI_CHECK_PAGES || "present,engine").split(",").filter((name) => PAGES[name]);
+
+/** Starts one browser, runs each page in it, then takes a picture of the screen and stops it. */
 async function check(browser) {
-  const page = pageOf(browser.id), began = Date.now();
-  const url = `http://localhost:${PORT}/page.html?device=${encodeURIComponent(browser.id)}&part=${PART}`;
-  writeFileSync(fileFor(browser.id, ".label"), browser.label);
-  const note = (line) => { appendFileSync(fileFor(browser.id, ".log"), `${stamp()} ${line}\n`); say(`${browser.id}: ${line}`); };
-  note(browser.label);
+  try {
+    await browser.start();
+    for (const name of PAGE_ORDER) await watch(browser, PAGES[name]);
+  } catch (error) {
+    appendFileSync(join(outDir, "setup-errors.txt"), `${browser.id}: ${firstLine(error)}\n`);
+    say(`${browser.id}: ${firstLine(error)}`);
+  } finally {
+    await browser.picture(fileFor(browser.id, ".png"));
+    await browser.stop();
+  }
+}
+
+/** Opens one page and keeps it going until it is done, it stalls, or its time is up. */
+async function watch(browser, which) {
+  const id = `${browser.id}${which.suffix}`, page = pageOf(id), began = Date.now();
+  const url = `http://localhost:${PORT}/${which.file}?device=${encodeURIComponent(id)}&part=${PART}`;
+  writeFileSync(fileFor(id, ".label"), `${browser.label}${which.label}`);
+  const note = (line) => { appendFileSync(fileFor(id, ".log"), `${stamp()} ${line}\n`); say(`${id}: ${line}`); };
+  note(`${browser.label}${which.label}`);
   let opens = 0, outcome = "", opening = null;
   const open = () => { // one at a time; the silence is counted from when the browser has taken the page
     opens++;
@@ -152,12 +173,11 @@ async function check(browser) {
       .finally(() => { opening = null; page.heardAt = Math.max(page.heardAt, Date.now()); });
   };
   try {
-    await browser.start();
     open();
     while (!page.done) {
       await sleep(5000);
       const now = Date.now();
-      if (now - began > DEVICE_MINUTES * 60_000) { outcome = `stopped: out of time after ${DEVICE_MINUTES} minutes`; break; }
+      if (now - began > which.minutes * 60_000) { outcome = `stopped: out of time after ${which.minutes} minutes`; break; }
       if (now - page.stepAt > STALLED_S * 1000) { outcome = `stopped: no new step for ${STALLED_S / 60} minutes`; break; }
       if (!opening && now - page.heardAt > SILENT_S * 1000) {
         if (opens >= MAX_OPENS) { outcome = `stopped: the page went silent ${opens} times`; break; }
@@ -165,12 +185,9 @@ async function check(browser) {
         open();
       }
     }
-  } catch (error) {
-    outcome = `stopped: ${firstLine(error)}`;
   } finally {
-    writeFileSync(fileFor(browser.id, ".outcome"), `${outcome || "done"}; the page opened ${page.copy} time(s), ${opens} by this script; ${((Date.now() - began) / 60000).toFixed(1)} minutes`);
-    await browser.picture(fileFor(browser.id, ".png"));
-    await browser.stop();
+    writeFileSync(fileFor(id, ".outcome"), `${outcome || "done"}; the page opened ${page.copy} time(s), ${opens} by this script; ${((Date.now() - began) / 60000).toFixed(1)} minutes`);
+    await opening;
   }
 }
 

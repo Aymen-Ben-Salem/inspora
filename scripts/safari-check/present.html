@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Presentation test, Safari check</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; color: #111; background: #fff; }
+  #status { font-size: 14px; white-space: pre-wrap; }
+  .canvases { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  canvas { width: 40vw; max-width: 360px; height: auto; border: 1px solid #ccc; }
+</style>
+</head>
+<body>
+<p>Image Effects presentation test, run in Safari by a GitHub Mac (throwaway).</p>
+<p id="status">Starting…</p>
+<div class="canvases">
+  <canvas id="shown" width="4" height="3"></canvas>
+  <canvas id="direct" width="4" height="3"></canvas>
+</div>
+<script type="module" src="present.js"></script>
+</body>
+</html>

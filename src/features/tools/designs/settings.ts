@@ -12,17 +12,24 @@ export const SETTINGS_VERSION = 1;
 
 type Codec = (code: string) => { code: string; colours: number } | null;
 
-/** Each tool's reader for its codes: the canonical code and how many colours the design has. */
-const CODECS: Record<ToolSlug, Codec> = {
+/**
+ * Each tool's reader for its codes: the canonical code and how many colours the design has. A tool without one
+ * (Image Effects until its codes are settled) stores nothing: its designs and short links are refused.
+ */
+const CODECS: Partial<Record<ToolSlug, Codec>> = {
   backgrounds: (code) => {
     const design = decodeDesign(code);
     return design ? { code: encodeDesign(design), colours: design.colours.length } : null;
   },
 };
 
+/** Whether the tool has codes to store yet, and so saved designs and short links. */
+export const storesDesigns = (tool: ToolSlug) => CODECS[tool] !== undefined;
+
 function readCode(tool: ToolSlug, code: unknown) {
-  if (typeof code !== "string" || !code.length || code.length > MAX_CODE_LENGTH) return null;
-  return CODECS[tool](code);
+  const codec = CODECS[tool];
+  if (!codec || typeof code !== "string" || !code.length || code.length > MAX_CODE_LENGTH) return null;
+  return codec(code);
 }
 
 const isLocks = (value: unknown, colours: number): value is boolean[] =>

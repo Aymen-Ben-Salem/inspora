@@ -29,6 +29,7 @@
     "backup:production": "tsx scripts/backup-production.ts",
     "dev:reset-samples": "tsx scripts/reset-dev-samples.ts",
     "media:create-production-video-previews": "tsx scripts/create-production-video-previews.ts",
+    "tools:effects-library": "tsx scripts/upload-effects-library.ts",
     "tools:takedown": "tsx scripts/takedown-tool-share.ts"
   },
   "dependencies": {

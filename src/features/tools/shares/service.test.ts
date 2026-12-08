@@ -173,6 +173,8 @@ describe("short links", () => {
     for (const segment of [id.toUpperCase(), "", "a".repeat(65), "a_b", "a.b", "%2e%2e", "ab cd"]) expect(await lookUpShare(db.data, "backgrounds", segment), segment).toEqual({ kind: "not-found" });
     const broken = { ...db.data, read: async () => Promise.reject(new Error("database down")) };
     await expect(lookUpShare(broken, "backgrounds", id)).rejects.toThrow("database down");
+    // Image Effects has no short links yet: its /s/ addresses are the site's 404, and the database isn't asked.
+    expect(await lookUpShare(broken, "effects", id)).toEqual({ kind: "not-found" });
   });
 
   it("keeps a deleted account's links working without saying who made them", async () => {

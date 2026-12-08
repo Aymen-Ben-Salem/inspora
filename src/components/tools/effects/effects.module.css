@@ -1,0 +1,479 @@
+/* Image Effects: what the editor adds to the shared tools stylesheet (cards, rail, panel and controls come from there).
+   Ticket 02 moves what Moving Backgrounds shares into common pieces. */
+
+/* wide enough for the longest setting name (Sharp middle, 75px at 12px) */
+.editor { --fx-label: 76px; }
+.work { position: relative; }
+
+/* ---------- controls ---------- */
+/* Effect settings have longer names than Backgrounds' ("Line height", "Softness"), so the label column is wider. */
+.editor .slider { grid-template-columns: var(--fx-label) minmax(0, 1fr) 40px; }
+.menuRow { display: grid; grid-template-columns: var(--fx-label) minmax(0, 1fr); align-items: center; gap: 8px; }
+.select { position: relative; display: block; min-width: 0; }
+.select select {
+  width: 100%;
+  height: 30px;
+  padding: 0 28px 0 10px;
+  overflow: hidden;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  background: #fff;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.06);
+  appearance: none;
+  cursor: pointer;
+}
+.select select:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.select svg { position: absolute; top: 50%; right: 9px; color: var(--muted); transform: translateY(-50%); pointer-events: none; }
+.choice { min-width: 0; }
+
+/* Settings past the first five fold under Advanced. */
+.fold { display: flex; flex-direction: column; gap: 12px; }
+.foldButton {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  margin: 0 -4px;
+  padding: 0 4px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.foldButton:hover { background: rgb(0 0 0 / 0.04); }
+.foldButton:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.foldButton > svg { color: var(--muted); transition: transform 160ms ease; }
+.foldButton[aria-expanded="false"] > svg { transform: rotate(-90deg); }
+.foldBody { display: flex; flex-direction: column; gap: 12px; animation: fx-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes fx-in { from { opacity: 0; transform: translateY(4px); } }
+
+/* Colour roles: a swatch with what it does under it ("Ink", "Paper", "Disc"). */
+.roles { display: flex; flex-wrap: wrap; gap: 10px 14px; }
+.role { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 40px; padding: 0; color: var(--muted); font-size: 11px; background: none; cursor: pointer; }
+.role:hover { color: var(--ink); }
+.role:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 6px; }
+.role[aria-expanded="true"] { color: var(--ink); }
+.role[aria-expanded="true"] i { outline: 2px solid var(--ink); outline-offset: 2px; }
+.role i[data-none] { background: repeating-linear-gradient(45deg, #fff 0 4px, #ececec 4px 8px); }
+.fromImage { display: flex; flex-direction: column; gap: 6px; }
+.tabBody { display: flex; flex-direction: column; gap: 18px; }
+
+.wordField { display: flex; flex-direction: column; gap: 6px; }
+.headActions { display: flex; gap: 2px; }
+.about { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.tip { margin: 0; padding: 8px 10px; color: var(--muted); font-size: 12px; line-height: 1.5; background: #fff; border-radius: 8px; }
+.tip b { margin-right: 2px; color: var(--ink); font-weight: 500; }
+.kbd { padding: 0 4px; color: var(--muted); font: inherit; font-size: 11px; background: #fff; border: 1px solid var(--hairline); border-radius: 4px; }
+
+/* ---------- the stage ---------- */
+.stageBox { background: var(--well); }
+.stageBox[data-tool="frame"] { cursor: grab; }
+.stageBox[data-tool="frame"]:active { cursor: grabbing; }
+.stageBox[data-tool="paint"] { cursor: none; }
+.stageBox[data-tool="spot"] { cursor: crosshair; }
+.stageCanvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.loading { position: absolute; inset: 0; background: linear-gradient(100deg, var(--well) 30%, #fafafa 50%, var(--well) 70%) 0 0 / 200% 100%; animation: fx-shimmer 1.2s linear infinite; }
+@keyframes fx-shimmer { to { background-position: -200% 0; } }
+/* Split for X: X's gap between the parts. */
+.seam { position: absolute; top: 0; bottom: 0; z-index: 1; background: var(--desk); pointer-events: none; }
+/* A text block crossing the frame's middle snaps to it, and a line says so. */
+.guide { position: absolute; z-index: 2; background: #fff; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.4); pointer-events: none; }
+.guide[data-axis="x"] { top: 0; bottom: 0; left: 50%; width: 1px; }
+.guide[data-axis="y"] { top: 50%; right: 0; left: 0; height: 1px; }
+
+/* Text blocks: words over the picture, with handles once chosen. In and Inside are drawn into the picture, so their
+   box keeps only its outline and handles. */
+.textBox {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  padding: 0.06em 0.1em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 2px;
+  outline: none;
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+.textBox:hover { box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7), 0 0 0 2px rgb(0 0 0 / 0.18); }
+.textBox[data-selected], .textBox:focus-visible { box-shadow: 0 0 0 1px #fff, 0 0 0 2.5px rgb(0 0 0 / 0.45); }
+.textBox[data-placement="in"] .textWords, .textBox[data-placement="inside"] .textWords { color: transparent; }
+.textWords { display: block; }
+.handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.3), 0 1px 3px rgb(0 0 0 / 0.25);
+  touch-action: none;
+}
+.handle::before, .turn::before { content: ""; position: absolute; inset: -8px; }
+.handle[data-at="w"], .handle[data-at="e"] { top: 50%; width: 8px; height: 20px; margin-top: -10px; border-radius: 4px; cursor: ew-resize; }
+.handle[data-at="w"] { left: -4px; }
+.handle[data-at="e"] { right: -4px; }
+.handle[data-at="se"] { right: -6px; bottom: -6px; border-radius: 50%; cursor: nwse-resize; }
+.turn {
+  position: absolute;
+  top: -30px;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.3), 0 1px 3px rgb(0 0 0 / 0.25);
+  cursor: grab;
+  touch-action: none;
+}
+.turn::after { content: ""; position: absolute; top: 14px; left: 6.5px; width: 1px; height: 16px; background: #fff; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.3); pointer-events: none; }
+/* The spot mask's place, and the paint brush under the pointer. */
+.spot, .brush { position: absolute; z-index: 2; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+.spot { border: 1.5px dashed #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25); }
+.spot::after { content: ""; position: absolute; top: 50%; left: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; background: #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.3); }
+.brush { border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4); }
+.brush[data-erase] { border-style: dashed; }
+
+/* ---------- frame menu ---------- */
+.splitGlyph { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 1.5px; width: 22px; height: 12px; }
+.splitGlyph > i { width: auto !important; height: 100% !important; border-radius: 1.5px; }
+.frameNote { margin: 8px 8px 0; color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+
+/* ---------- Variations and the keys sheet ---------- */
+.popVariations { top: calc(100% + 6px); right: 8px; width: min(460px, calc(100vw - 32px)); }
+.another { align-self: flex-start; }
+.popKeys { top: 72px; left: 50%; width: min(660px, calc(100% - 32px)); max-height: calc(100% - 96px); translate: -50% 0; }
+.keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 28px; }
+.keys h3 { margin: 0 0 4px; color: var(--muted); font-size: 12px; font-weight: 500; }
+.keys dl { margin: 0; }
+.keys dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--hairline); }
+.keys dl > div:first-child { border-top: 0; }
+.keys dt { flex: none; }
+.keys kbd { padding: 3px 6px; color: var(--ink); font: 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; background: var(--well); border-radius: 5px; }
+.keys dd { margin: 0; color: var(--ink); font-size: 12.5px; text-align: right; }
+
+/* ---------- the Effects panel: layers ---------- */
+.layerList { display: flex; flex-direction: column; gap: 2px; margin: 0 -6px; padding: 0; list-style: none; }
+.layerList li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 28px 28px;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px 3px 0;
+  border-radius: 10px;
+  transition: background-color 120ms ease, box-shadow 120ms ease, opacity 120ms ease;
+}
+.layerList li[data-picked] { background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
+.layerList li[data-hidden] :is(.layerThumb, .layerText) { opacity: 0.45; }
+.layerList li[data-lifted] { opacity: 0.55; }
+.layerList li[data-drop]::before { content: ""; position: absolute; top: -2px; right: 8px; left: 8px; height: 2px; background: var(--ink); border-radius: 1px; }
+.grip { display: grid; place-items: center; height: 32px; color: #b8b8b8; cursor: grab; touch-action: none; }
+.grip:hover { color: var(--muted); }
+.grip:active { cursor: grabbing; }
+.layerPick { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 3px 6px 3px 2px; color: var(--ink); text-align: left; background: transparent; border-radius: 8px; cursor: pointer; }
+.layerPick:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.layerThumb { display: block; flex: none; width: 44px; height: 32px; border-radius: 6px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
+.layerText { display: flex; flex-direction: column; min-width: 0; }
+.layerText b, .layerText span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layerText b { font-size: 13px; font-weight: 500; }
+.layerText span { color: var(--muted); font-size: 11.5px; }
+.layerList li > button:not(.layerPick):hover:not(:disabled) { background: rgb(0 0 0 / 0.05); }
+.noEffect { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 14px 6px 6px; text-align: center; }
+.noEffect p { display: flex; flex-direction: column; gap: 3px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.noEffect b { color: var(--ink); font-size: 13px; font-weight: 500; }
+.noEffect button { gap: 6px; }
+.noEffectIcon { display: grid; place-items: center; width: 40px; height: 40px; color: var(--muted); background: #fff; border-radius: 50%; box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
+.addLayer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  background: transparent;
+  border: 1px dashed #d2d2d2;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.addLayer:hover { background: #fff; border-color: #c2c2c2; }
+.addLayer:active { transform: scale(0.98); }
+.addLayer:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* ---------- Add effect: the browser over the stage ---------- */
+/* It takes the place of the presets, the toolbar and the stage (the layers stay in view beside it), so the 80
+   effects show as large tiles with a preview of your design at a size you can judge. */
+.browser {
+  z-index: 7;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  grid-row: 1 / -1;
+  grid-column: 1 / 2;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--card);
+  border-radius: var(--r-card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 18px 48px rgb(0 0 0 / 0.08);
+  animation: fx-browser-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@supports (corner-shape: superellipse(1.5)) {
+  .browser { border-radius: 18px; corner-shape: superellipse(1.5); }
+}
+@media (min-width: 1200px) {
+  .editor[data-wide]:not([data-library-hidden]) > .browser { grid-column: 1 / 3; }
+}
+@keyframes fx-browser-in { from { opacity: 0; transform: translateY(6px) scale(0.995); } }
+.browserHead { display: flex; flex: none; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; }
+.browserTitle { min-width: 0; margin-right: auto; }
+.browserTitle h2 { margin: 0; font-size: 14px; font-weight: 500; letter-spacing: -0.01em; }
+.browserTitle p { margin: 1px 0 0; overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.browserHead > :nth-child(2) { flex: 0 1 300px; min-width: 0; }
+.browserBody {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: "views" "main";
+  min-height: 0;
+}
+.browserViews { grid-area: views; padding: 0 16px 10px; }
+.browserNav { display: none; grid-area: nav; flex-direction: column; gap: 2px; min-height: 0; padding: 2px 6px 16px 10px; overflow-y: auto; scrollbar-width: none; }
+.browserNav::-webkit-scrollbar { display: none; }
+.browserNav button {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.browserNav button span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browserNav button:hover { color: var(--ink); background: var(--well); }
+.browserNav button[aria-current="true"] { color: var(--ink); background: var(--chip); }
+.browserNav button[aria-current="true"] span:last-child { background: #fff; }
+.browserNav button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.browserNav button[data-rule] { margin-top: 11px; }
+.browserNav button[data-rule]::before { content: ""; position: absolute; top: -6px; right: 6px; left: 10px; border-top: 1px solid var(--hairline); }
+.browserMain { grid-area: main; }
+.browserHeading { margin: 2px 0 10px; color: var(--muted); font-size: 12px; font-weight: 500; }
+.browserPreview { display: none; grid-area: preview; flex-direction: column; gap: 10px; min-height: 0; padding: 0 16px 16px 4px; }
+.previewFrame { overflow: hidden; aspect-ratio: 36 / 26; background: var(--well); border-radius: 10px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
+.previewCanvas { display: block; width: 100%; height: 100%; }
+.previewText { display: flex; flex-direction: column; gap: 4px; }
+.previewText b { font-size: 14px; font-weight: 500; }
+.previewText span { color: var(--ink); font-size: 12.5px; line-height: 1.5; }
+.previewText small { color: var(--muted); font-size: 11.5px; }
+@container (min-width: 560px) {
+  .browserBody { grid-template-columns: minmax(0, 1fr) 220px; grid-template-areas: "views preview" "main preview"; }
+  .browserPreview { display: flex; }
+}
+@container (min-width: 860px) {
+  .browserBody { grid-template-columns: 176px minmax(0, 1fr) 260px; grid-template-rows: minmax(0, 1fr); grid-template-areas: "nav main preview"; }
+  .browserViews { display: none; }
+  .browserNav { display: flex; }
+}
+@container (min-width: 1040px) {
+  .browserBody { grid-template-columns: 184px minmax(0, 1fr) 320px; }
+}
+
+/* Effect tiles: your picture in each effect, its name and category; the star keeps it in Favourites. */
+.effectGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 14px 10px; padding-bottom: 16px; }
+.effectGrid[data-small] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; padding-bottom: 0; }
+.effectGrid[data-small] .effectTile > span:nth-child(2) { font-size: 11px; font-weight: 400; }
+.effectTile { display: flex; flex-direction: column; gap: 4px; min-width: 0; border-radius: var(--r-tile); outline-offset: 2px; cursor: pointer; }
+.effectTile:focus-visible { outline: 2px solid var(--ink); }
+.effectThumb > canvas { transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 120ms ease; }
+.effectTile:hover .effectThumb > canvas { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.16); }
+.effectTile[aria-selected="true"] .effectThumb > canvas { outline: 2px solid var(--ink); outline-offset: 2px; }
+.effectTile:active .effectThumb > canvas { transform: scale(0.96); }
+.effectThumb { position: relative; display: block; }
+.star {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: var(--ink);
+  background: rgb(255 255 255 / 0.92);
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.16), 0 0 0 0.5px rgb(0 0 0 / 0.08);
+  opacity: 0;
+  transform: scale(0.8);
+  transition: opacity 120ms ease, transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  cursor: pointer;
+}
+.star::before { content: ""; position: absolute; inset: -6px; }
+.effectTile:hover .star, .effectTile:focus-visible .star, .star[data-on] { opacity: 1; transform: none; }
+@media (hover: none) { .star { opacity: 1; transform: none; } }
+
+/* The other way, kept in the panel (?browser=panel). */
+.panelBrowser { display: flex; flex-direction: column; gap: 10px; }
+.panelBrowserHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.panelBrowserHead button { flex: none; white-space: nowrap; }
+.panelBrowserHead b { min-width: 0; overflow: hidden; font-size: 12px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- the Text panel ---------- */
+.textChips { display: flex; flex-direction: column; gap: 2px; margin: 0 -6px; }
+.textChip { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; padding: 7px 8px; color: var(--ink); text-align: left; background: transparent; border-radius: 8px; cursor: pointer; }
+.textChip span { min-width: 0; overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.textChip small { flex: none; color: var(--muted); font-size: 11px; }
+.textChip:hover { background: rgb(0 0 0 / 0.04); }
+.textChip[aria-selected="true"] { background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
+.textChip:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.textField { display: flex; flex-direction: column; gap: 4px; }
+.textField textarea { height: auto; min-height: 64px; padding: 8px 10px; line-height: 1.4; resize: vertical; }
+.textField small { align-self: flex-end; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.fontRow { position: relative; }
+.fontRow > [role="dialog"] { top: calc(100% + 6px); right: -8px; left: -8px; }
+.fontButton {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 14px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  padding: 0 10px 0 12px;
+  color: var(--ink);
+  text-align: left;
+  background: #fff;
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.06);
+  cursor: pointer;
+}
+.fontButton span { overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.fontButton small { color: var(--muted); font-size: 11px; }
+.fontButton > svg { color: var(--muted); transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.fontButton[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--ink); }
+.fontButton[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.fontButton:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.positions { display: grid; grid-template-columns: repeat(3, 30px); gap: 4px; }
+.positions button { display: grid; place-items: center; width: 30px; height: 22px; padding: 0; background: #fff; border-radius: 6px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.06); cursor: pointer; }
+.positions button i { width: 10px; height: 3px; background: #c6c6c6; border-radius: 2px; }
+.positions button:hover i { background: var(--muted); }
+.positions button[aria-pressed="true"] { background: var(--ink); box-shadow: none; }
+.positions button[aria-pressed="true"] i { background: #fff; }
+.positions button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* ---------- the Image panel ---------- */
+.pictureLine { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.pictureLine img { flex: none; width: 56px; height: 40px; object-fit: cover; border-radius: 6px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
+.pictureLine span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pictureLine b { overflow: hidden; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.pictureLine small { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* Three across: on a smaller tile the remove button's reach would cover the tile's middle. */
+.ownGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ownGrid .ownRemove::before { inset: -4px; }
+.ownGrid li { position: relative; min-width: 0; }
+.ownTile { display: block; width: 100%; aspect-ratio: 1; padding: 0; overflow: hidden; background: #fff; border-radius: 8px; cursor: pointer; }
+.ownTile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ownTile[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ownTile:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ownGrid li:hover .ownRemove, .ownRemove:focus-visible { opacity: 1; transform: scale(1); }
+.addTile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 100%; aspect-ratio: 1; padding: 0; color: var(--muted); font-size: 11px; font-weight: 500; background: transparent; border: 1px dashed #cfcfcf; border-radius: 8px; cursor: pointer; }
+.addTile:hover { color: var(--ink); background: #fff; }
+.addTile:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.libraryThumb { object-fit: cover; }
+
+/* ---------- presets ---------- */
+/* A preset tile shows your picture in it; hovering shows the work it is after (the stage tries the preset). */
+.presetThumb { position: relative; display: block; }
+.presetWork { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r-tile); opacity: 0; transition: opacity 180ms ease; pointer-events: none; }
+.presetView { position: absolute; right: 4px; bottom: 4px; display: grid; place-items: center; width: 22px; height: 22px; color: var(--ink); background: rgb(255 255 255 / 0.92); border-radius: 50%; box-shadow: 0 1px 3px rgb(0 0 0 / 0.16); opacity: 0; transition: opacity 120ms ease; cursor: zoom-in; }
+@media (hover: hover) {
+  [role="option"]:hover > .presetThumb .presetWork { opacity: 1; transition-delay: 140ms; }
+  [role="option"]:hover > .presetThumb .presetView { opacity: 1; }
+}
+@media (hover: none) { .presetView { display: none; } }
+.byline { display: flex; align-items: center; gap: 4px; }
+.byline img { flex: none; width: 12px; height: 12px; object-fit: cover; border-radius: 50%; }
+
+/* The viewer: the work large, your picture in its preset in the corner, previous and next, Use this preset. */
+.viewer { z-index: 5; background: #101010; }
+.viewerMedia { position: absolute; inset: 0; display: grid; place-items: center; }
+.viewerMedia :is(img, video) { display: block; width: 100%; height: 100%; object-fit: contain; }
+.viewerYours { position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 6px; background: rgb(255 255 255 / 0.9); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.2); backdrop-filter: blur(16px) saturate(1.8); -webkit-backdrop-filter: blur(16px) saturate(1.8); }
+.viewerYours figcaption { color: var(--muted); font-size: 11px; text-align: center; }
+.viewerTile { display: block; width: 176px; height: 124px; border-radius: 6px; }
+.viewerStep { position: absolute; top: 50%; display: grid; place-items: center; width: 40px; height: 40px; margin-top: -20px; padding: 0; color: var(--ink); background: rgb(255 255 255 / 0.9); border-radius: 50%; box-shadow: 0 6px 20px rgb(0 0 0 / 0.2); cursor: pointer; }
+/* the shared tooltips make anything with a tip relative (.editor [data-tip]): these stay put over the stage */
+.viewer button.viewerStep { position: absolute; }
+.viewerStep:hover { background: #fff; }
+.viewerStep:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.viewerPrev { left: 12px; }
+.viewerNext { right: 12px; }
+.viewerCredit { flex-wrap: wrap; row-gap: 6px; font-size: 12px; }
+.viewerCredit span small { display: block; color: var(--muted); font-size: 11px; }
+.avatar { flex: none; width: 24px; height: 24px; object-fit: cover; border-radius: 50%; }
+.useButton { color: #fff; background: var(--ink); }
+.useButton:hover { background: #000; }
+.useButton[aria-pressed="true"] { color: var(--ink); background: rgb(0 0 0 / 0.05); }
+
+/* ---------- phones ---------- */
+@media (max-width: 767px), (orientation: landscape) and (max-height: 520px) and (pointer: coarse) {
+  .editor { --fx-label: 84px; }
+  .editor .slider { grid-template-columns: var(--fx-label) minmax(0, 1fr) 48px; }
+  .select select { height: 44px; font-size: 16px; }
+  .foldButton { height: 44px; font-size: 14px; }
+  .about, .tip { font-size: 13px; }
+  .role { font-size: 12px; }
+  .layerList li { grid-template-columns: 24px minmax(0, 1fr) 44px 44px; }
+  .grip { height: 44px; }
+  .layerThumb { width: 52px; height: 38px; }
+  .layerText b { font-size: 15px; }
+  .layerText span { font-size: 13px; }
+  .addLayer { height: 44px; font-size: 15px; }
+  .textChip { min-height: 44px; align-items: center; }
+  .textChip span { font-size: 15px; }
+  .textField textarea { font-size: 16px; }
+  .fontButton { height: 48px; }
+  .positions { grid-template-columns: repeat(3, 48px); }
+  .positions button { width: 48px; height: 36px; }
+  .handle::before, .turn::before { inset: -14px; }
+  .handle[data-at="w"], .handle[data-at="e"] { width: 10px; height: 26px; margin-top: -13px; }
+  .handle[data-at="se"] { width: 16px; height: 16px; right: -8px; bottom: -8px; }
+  .turn { width: 18px; height: 18px; margin-left: -9px; top: -34px; }
+  .turn::after { top: 18px; left: 8.5px; }
+  .pictureLine b { font-size: 15px; }
+  .pictureLine small { font-size: 13px; }
+  .addTile { font-size: 12px; }
+  /* The effect browser takes the whole screen; tapping a tile adds it. */
+  .browser { position: fixed; inset: 0; z-index: 60; grid-area: auto; border-radius: 0; corner-shape: round; box-shadow: none; }
+  .browserHead { flex-wrap: wrap; gap: 8px; padding: max(10px, env(safe-area-inset-top)) 12px 10px 16px; }
+  .browserHead > :nth-child(2) { flex: 1 0 100%; order: 3; }
+  .browserViews { padding: 0 12px 10px; }
+  /* the shared phone sections sit -6px out into the panel's own padding; the browser has none, so its grid gets one */
+  .browser .browserMain { margin-inline: 0; padding: 0 12px max(16px, env(safe-area-inset-bottom)); }
+  .effectGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; }
+  .viewerYours { top: 8px; right: 8px; padding: 4px; }
+  .viewerTile { width: 112px; height: 79px; }
+  .viewerStep { width: 44px; height: 44px; margin-top: -22px; }
+  .viewerPrev { left: 8px; }
+  .viewerNext { right: 8px; }
+  .viewerCredit { right: 8px; bottom: 8px; left: 8px; max-width: none; }
+  .positions button i { width: 12px; }
+}

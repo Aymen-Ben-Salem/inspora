@@ -1,5 +1,5 @@
 import type { ToolsData } from "../db";
-import { readSettings } from "../designs/settings";
+import { readSettings, storesDesigns } from "../designs/settings";
 import type { ToolSlug } from "../list";
 import { SHARE_ID, SHARE_SEGMENT } from "./ids";
 import { type LiveShare, findShare, liveShare } from "./repository";
@@ -27,7 +27,8 @@ function openShare(share: LiveShare): OpenShare | null {
 
 /** Looks up a /s/ address for a tool. A database that can't answer throws: the caller answers 503. */
 export async function lookUpShare(data: ToolsData, tool: ToolSlug, segment: string): Promise<ShareLookup> {
-  if (!SHARE_SEGMENT.test(segment)) return { kind: "not-found" };
+  // A tool with no short links yet has no /s/ addresses: the site's 404, without asking the database.
+  if (!storesDesigns(tool) || !SHARE_SEGMENT.test(segment)) return { kind: "not-found" };
   if (!SHARE_ID.test(segment)) return { kind: "missing" };
   const live = liveShare(await data.read((db) => findShare(db, segment)));
   const share = live && live.tool === tool ? openShare(live) : null;

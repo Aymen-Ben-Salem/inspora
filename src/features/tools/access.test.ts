@@ -38,8 +38,15 @@ describe("where the tools are served", () => {
 });
 
 describe("the tools list", () => {
-  it("marks Moving Backgrounds finished after the quality pass", () => {
-    expect(TOOLS.map((tool) => [tool.slug, tool.finished])).toEqual([["backgrounds", true]]);
+  it("marks Moving Backgrounds finished after the quality pass, and Image Effects unfinished", () => {
+    expect(TOOLS.map((tool) => [tool.slug, tool.finished])).toEqual([["backgrounds", true], ["effects", false]]);
+  });
+
+  it("serves Image Effects on Preview only while it's unfinished", () => {
+    expect(canUseTool(anyone, "effects", "preview")).toBe(true);
+    expect(canUseTool(anyone, "effects", "launched")).toBe(false);
+    expect(canUseTool(signedIn, "effects", null)).toBe(false);
+    expect(toolsFor(anyone, "launched").map((tool) => tool.slug)).toEqual(["backgrounds"]);
   });
 
   it("lists and serves an unfinished tool on Preview, where the page tags it In progress", () => {
@@ -61,7 +68,7 @@ describe("the tools list", () => {
 });
 
 describe("tools URLs, as the proxy asks before anything renders", () => {
-  const urls = ["/tools", "/tools/", "/tools/backgrounds", "/tools/backgrounds/s/abc", "/tools/backgrounds/embed", "/tools/unknown"];
+  const urls = ["/tools", "/tools/", "/tools/backgrounds", "/tools/backgrounds/s/abc", "/tools/backgrounds/embed", "/tools/effects", "/tools/effects/s/abc", "/tools/unknown"];
 
   it("serves every /tools URL on Preview and none where the tools are off", () => {
     for (const url of urls) {
@@ -75,6 +82,7 @@ describe("tools URLs, as the proxy asks before anything renders", () => {
     expect(canOpenToolsPath(anyone, "/tools", "launched", [unfinishedBackgrounds])).toBe(false);
     expect(canOpenToolsPath(anyone, "/tools/backgrounds/s/abc", "launched", [finishedBackgrounds])).toBe(true);
     expect(canOpenToolsPath(anyone, "/tools", "launched", [finishedBackgrounds])).toBe(true);
+    for (const url of ["/tools/effects", "/tools/effects/s/abc", "/tools/effects/dev/looks"]) expect(canOpenToolsPath(anyone, url, "launched"), url).toBe(false);
   });
 
   it("serves a tool's team pages (/dev) on Preview only, even once the tool is finished", () => {

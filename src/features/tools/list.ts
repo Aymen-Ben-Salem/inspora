@@ -1,5 +1,5 @@
-/** Each tool's pages live at /tools/<slug>. Image Effects, Mockups and Motion join when their turn comes. */
-export type ToolSlug = "backgrounds";
+/** Each tool's pages live at /tools/<slug>. Mockups and Motion join when their turn comes. */
+export type ToolSlug = "backgrounds" | "effects";
 
 export type Tool = {
   slug: ToolSlug;
@@ -19,6 +19,12 @@ export const TOOLS: readonly Tool[] = [
     name: "Moving Backgrounds",
     summary: "Looping backgrounds for heroes, cards and wallpapers. Export as image, video, code or a prompt.",
     finished: true, // the user approved it after the quality pass (ticket 10, 2026-12-07)
+  },
+  {
+    slug: "effects",
+    name: "Image Effects",
+    summary: "Print, pixel, glass and material looks for your pictures. Stack them, mask them, add type, then export.",
+    finished: false, // a clickable mockup on stand-in rendering (Image Effects ticket 01)
   },
 ];
 

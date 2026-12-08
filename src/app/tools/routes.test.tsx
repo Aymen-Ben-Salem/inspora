@@ -13,6 +13,7 @@ vi.mock("next/link", () => ({
 
 import BackgroundsDevLayout from "./backgrounds/dev/layout";
 import BackgroundsLayout from "./backgrounds/layout";
+import EffectsLayout from "./effects/layout";
 import ToolsLayout from "./layout";
 import ToolsPage from "./page";
 
@@ -29,6 +30,7 @@ describe("/tools on production", () => {
     expect(() => ToolsLayout({ children: null })).toThrow(NOT_FOUND);
     expect(() => BackgroundsLayout({ children: null })).toThrow(NOT_FOUND);
     expect(() => BackgroundsDevLayout({ children: null })).toThrow(NOT_FOUND);
+    expect(() => EffectsLayout({ children: null })).toThrow(NOT_FOUND);
     expect(() => ToolsPage()).toThrow(NOT_FOUND);
   });
 
@@ -59,12 +61,15 @@ describe("/tools on Preview", () => {
     expect(ToolsLayout({ children: "tools" })).toBe("tools");
     expect(BackgroundsLayout({ children: "backgrounds" })).toBe("backgrounds");
     expect(BackgroundsDevLayout({ children: "contact sheet" })).toBe("contact sheet");
+    expect(EffectsLayout({ children: "effects" })).toBe("effects");
   });
 
-  it("lists Moving Backgrounds, tagged In progress until it's finished", () => {
+  it("lists every tool and tags the unfinished ones In progress", () => {
     deployTo("preview");
     const html = renderToStaticMarkup(<ToolsPage />);
     expect(html).toContain('href="/tools/backgrounds"');
-    expect(html).toMatch(/<h2>Moving Backgrounds<span[^>]*>In progress<\/span><\/h2>/);
+    expect(html).toContain("<h2>Moving Backgrounds</h2>");
+    expect(html).toContain('href="/tools/effects"');
+    expect(html).toMatch(/<h2>Image Effects<span[^>]*>In progress<\/span><\/h2>/);
   });
 });

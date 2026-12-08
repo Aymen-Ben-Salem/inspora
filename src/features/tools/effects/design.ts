@@ -1,0 +1,361 @@
+import { type ChoiceSetting, EFFECTS, type EffectEntry, type EffectSetting, effectById, type ShowWhen, type Tone } from "./table";
+import { OPENING_IMAGE, libraryImage } from "./library";
+import { type EffectPreset, type LayerValues, type PresetId, presetById } from "./presets";
+import { FONTS, fontById } from "./text/fonts";
+
+// The Image Effects tool design: the picture, how it is framed, up to four effect layers and up to four text blocks.
+// Everything here is plain data and pure functions; the editor keeps the design in its undo history.
+
+export const MAX_LAYERS = 4;
+export const MAX_TEXTS = 4;
+export const MAX_TEXT_LENGTH = 200;
+export const MAX_ZOOM = 4;
+/** A painted mask: 64 × 64 cells of 16 levels. */
+export const MASK_GRID = 64;
+export const MASK_LEVELS = 16;
+
+export const BLENDS = [
+  { id: "source-over", label: "Normal" },
+  { id: "multiply", label: "Multiply" },
+  { id: "screen", label: "Screen" },
+  { id: "overlay", label: "Overlay" },
+  { id: "soft-light", label: "Soft light" },
+  { id: "darken", label: "Darken" },
+  { id: "lighten", label: "Lighten" },
+  { id: "difference", label: "Difference" },
+  { id: "color", label: "Colour" },
+  { id: "luminosity", label: "Luminosity" },
+] as const;
+export type Blend = (typeof BLENDS)[number]["id"];
+
+export const MASK_KINDS = [
+  { id: "none", label: "None" },
+  { id: "fade", label: "Fade" },
+  { id: "spot", label: "Spot" },
+  { id: "paint", label: "Paint" },
+  { id: "tone", label: "Tone" },
+] as const;
+export type MaskKind = (typeof MASK_KINDS)[number]["id"];
+export type ToneBand = "shadows" | "mids" | "highlights";
+
+/**
+ * Where a layer shows. Each kind keeps its own settings, so trying another kind and coming back loses nothing (a
+ * painted mask included). Positions are fractions of the frame, so a mask stays put at any export size.
+ */
+export type Mask = {
+  kind: MaskKind;
+  invert: boolean;
+  fade: { angle: number; at: number; soft: number };
+  spot: { x: number; y: number; r: number; soft: number };
+  /** 64 × 64 levels, one hex digit (0–f) a cell, row by row. */
+  paint: string;
+  tone: { band: ToneBand; w: number; soft: number };
+};
+
+export const EMPTY_PAINT = "0".repeat(MASK_GRID * MASK_GRID);
+export const DEFAULT_MASK: Mask = {
+  kind: "none",
+  invert: false,
+  fade: { angle: 90, at: 0.5, soft: 0.35 },
+  spot: { x: 0.5, y: 0.5, r: 0.32, soft: 0.5 },
+  paint: EMPTY_PAINT,
+  tone: { band: "shadows", w: 0.4, soft: 0.4 },
+};
+
+export type Layer = {
+  /** Stable while the layer lives: it keys the list and the undo steps. */
+  id: string;
+  effect: string;
+  values: LayerValues;
+  tone: Tone;
+  blend: Blend;
+  opacity: number;
+  mask: Mask;
+  hidden: boolean;
+};
+
+export const FRAMES = [
+  { id: "fill", label: "Fill", use: "The space on screen" },
+  { id: "original", label: "Original", use: "The picture’s own shape" },
+  { id: "1:1", label: "1:1", use: "Square post" },
+  { id: "4:5", label: "4:5", use: "Portrait post" },
+  { id: "9:16", label: "9:16", use: "Story, reel" },
+  { id: "16:9", label: "16:9", use: "Video, slide" },
+  { id: "3:2", label: "3:2", use: "Photo" },
+] as const;
+export const SPLITS = [
+  { id: "x2", label: "2 parts", parts: 2 },
+  { id: "x3", label: "3 parts", parts: 3 },
+  { id: "x4", label: "4 parts", parts: 4 },
+] as const;
+export type Frame = (typeof FRAMES)[number]["id"] | (typeof SPLITS)[number]["id"];
+
+/** Split for X: parts of 1:2 in a row, with the gap X leaves between them (6 px for a part 336 px wide). */
+export const SPLIT_GAP = 6 / 336;
+export const splitParts = (frame: Frame) => SPLITS.find((s) => s.id === frame)?.parts ?? 0;
+
+/** A frame's width over its height; null for Fill, which takes the stage's shape. */
+export function frameRatio(frame: Frame, picture: { w: number; h: number }): number | null {
+  if (frame === "fill") return null;
+  if (frame === "original") return picture.w / picture.h;
+  const parts = splitParts(frame);
+  if (parts) return (parts + (parts - 1) * SPLIT_GAP) / 2;
+  const [w, h] = frame.split(":").map(Number);
+  return w / h;
+}
+
+export const frameName = (frame: Frame) => FRAMES.find((f) => f.id === frame)?.label ?? `Split for X · ${splitParts(frame)}`;
+
+/** How the picture sits in the frame: its centre's offset (fractions of the picture) and a zoom from 1 to 4. */
+export type Framing = { x: number; y: number; zoom: number };
+export const CENTRED: Framing = { x: 0, y: 0, zoom: 1 };
+
+export type TextPlacement = "over" | "in" | "inside";
+export const TEXT_PLACEMENTS: { id: TextPlacement; label: string; about: string }[] = [
+  { id: "over", label: "Over", about: "Clean type on top of the effects." },
+  { id: "in", label: "In", about: "Drawn into the picture first, so every layer treats it." },
+  { id: "inside", label: "Inside", about: "The effect shows only within the letters, over the plain picture." },
+];
+export type TextAlign = "left" | "center" | "right";
+
+/** A text block: sizes and places are fractions of the frame, so a preview, a 4K export and a split all match. */
+export type TextBlock = {
+  id: string;
+  text: string;
+  font: string;
+  weight: number;
+  /** The type's size, a fraction of the frame's height. */
+  size: number;
+  /** Letter spacing in em, and line height as a multiple of the size. */
+  spacing: number;
+  line: number;
+  align: TextAlign;
+  rotate: number;
+  opacity: number;
+  colour: string;
+  /** The block's centre, and its width, as fractions of the frame. */
+  x: number;
+  y: number;
+  width: number;
+  placement: TextPlacement;
+};
+
+/** The picture a design is made on: one from the library, or one of yours, which stays on this device. */
+export type PictureRef = { kind: "library"; id: string } | { kind: "own"; id: string };
+
+export type Design = {
+  picture: PictureRef;
+  frame: Frame;
+  framing: Framing;
+  layers: readonly Layer[];
+  texts: readonly TextBlock[];
+  /** Where it came from, for its credits: a preset, and a palette taken from a work. */
+  origin: { preset: PresetId | null; palette: string | null };
+};
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+let counter = 0;
+/** A short id, unique in this page's life. */
+export const newId = (prefix: string) => `${prefix}${Date.now().toString(36)}${(counter++).toString(36)}`;
+
+/** Every setting of an effect, the colour menu's included: the ones the layer's values hold. */
+export function allSettings(effect: EffectEntry): readonly EffectSetting[] {
+  return effect.colours.fixed ? [...effect.settings, effect.colours.fixed] : effect.settings;
+}
+
+/** An effect's starting values: each setting's default, the colour choice, and its colour roles. */
+export function defaultValues(effect: EffectEntry): Record<string, number | string> {
+  const values: Record<string, number | string> = {};
+  for (const setting of allSettings(effect)) values[setting.key] = setting.value;
+  if (effect.colours.original) values.colour = effect.colour === "original" ? "image" : effect.colours.original.custom.value;
+  for (const role of effect.colours.roles) values[role.key] = role.value;
+  return values;
+}
+
+/** Whether a setting or colour shows for the values a layer has now (its `when`, from the effect table). */
+export function isShown(when: ShowWhen | undefined, values: LayerValues): boolean {
+  return (when ?? []).every((rule) => {
+    const value = values[rule.key];
+    if ("is" in rule) return rule.is.includes(String(value));
+    if ("not" in rule) return !rule.not.includes(String(value));
+    return Number(value) > rule.above;
+  });
+}
+
+/** Whether the layer takes its colours from the picture (the effect's Original), rather than its own. */
+export const usesPictureColours = (effect: EffectEntry, values: LayerValues) => Boolean(effect.colours.original) && values.colour === "image";
+
+/** A new layer of an effect, at its defaults, over everything. */
+export function newLayer(effectId: string): Layer {
+  const effect = effectById(effectId) ?? EFFECTS[0];
+  return { id: newId("l"), effect: effect.id, values: defaultValues(effect), tone: { ...effect.tone }, blend: "source-over", opacity: 1, mask: DEFAULT_MASK, hidden: false };
+}
+
+/**
+ * A choice set on a layer. A kind brings its own defaults: choosing it puts the settings every kind brings back to
+ * the effect's defaults, then sets the chosen kind's.
+ */
+export function setValue(layer: Layer, key: string, value: number | string): Layer {
+  const effect = effectById(layer.effect);
+  if (!effect) return layer;
+  const setting = allSettings(effect).find((s) => s.key === key);
+  const values: Record<string, number | string> = { ...layer.values, [key]: value };
+  if (setting?.type === "choice" && setting.brings) {
+    const base = defaultValues(effect);
+    for (const brought of Object.values(setting.brings)) for (const k of Object.keys(brought)) values[k] = base[k];
+    Object.assign(values, setting.brings[String(value)] ?? {});
+  }
+  return { ...layer, values };
+}
+
+/** The same layer on another effect: its blend, opacity, mask and visibility stay. */
+export function swapEffect(layer: Layer, effectId: string): Layer {
+  const fresh = newLayer(effectId);
+  return { ...layer, effect: fresh.effect, values: fresh.values, tone: fresh.tone };
+}
+
+/** The layer's effect back at its defaults (its blend, opacity and mask stay). */
+export const resetLayer = (layer: Layer) => swapEffect(layer, layer.effect);
+
+/** A layer made from a preset after a work: the effect's defaults, then the preset's values and tone over them. */
+export function presetLayer(preset: EffectPreset | { effect: string }): Layer {
+  const layer = newLayer(preset.effect);
+  if (!("values" in preset)) return layer;
+  return { ...layer, values: { ...layer.values, ...preset.values }, tone: { ...layer.tone, ...preset.tone } };
+}
+
+/** The design on a preset: one layer of its look, on the picture you have. */
+export function applyPreset(design: Design, id: PresetId): Design {
+  const preset = presetById(id);
+  if (!preset) return design;
+  return { ...design, layers: [presetLayer(preset)], origin: { ...design.origin, preset: id } };
+}
+
+export const updateLayer = (design: Design, id: string, change: (layer: Layer) => Layer): Design => ({
+  ...design,
+  layers: design.layers.map((layer) => (layer.id === id ? change(layer) : layer)),
+});
+
+/** Adds a layer on top; nothing when the stack is full. */
+export function addLayer(design: Design, effectId: string): { design: Design; layer: Layer | null } {
+  if (design.layers.length >= MAX_LAYERS) return { design, layer: null };
+  const layer = newLayer(effectId);
+  return { design: { ...design, layers: [...design.layers, layer] }, layer };
+}
+
+export const removeLayer = (design: Design, id: string): Design => ({ ...design, layers: design.layers.filter((layer) => layer.id !== id) });
+
+/** Moves a layer up (toward the top, +1) or down the stack; the list is bottom first. */
+export function moveLayer(design: Design, id: string, by: number): Design {
+  const from = design.layers.findIndex((layer) => layer.id === id);
+  const to = clamp(from + by, 0, design.layers.length - 1);
+  if (from < 0 || from === to) return design;
+  const layers = [...design.layers];
+  const [layer] = layers.splice(from, 1);
+  layers.splice(to, 0, layer);
+  return { ...design, layers };
+}
+
+/**
+ * A painted mask with a round brush laid on: cells within `radius` of (x, y) move toward `level`. The radius is a
+ * fraction of the frame's long side and `aspect` is the frame's width over its height, so the brush stays round on a
+ * frame of any shape although the grid is square.
+ */
+export function paintMask(paint: string, x: number, y: number, radius: number, level: number, hardness = 0.6, aspect = 1): string {
+  const cells = paint.split("");
+  const cx = x * MASK_GRID;
+  const cy = y * MASK_GRID;
+  const rx = Math.max(0.5, radius * MASK_GRID * Math.max(1, 1 / aspect));
+  const ry = Math.max(0.5, radius * MASK_GRID * Math.max(1, aspect));
+  for (let row = Math.max(0, Math.floor(cy - ry)); row <= Math.min(MASK_GRID - 1, Math.ceil(cy + ry)); row++) {
+    for (let col = Math.max(0, Math.floor(cx - rx)); col <= Math.min(MASK_GRID - 1, Math.ceil(cx + rx)); col++) {
+      const d = Math.hypot((col + 0.5 - cx) / rx, (row + 0.5 - cy) / ry);
+      if (d > 1) continue;
+      const strength = d < hardness ? 1 : 1 - (d - hardness) / (1 - hardness);
+      const at = row * MASK_GRID + col;
+      const now = parseInt(cells[at], 16);
+      const next = Math.round(now + (level - now) * strength);
+      cells[at] = clamp(next, 0, MASK_LEVELS - 1).toString(16);
+    }
+  }
+  return cells.join("");
+}
+
+const TEXT_DEFAULTS: Omit<TextBlock, "id" | "y"> = {
+  text: "Your words",
+  font: "grotesk",
+  weight: 600,
+  size: 0.1,
+  spacing: -0.02,
+  line: 1.05,
+  align: "center",
+  rotate: 0,
+  opacity: 1,
+  colour: "#ffffff",
+  x: 0.5,
+  width: 0.8,
+  placement: "over",
+};
+
+/** A new text block, placed under the ones already there. */
+export function newText(design: Design): TextBlock {
+  const y = [0.5, 0.72, 0.28, 0.86][design.texts.length % 4];
+  return { ...TEXT_DEFAULTS, id: newId("t"), y };
+}
+
+export function addText(design: Design): { design: Design; text: TextBlock | null } {
+  if (design.texts.length >= MAX_TEXTS) return { design, text: null };
+  const text = newText(design);
+  return { design: { ...design, texts: [...design.texts, text] }, text };
+}
+
+export const updateText = (design: Design, id: string, patch: Partial<TextBlock>): Design => ({
+  ...design,
+  texts: design.texts.map((text) => (text.id === id ? clampText({ ...text, ...patch }) : text)),
+});
+
+/** A text block's fields in bounds: its words trimmed to 200 characters, its weight one the font has. */
+export function clampText(text: TextBlock): TextBlock {
+  const font = fontById(text.font) ?? FONTS[0];
+  return {
+    ...text,
+    text: [...text.text].slice(0, MAX_TEXT_LENGTH).join(""),
+    font: font.id,
+    weight: clamp(Math.round(text.weight / 100) * 100, font.weights[0], font.weights[1]),
+    size: clamp(text.size, 0.02, 0.6),
+    spacing: clamp(text.spacing, -0.1, 0.5),
+    line: clamp(text.line, 0.7, 2),
+    rotate: ((((text.rotate + 180) % 360) + 360) % 360) - 180,
+    opacity: clamp(text.opacity, 0, 1),
+    x: clamp(text.x, 0, 1),
+    y: clamp(text.y, 0, 1),
+    width: clamp(text.width, 0.08, 1),
+  };
+}
+
+export const removeText = (design: Design, id: string): Design => ({ ...design, texts: design.texts.filter((text) => text.id !== id) });
+
+/** The framing kept in bounds: a zoom from 1 to 4, the centre never past the picture's edge. */
+export function clampFraming(framing: Framing): Framing {
+  const zoom = clamp(framing.zoom, 1, MAX_ZOOM);
+  const room = 0.5 - 0.5 / zoom;
+  return { zoom, x: clamp(framing.x, -room, room), y: clamp(framing.y, -room, room) };
+}
+
+/** The design a first visit opens on: the opening picture with its first house preset. */
+export function initialDesign(): Design {
+  const opening = libraryImage(OPENING_IMAGE)!;
+  return {
+    picture: { kind: "library", id: opening.id },
+    frame: "fill",
+    framing: CENTRED,
+    // a fixed id: the server and the browser draw the same first page
+    layers: [{ ...presetLayer({ effect: "halftone" }), id: "l-opening" }],
+    texts: [],
+    origin: { preset: "house:halftone", palette: null },
+  };
+}
+
+/** A choice setting's label for its value now. */
+export const optionLabel = (setting: ChoiceSetting, value: number | string | undefined) => setting.options.find((o) => o.value === String(value))?.label ?? String(value ?? "");

@@ -7,6 +7,7 @@ import { SiteNavbar } from "@/components/site-navbar";
 import { LiveCover } from "@/components/tools/backgrounds/live-cover";
 import { anyone, toolsFor } from "@/features/tools/access";
 import { DEFAULT_PRESET, presetById, presetDesign } from "@/features/tools/backgrounds/presets";
+import { OPENING_IMAGE, libraryUrl } from "@/features/tools/effects/library";
 import { toolHref, type ToolSlug } from "@/features/tools/list";
 import styles from "@/components/tools/tools.module.css";
 
@@ -15,9 +16,19 @@ export const metadata: Metadata = {
   description: "Design tools from Inspora.",
 };
 
+const media = process.env.R2_PUBLIC_BASE_URL;
+
 // What each tool's card shows.
 const covers: Record<ToolSlug, ReactNode> = {
   backgrounds: <LiveCover design={{ ...presetDesign(presetById("cherry-soda") ?? DEFAULT_PRESET), speed: 0.5 }} />,
+  // The library's opening picture under a dot screen (no script: the card stays light).
+  effects: media ? (
+    <>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img className={styles.coverImage} src={libraryUrl(media, OPENING_IMAGE, "tile")} alt="" loading="lazy" decoding="async" />
+      <span className={styles.coverDots} aria-hidden="true" />
+    </>
+  ) : null,
 };
 
 // Lists the tools access.ts serves here: Preview has every tool and tags unfinished ones "In progress";

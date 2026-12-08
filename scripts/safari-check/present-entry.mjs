@@ -1,8 +1,9 @@
 /*
  * THROWAWAY, with Image Effects ticket 03's engine test: the presentation test. In the iPhone simulators the engine
  * test's GPU in a worker drew in milliseconds but took 0.3 to 1.4 s to reach the screen, about one full read-back
- * of the picture. This page times each way a worker's WebGL picture can reach the screen (present-worker.mjs), and
- * watches the page's frames meanwhile, so a simulator's costs can be told apart from Safari's.
+ * of the picture. This page times each way a worker's WebGL picture can reach the screen (present-worker.mjs), with
+ * premultipliedAlpha true and false, and watches the page's frames meanwhile, so a simulator's costs can be told apart
+ * from Safari's.
  */
 import { connect, countFrames, describe } from "./server-link.mjs";
 
@@ -44,11 +45,13 @@ async function main() {
   worker.onerror = (e) => answers.shift()?.({ t: "error", error: e.message || "the worker failed to start" });
   const ask = (m, transfer = []) => new Promise((resolve) => { answers.push(resolve); worker.postMessage(m, transfer); });
 
-  let canvas = null;
-  if (facts["page: transferControlToOffscreen"]) {
-    try { canvas = document.getElementById("direct").transferControlToOffscreen(); } catch (error) { facts["page: transferControlToOffscreen"] = `throws: ${error}`; }
-  }
-  const hello = await ask({ t: "hello", canvas }, canvas ? [canvas] : []);
+  // two of the page's canvases, drawn by the worker with premultipliedAlpha true and false
+  const offer = (id) => {
+    if (!facts["page: transferControlToOffscreen"]) return null;
+    try { return document.getElementById(id).transferControlToOffscreen(); } catch (error) { facts["page: transferControlToOffscreen"] = `throws: ${error}`; return null; }
+  };
+  const canvas = offer("direct"), canvasStraight = offer("direct-straight");
+  const hello = await ask({ t: "hello", canvas, canvasStraight }, [canvas, canvasStraight].filter(Boolean));
   Object.assign(facts, hello.facts ?? { "worker": hello.error });
 
   const lines = ["# Presentation test (Safari check, Image Effects ticket 03)", "", `- userAgent: ${navigator.userAgent}`, `- page: ${frames} animation frames in 1 s`, ...Object.entries(facts).map(([k, v]) => `- ${k}: ${v}`), ""];

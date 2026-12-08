@@ -285,18 +285,20 @@ async function message(m: ToWorker) {
       return;
     }
     case "echo": { // passing pictures: the time to receive what the page sent, and to send one back
-      const t0 = performance.now(), got = m.payload as ImageBitmap | ArrayBuffer;
-      if (got instanceof ImageBitmap) { // what a worker does with a picture it is sent: its pixels
-        const c = new OffscreenCanvas(got.width, got.height), x = c.getContext("2d")!;
-        x.drawImage(got, 0, 0);
-        x.getImageData(0, 0, got.width, got.height);
-        got.close();
-      }
-      const inMs = performance.now() - t0, t1 = performance.now();
-      let bitmap: ImageBitmap | undefined, buffer: ArrayBuffer | undefined;
-      if (m.back === "bitmap") bitmap = toBitmap(src && src.width === m.w && src.height === m.h ? src.data : new Uint8ClampedArray(m.w * m.h * 4), m.w, m.h);
-      else if (m.back === "buffer") buffer = (src && src.width === m.w && src.height === m.h ? src.data.slice() : new Uint8ClampedArray(m.w * m.h * 4)).buffer as ArrayBuffer;
-      send({ t: "echo", id: m.id, inMs, bitmap, buffer, outMs: performance.now() - t1 }, bitmap ? [bitmap] : buffer ? [buffer] : []);
+      try {
+        const t0 = performance.now(), got = m.payload as ImageBitmap | ArrayBuffer;
+        if (got instanceof ImageBitmap) { // what a worker does with a picture it is sent: its pixels
+          const c = new OffscreenCanvas(got.width, got.height), x = c.getContext("2d")!;
+          x.drawImage(got, 0, 0);
+          x.getImageData(0, 0, got.width, got.height);
+          got.close();
+        }
+        const inMs = performance.now() - t0, t1 = performance.now();
+        let bitmap: ImageBitmap | undefined, buffer: ArrayBuffer | undefined;
+        if (m.back === "bitmap") bitmap = toBitmap(src && src.width === m.w && src.height === m.h ? src.data : new Uint8ClampedArray(m.w * m.h * 4), m.w, m.h);
+        else if (m.back === "buffer") buffer = (src && src.width === m.w && src.height === m.h ? src.data.slice() : new Uint8ClampedArray(m.w * m.h * 4)).buffer as ArrayBuffer;
+        send({ t: "echo", id: m.id, inMs, bitmap, buffer, outMs: performance.now() - t1 }, bitmap ? [bitmap] : buffer ? [buffer] : []);
+      } catch (error) { send({ t: "echo", id: m.id, inMs: NaN, outMs: NaN, error: String(error).slice(0, 120) }); }
       return;
     }
   }

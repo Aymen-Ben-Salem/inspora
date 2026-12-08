@@ -543,19 +543,25 @@ export class Bench {
     for (const size of this.results.sizes) {
       const { w, h } = size;
       await this.source(w, h);
+      // a worker with no OffscreenCanvas 2D can neither read an ImageBitmap's pixels nor make one
+      const canvas = !!this.wfacts?.offscreen2d, skipped = (what: string) => this.results.transfers.push({ what: `${what} (skipped: no OffscreenCanvas 2D in a worker)`, w, h, pageMs: NaN, totalMs: NaN, workerMs: NaN });
       const run = async (what: string, payload: () => Promise<{ value: unknown; transfer: Transferable[] }>, back: "none" | "bitmap" | "buffer") => {
         const p = await payload(), t0 = now(), id = this.worker!.id();
         const answer = this.worker!.ask<Extract<FromWorker, { t: "echo" }>>({ t: "echo", id, payload: p.value, back, w, h }, p.transfer);
         const pageSend = now() - t0, m = await answer;
+        if (m.error) throw new Error(`${what}: ${m.error}`);
         let pageBack = 0;
         if (m.bitmap) pageBack = this.displayBitmap(m.bitmap);
         if (m.buffer) pageBack = this.displayPixels(new Uint8ClampedArray(m.buffer), w, h);
         this.results.transfers.push({ what, w, h, pageMs: pageSend + pageBack, totalMs: now() - t0, workerMs: m.inMs + m.outMs });
       };
-      await run("to the worker: an ImageBitmap (transferred), read to pixels there", async () => { const b = await createImageBitmap(new ImageData(this.src!.data.slice(), w, h)); return { value: b, transfer: [b] }; }, "none");
+      const bitmapIn = "to the worker: an ImageBitmap (transferred), read to pixels there", bitmapBack = "back: an ImageBitmap (transferred), shown with bitmaprenderer";
+      if (canvas) await run(bitmapIn, async () => { const b = await createImageBitmap(new ImageData(this.src!.data.slice(), w, h)); return { value: b, transfer: [b] }; }, "none");
+      else skipped(bitmapIn);
       await run("to the worker: pixels, copied", async () => ({ value: this.src!.data.buffer, transfer: [] }), "none");
       await run("to the worker: pixels, transferred", async () => { const c = this.src!.data.slice(); return { value: c.buffer, transfer: [c.buffer] }; }, "none");
-      await run("back: an ImageBitmap (transferred), shown with bitmaprenderer", async () => ({ value: null, transfer: [] }), "bitmap");
+      if (canvas) await run(bitmapBack, async () => ({ value: null, transfer: [] }), "bitmap");
+      else skipped(bitmapBack);
       await run("back: pixels (transferred), shown with putImageData", async () => ({ value: null, transfer: [] }), "buffer");
       if (this.gpu) {
         const t0 = now();

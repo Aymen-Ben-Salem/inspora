@@ -48,7 +48,7 @@ export type FromWorker =
   | { t: "gpu-done"; id: number; firstMs: number; batchedMs: number; issueMs: number; presentMs: number; readbackMs: number; bitmap?: ImageBitmap; error?: string }
   | { t: "blur-done"; id: number; ms: number; error?: string; sample?: ArrayBuffer }
   | { t: "memory-done"; id: number; ok: boolean; ms: number; error: string }
-  | { t: "echo"; id: number; inMs: number; bitmap?: ImageBitmap; buffer?: ArrayBuffer; outMs: number };
+  | { t: "echo"; id: number; inMs: number; bitmap?: ImageBitmap; buffer?: ArrayBuffer; outMs: number; error?: string };
 
 /** A band of rows for a helper: the effect's prepared data, cut to what the band reads. */
 export type ToBand = {

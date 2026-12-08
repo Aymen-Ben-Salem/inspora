@@ -73,6 +73,9 @@ export function presetName(id: PresetId | null, works: Works): string | null {
   return works[preset.post]?.title ?? null;
 }
 
+/** A layer's name, as Adjust lists it: the work its preset is after, else its effect. */
+export const layerName = (layer: Layer, works: Works) => presetName(layer.preset, works) ?? effectById(layer.effect)?.name ?? layer.effect;
+
 // ---------- saved designs (the mockup keeps them in this browser; the real tool, in the account) ----------
 
 export type SavedDesign = { key: string; name: string; design: Design };
@@ -143,10 +146,10 @@ export function designKey(design: Design) {
   return JSON.stringify([design.frame, design.layers.map((l) => [l.effect, l.values, l.tone, l.blend, l.opacity, l.mask, l.hidden]), design.texts.map((t) => ({ ...t, id: 0 }))]);
 }
 
-/** A saved design is named after its preset while it is one, else after its top effect: "Halftone", "Halftone 2". */
+/** A saved design is named after its top layer (its preset's work, else its effect): "Halftone", "Halftone 2". */
 export function savedName(design: Design, saved: readonly SavedDesign[], works: Works) {
   const top = design.layers.at(-1);
-  const base = presetName(design.origin.preset, works) ?? (top ? (effectById(top.effect)?.name ?? "Design") : "No effect");
+  const base = top ? layerName(top, works) : "No effect";
   const taken = new Set(saved.map((s) => s.name));
   if (!taken.has(base)) return base;
   let n = 2;
@@ -188,7 +191,7 @@ export function PresetViewer({ items, at, onAt, onUse, onClose, api, backRef }: 
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose, step]);
   if (!item || !work) return null;
-  const inUse = api.design.origin.preset === item.id;
+  const inUse = api.design.layers.some((l) => l.preset === item.id);
   return (
     <div className={`${styles.original} ${fx.viewer}`} role="dialog" aria-label={`${work.title} by ${work.creator.name}`}>
       <div className={fx.viewerMedia}>
@@ -212,7 +215,8 @@ export function PresetViewer({ items, at, onAt, onUse, onClose, api, backRef }: 
         ) : null}
         <span><b>{work.title}</b> by {work.creator.name}<small>{at + 1} of {items.length}</small></span>
         <Link href={workHref(work.post) as Route} target="_blank">View on Inspora</Link>
-        <button type="button" className={`${styles.creditButton} ${fx.useButton}`} aria-pressed={inUse} onClick={() => onUse(item.id)}>{inUse ? "In use" : "Use this preset"}</button>
+        {/* as a preset's tile: in the design, a click takes it out */}
+        <button type="button" className={`${styles.creditButton} ${fx.useButton}`} aria-pressed={inUse} data-tip={inUse ? "In your design · click to remove" : undefined} data-tip-side="top-end" onClick={() => onUse(item.id)}>{inUse ? "In use" : "Use this preset"}</button>
         <button ref={backRef} type="button" className={styles.creditButton} onClick={onClose}>Back to yours</button>
       </div>
     </div>

@@ -49,15 +49,15 @@ import {
   type Frame,
   type Framing,
   type Layer,
+  type LayerSource,
   type Mask,
   type PictureRef,
   CENTRED,
   FRAMES,
   MAX_LAYERS,
   SPLITS,
-  addLayer,
+  addPreset,
   addText,
-  applyPreset,
   clampFraming,
   frameName,
   frameRatio,
@@ -66,12 +66,14 @@ import {
   presetLayer,
   removeText,
   splitParts,
+  swapPreset,
+  toggleSource,
   updateLayer,
   updateText,
 } from "@/features/tools/effects/design";
 import { type HistoryAction, canRedo, canUndo, historyReducer, startHistory } from "@/features/tools/effects/history";
 import { OPENING_IMAGE, libraryUrl } from "@/features/tools/effects/library";
-import { type PresetId, presetById } from "@/features/tools/effects/presets";
+import { presetById } from "@/features/tools/effects/presets";
 import { readDesign } from "@/features/tools/effects/stored";
 import { effectById } from "@/features/tools/effects/table";
 import { Option, OptionGroup, OWN_DISABLED_STATE, Picker, usePhone, useWide } from "../picker";
@@ -83,7 +85,7 @@ import type { EditorApi } from "./editor-api";
 import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportKinds, ExportMore, ExportOptions, codeText, exportSummary, imageFormat, promptText } from "./export-panel";
 import { ImagePanel, LibrarySheet, MAX_OWN, ViewAllFoot } from "./image-panel";
 import { type OwnImage, Tile, loadImage, pictureSource, usePicture } from "./pictures";
-import { PresetViewer, type SavedDesign, designKey, presetItems, savedName, useSavedDesigns } from "./presets-panel";
+import { PresetViewer, type SavedDesign, designKey, layerName, presetItems, presetName, savedName, useSavedDesigns } from "./presets-panel";
 import { pictureColours } from "./render";
 import { type SidebarView, useSidebar } from "./sidebar";
 import { Stage, type StageTool } from "./stage";
@@ -105,11 +107,11 @@ const SECTIONS: { id: Section; label: string; icon: LucideIcon }[] = [
   { id: "export", label: "Export", icon: Download },
 ];
 const MAX_LAYERS_SAID = `Up to ${MAX_LAYERS} layers.`;
-/** How long a layer just added from the effects keeps its ring in Adjust. */
+/** How long a layer just added from the sidebar keeps its ring in Adjust. */
 const FRESH_MS = 3000;
 
-/** A design being tried by hovering over a choice; clicking keeps it. */
-type Trial = { name: string; design: Design };
+/** A design being tried by hovering over a choice; clicking keeps it. `without`: the choice is in, and comes out. */
+type Trial = { name: string; design: Design; without?: boolean };
 /** A short message at the foot of the screen, sometimes with Undo. */
 type Toast = { text: string; undo?: () => void };
 const toastMs = (toast: Toast) => Math.max(toast.undo ? 5000 : 2600, 1800 + 55 * toast.text.length);
@@ -202,14 +204,18 @@ function moveRadio(event: ReactKeyboardEvent<HTMLElement>) {
 // ---------- credits ----------
 type Credit = { kind: "After" | "Started from" | "Colours from"; post: string; text: string };
 const sameLook = (a: Layer, b: Layer) => a.effect === b.effect && JSON.stringify(a.values) === JSON.stringify(b.values) && JSON.stringify(a.tone) === JSON.stringify(b.tone);
-/** The works a design credits: the preset it is after (or started from) and the palette it took. */
+/**
+ * The works a design credits: each preset a layer came from, top layer first (After while the layer keeps the
+ * preset's look, else Started from), and the palette it took.
+ */
 function creditsOf(design: Design, works: Works): Credit[] {
   const credits: Credit[] = [];
-  const preset = presetById(design.origin.preset);
-  if (preset?.kind === "work" && works[preset.post] && design.layers.some((l) => l.effect === preset.effect)) {
+  for (const layer of [...design.layers].reverse()) {
+    const preset = presetById(layer.preset);
+    if (preset?.kind !== "work" || !works[preset.post] || credits.some((c) => c.post === preset.post)) continue;
     const work = works[preset.post];
-    const exact = design.layers.length === 1 && sameLook(design.layers[0], presetLayer(preset));
-    credits.push({ kind: exact ? "After" : "Started from", post: preset.post, text: `${exact ? "After" : "Started from"} ${work.title} by ${work.creator.name}` });
+    const kind = sameLook(layer, presetLayer(preset)) ? "After" : "Started from";
+    credits.push({ kind, post: preset.post, text: `${kind} ${work.title} by ${work.creator.name}` });
   }
   const palette = design.origin.palette;
   if (palette && works[palette]) credits.push({ kind: "Colours from", post: palette, text: `Colours from ${works[palette].title} by ${works[palette].creator.name}` });
@@ -305,11 +311,11 @@ export function EffectsEditor({ works, media }: Props) {
   const tilePicture = usePicture(design.picture, media, own, "tile");
 
   // ---- trying, editing, history ----
-  const tryOn = useCallback((name: string, next: Design) => {
+  const tryOn = useCallback((name: string, next: Design, without?: boolean) => {
     clearTimeout(trialTimer.current);
     trialTimer.current = setTimeout(() => {
       trying.current = true;
-      setTrial({ name, design: next });
+      setTrial({ name, design: next, without });
     }, trying.current ? 0 : TRY_AFTER_MS);
   }, []);
   const endTrial = useCallback(() => {
@@ -405,11 +411,6 @@ export function EffectsEditor({ works, media }: Props) {
 
   // ---- presets ----
   const presets = useMemo(() => presetItems(works), [works]);
-  const choosePreset = useCallback((id: PresetId) => {
-    set(applyPreset(latest.current, id));
-    setPickedId(null);
-    setViewer(null);
-  }, [set]);
   const after = credits.find((c) => c.kind === "After" || c.kind === "Started from");
   const afterIndex = after ? presets.findIndex((p) => p.post === after.post) : -1;
   const afterWork = after ? works[after.post] : undefined;
@@ -424,13 +425,25 @@ export function EffectsEditor({ works, media }: Props) {
     setViewer(null);
     requestAnimationFrame(() => (originalButton.current ?? stageRef.current)?.focus());
   }, []);
-  // While nothing has the focus, ← and → step through the presets as listed, round the ends.
+  // While nothing has the focus, ← and → step the top preset in the design through the presets as listed, round the
+  // ends, past those already in; its other layers stay. With no preset in, the first (or the last) goes on top.
   const stepPreset = (forward: boolean) => {
-    if (!presets.length) return;
-    const at = presets.findIndex((p) => p.id === latest.current.origin.preset);
-    const next = presets[at < 0 ? (forward ? 0 : presets.length - 1) : (at + (forward ? 1 : -1) + presets.length) % presets.length];
-    choosePreset(next.id);
-    requestAnimationFrame(() => document.getElementById("sidebar-view-presets-panel")?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }));
+    const now = latest.current;
+    const top = [...now.layers].reverse().find((l) => presets.some((p) => p.id === l.preset));
+    const at = top ? presets.findIndex((p) => p.id === top.preset) : forward ? -1 : presets.length;
+    const n = presets.length;
+    const order = Array.from({ length: n }, (_, i) => presets[(((at + (forward ? i + 1 : -(i + 1))) % n) + n) % n]);
+    const next = order.find((p) => !now.layers.some((l) => l.preset === p.id));
+    if (!next) return;
+    if (top) set(updateLayer(now, top.id, (l) => swapPreset(l, next.id)));
+    else {
+      const { design: added, layer: fresh } = addPreset(now, next.id);
+      if (!fresh) return say(MAX_LAYERS_SAID);
+      set(added);
+      setPickedId(fresh.id);
+    }
+    const index = presets.indexOf(next);
+    requestAnimationFrame(() => document.querySelectorAll("#sidebar-view-presets-panel [role=option]")[index]?.scrollIntoView({ block: "nearest" }));
   };
 
   // ---- saving ----
@@ -494,39 +507,56 @@ export function EffectsEditor({ works, media }: Props) {
     requestAnimationFrame(() => searchRef.current?.focus());
   };
 
-  // ---- effects: a click in the sidebar adds the effect as a new layer on top, and Adjust shows it ----
+  // ---- the sidebar's effects and presets: a click adds one as a new layer on top, and Adjust shows it; a click on
+  // one already in takes it out ----
   const remember = (id: string) => RECENT.write([id, ...RECENT.read().filter((x) => x !== id)]);
   const toggleFavourite = useCallback((id: string) => {
     const list = FAVOURITES.read();
     FAVOURITES.write(list.includes(id) ? list.filter((x) => x !== id) : [id, ...list]);
   }, []);
-  const tryEffect = (id: string) => {
+  const sourceName = (source: LayerSource) => ("preset" in source ? (presetName(source.preset, works) ?? "the preset") : (effectById(source.effect)?.name ?? source.effect));
+  const trySource = (source: LayerSource) => {
     // with four layers there's no room for another, so there's nothing to try
-    const { design: next, layer: added } = addLayer(latest.current, id);
-    if (added) tryOn(effectById(id)?.name ?? id, next);
+    const { design: next, added, removed } = toggleSource(latest.current, source);
+    if (added || removed.length) tryOn(sourceName(source), next, removed.length > 0);
   };
-  const pickEffect = (id: string) => {
-    const { design: next, layer: added } = addLayer(latest.current, id);
-    if (!added) return say(MAX_LAYERS_SAID);
+  const pickSource = (source: LayerSource): "added" | "removed" | "full" => {
+    const before = latest.current;
+    const { design: next, added, removed } = toggleSource(before, source);
+    if (removed.length) {
+      // the other layers stay, and so does the panel showing; the layer picked comes back with an undo
+      const picked = layer?.id ?? null;
+      set(next);
+      say(`Removed ${sourceName(source)}`, () => {
+        set(before);
+        setPickedId(picked);
+      });
+      return "removed";
+    }
+    if (!added) {
+      say(MAX_LAYERS_SAID);
+      return "full";
+    }
     set(next);
     setPickedId(added.id);
     setFresh(added.id);
-    remember(id);
+    if ("effect" in source) remember(source.effect);
     // the new layer is the list's first row: an Adjust already open goes back up to it
     if (section === "adjust") panelScroll.current?.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     openSection("adjust");
-    // below 1200px the effects were the tab just left: the focus goes on to the new layer rather than being lost
+    // below 1200px the sidebar was the tab just left: the focus goes on to the new layer rather than being lost
     requestAnimationFrame(() => {
       if (document.activeElement === document.body) panelScroll.current?.querySelector<HTMLElement>(`[data-layer="${added.id}"] button`)?.focus({ preventScroll: true });
     });
+    return "added";
   };
   useEffect(() => {
     if (!fresh) return;
     const t = setTimeout(() => setFresh(null), FRESH_MS);
     return () => clearTimeout(t);
   }, [fresh]);
-  const freshEffect = fresh ? design.layers.find((l) => l.id === fresh)?.effect : undefined;
-  const freshName = freshEffect ? (effectById(freshEffect)?.name ?? freshEffect) : null;
+  const freshLayer = fresh ? design.layers.find((l) => l.id === fresh) : undefined;
+  const freshName = freshLayer ? layerName(freshLayer, works) : null;
 
   // ---- text ----
   const addTextBlock = useCallback(() => {
@@ -778,15 +808,14 @@ export function EffectsEditor({ works, media }: Props) {
     favouriteIds,
     recent,
     onFavourite: toggleFavourite,
-    onTryEffect: tryEffect,
-    onPickEffect: pickEffect,
+    onTry: trySource,
+    onPick: pickSource,
     saved,
     savedMatch,
     savedPicture,
     onSave: saveDesign,
     onRemoveSaved: removeSaved,
     onLoadSaved: loadSaved,
-    onChoosePreset: choosePreset,
     onViewPreset: (id) => openViewer(Math.max(0, presets.findIndex((p) => p.id === id))),
     searchRef,
   });
@@ -1017,12 +1046,15 @@ export function EffectsEditor({ works, media }: Props) {
           />
           {dropping ? <p className={styles.dropHint} aria-hidden="true">Drop an image to use it</p> : null}
           {trial && !fullscreen ? (
-            <p className={styles.trying} aria-hidden="true">Trying <b>{trial.name}</b><span>Click to keep it</span></p>
+            <p className={styles.trying} aria-hidden="true">
+              {trial.without ? <>Without <b>{trial.name}</b><span>Click to remove it</span></> : <>Trying <b>{trial.name}</b><span>Click to keep it</span></>}
+            </p>
           ) : comparing ? (
             <p className={styles.trying} aria-hidden="true"><b>Your picture</b><span>Let go to see the design</span></p>
           ) : null}
           {viewer !== null ? (
-            <PresetViewer items={presets} at={viewer} onAt={setViewer} onUse={(id) => { choosePreset(id); closeViewer(); }} onClose={closeViewer} api={api} backRef={backButton} />
+            // Use this preset puts it in, In use takes it out, and the stage shows the design; with no room it stays
+            <PresetViewer items={presets} at={viewer} onAt={setViewer} onUse={(id) => pickSource({ preset: id }) !== "full" && closeViewer()} onClose={closeViewer} api={api} backRef={backButton} />
           ) : phone || (afterWork && afterIndex >= 0) || !centred ? (
             <div className={styles.stageControls} role="group" aria-label="Picture">
               {afterWork && afterIndex >= 0 ? (
@@ -1148,7 +1180,7 @@ export function EffectsEditor({ works, media }: Props) {
       <p className={styles.srOnly} role="status">{toastShown ? toast?.text : ""}</p>
       {/* the ring on a layer just added, for screen readers */}
       <p className={styles.srOnly} role="status">{freshName ? `Added ${freshName} on top` : ""}</p>
-      <div ref={toastRef} className={styles.toast} data-show={toastShown || undefined} inert={!toastShown}>
+      <div ref={toastRef} className={styles.toast} data-show={toastShown || undefined} data-over-viewer={viewer !== null || undefined} inert={!toastShown}>
         <span aria-hidden="true">{toast?.text}</span>
         {toast?.undo ? <button type="button" onClick={toast.undo}>Undo</button> : null}
       </div>

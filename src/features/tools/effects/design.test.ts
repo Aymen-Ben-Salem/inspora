@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   type Design,
   addLayer,
+  addPreset,
   addText,
-  applyPreset,
+  cameFrom,
   clampFraming,
   clampText,
   DEFAULT_MASK,
@@ -17,9 +18,13 @@ import {
   moveLayer,
   newLayer,
   paintMask,
+  presetLayer,
+  resetLayer,
   setValue,
   SPLIT_GAP,
   swapEffect,
+  swapPreset,
+  toggleSource,
 } from "./design";
 import { canRedo, canUndo, historyReducer, startHistory } from "./history";
 import { readDesign } from "./stored";
@@ -69,6 +74,10 @@ describe("a design's layers", () => {
   it("keeps blend, opacity and mask when the effect changes", () => {
     const layer = { ...newLayer("halftone"), blend: "multiply" as const, opacity: 0.5 };
     expect(swapEffect(layer, "pixel")).toMatchObject({ id: layer.id, effect: "pixel", blend: "multiply", opacity: 0.5 });
+    // a preset's credit stays with its effect: a reset keeps it, another effect drops it
+    const fromPreset = presetLayer(WORK_PRESETS[0]);
+    expect(resetLayer(fromPreset).preset).toBe(WORK_PRESETS[0].post);
+    expect(swapEffect(fromPreset, "pixel").preset).toBeNull();
   });
 
   it("paints a mask in 64 × 64 cells of 16 levels", () => {
@@ -101,16 +110,63 @@ describe("presets", () => {
     }
   });
 
-  it("puts one layer of the preset's look on the picture you have", () => {
+  it("go on top of the layers there, each layer crediting its work", () => {
     const design = initialDesign();
     const preset = WORK_PRESETS[0];
-    const next = applyPreset(design, preset.post);
+    const { design: next, layer } = addPreset(design, preset.post);
     expect(next.picture).toBe(design.picture);
-    expect(next.layers).toHaveLength(1);
-    expect(next.layers[0]).toMatchObject({ effect: preset.effect, values: preset.values });
-    expect(next.origin.preset).toBe(preset.post);
+    expect(next.layers.slice(0, -1)).toEqual(design.layers);
+    expect(next.layers.at(-1)).toBe(layer);
+    expect(layer).toMatchObject({ effect: preset.effect, preset: preset.post, values: preset.values });
+    // a house preset is its effect at its defaults: its layer is the effect's own, and it isn't added as a preset
+    expect(presetLayer({ effect: "ascii" }).preset).toBeNull();
+    expect(addPreset(design, "house:ascii").layer).toBeNull();
     expect(presetById("house:ascii")).toEqual({ kind: "house", effect: "ascii" });
     expect(presetById("house:nope")).toBeNull();
+  });
+});
+
+describe("the sidebar's tiles", () => {
+  it("add an effect or a preset on top, and take it out with a second click", () => {
+    const start = initialDesign();
+    const preset = WORK_PRESETS[0];
+    const riso = toggleSource(start, { effect: "riso" });
+    expect(riso.added?.effect).toBe("riso");
+    expect(riso.removed).toEqual([]);
+    const both = toggleSource(riso.design, { preset: preset.post });
+    expect(both.design.layers.map((l) => [l.effect, l.preset])).toEqual([["halftone", null], ["riso", null], [preset.effect, preset.post]]);
+    const out = toggleSource(both.design, { effect: "riso" });
+    expect(out.added).toBeNull();
+    expect(out.removed).toEqual([riso.added]);
+    expect(out.design.layers.map((l) => l.effect)).toEqual(["halftone", preset.effect]);
+    expect(toggleSource(out.design, { preset: preset.post }).design.layers).toEqual(start.layers);
+  });
+
+  it("count a preset's layer as the preset's, not its effect's", () => {
+    const preset = WORK_PRESETS.find((p) => p.effect === "halftone")!;
+    // the opening Halftone, and the preset's halftone over it
+    const design = addPreset(initialDesign(), preset.post).design;
+    expect(cameFrom(design.layers[1], { preset: preset.post })).toBe(true);
+    expect(cameFrom(design.layers[1], { effect: "halftone" })).toBe(false);
+    const out = toggleSource(design, { effect: "halftone" });
+    expect(out.removed.map((l) => l.preset)).toEqual([null]);
+    expect(out.design.layers.map((l) => l.preset)).toEqual([preset.post]);
+  });
+
+  it("add nothing to a full stack, and still take one out", () => {
+    let design: Design = { ...initialDesign(), layers: [] };
+    for (const effect of ["halftone", "dither", "reeded", "film"]) design = addLayer(design, effect).design;
+    const full = toggleSource(design, { effect: "pixel" });
+    expect(full).toEqual({ design, added: null, removed: [] });
+    expect(toggleSource(design, { preset: WORK_PRESETS[0].post }).added).toBeNull();
+    expect(toggleSource(design, { effect: "film" }).design.layers.map((l) => l.effect)).toEqual(["halftone", "dither", "reeded"]);
+  });
+
+  it("step a preset's layer to another preset, keeping its place, blend, opacity and mask", () => {
+    const [a, b] = WORK_PRESETS;
+    const layer = { ...presetLayer(a), blend: "multiply" as const, opacity: 0.5 };
+    expect(swapPreset(layer, b.post)).toMatchObject({ id: layer.id, effect: b.effect, preset: b.post, values: b.values, blend: "multiply", opacity: 0.5 });
+    expect(swapPreset(layer, "house:ascii")).toBe(layer);
   });
 });
 
@@ -171,8 +227,14 @@ describe("undo and redo", () => {
 
 describe("a design kept in this browser", () => {
   it("reads back what it wrote", () => {
-    const design = applyPreset(addText(initialDesign()).design, WORK_PRESETS[3].post);
+    const design = addPreset(addText(initialDesign()).design, WORK_PRESETS[3].post).design;
     expect(readDesign(JSON.parse(JSON.stringify(design)))).toEqual(design);
+  });
+
+  it("gives a design from before round 4 its preset on the first layer of the preset's effect", () => {
+    const preset = WORK_PRESETS[0];
+    const read = readDesign({ picture: { kind: "library", id: "owl" }, layers: [{ effect: "riso" }, { effect: preset.effect }, { effect: preset.effect }], texts: [], origin: { preset: preset.post, palette: null } })!;
+    expect(read.layers.map((l) => l.preset)).toEqual([null, preset.post, null]);
   });
 
   it("drops or bounds anything that isn't a design", () => {
@@ -183,19 +245,21 @@ describe("a design kept in this browser", () => {
       picture: { kind: "library", id: "owl" },
       frame: "<script>",
       framing: { x: 9, y: "a", zoom: 99 },
-      layers: [{ effect: "halftone", values: { detail: 1e9, shape: "star", ink: "red", __proto__: 1 }, blend: "nope", opacity: 7, mask: { kind: "paint", paint: "zz" } }, { effect: "lcd" }, ...Array(9).fill({ effect: "pixel" })],
+      // a preset that doesn't exist, and one made with another effect, are dropped
+      layers: [{ effect: "halftone", preset: "nope", values: { detail: 1e9, shape: "star", ink: "red", __proto__: 1 }, blend: "nope", opacity: 7, mask: { kind: "paint", paint: "zz" } }, { effect: "lcd" }, { effect: "pixel", preset: WORK_PRESETS[0].post }, ...Array(9).fill({ effect: "pixel" })],
       texts: [{ text: "<b>hi</b>".repeat(40), font: "nope", colour: "javascript:" }],
       origin: { preset: "house:nope", palette: "x y" },
     })!;
     expect(read.frame).toBe("fill");
     expect(read.framing).toEqual({ x: 0.375, y: 0, zoom: 4 });
     expect(read.layers).toHaveLength(3);
+    expect(read.layers.map((l) => l.preset)).toEqual([null, null, null]);
     expect(read.layers[0]).toMatchObject({ effect: "halftone", blend: "source-over", opacity: 1, mask: { kind: "paint", paint: EMPTY_PAINT } });
     const halftone = effectById("halftone")!.settings;
     expect(read.layers[0].values.detail).toBe(halftone.find((s) => s.key === "detail")!.type === "number" ? (halftone.find((s) => s.key === "detail") as { max: number }).max : 0);
     expect(read.layers[0].values.ink).toBe(defaultValues(effectById("halftone")!).ink);
     expect(read.texts[0]).toMatchObject({ font: "grotesk", colour: "#ffffff" });
     expect(read.texts[0].text).toHaveLength(200);
-    expect(read.origin).toEqual({ preset: null, palette: null });
+    expect(read.origin).toEqual({ palette: null });
   });
 });

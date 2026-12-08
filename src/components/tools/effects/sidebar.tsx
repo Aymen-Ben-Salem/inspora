@@ -1,8 +1,8 @@
 "use client";
 
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useCallback, useId, useMemo, useState } from "react";
-import { Bookmark, Maximize2, Pencil, Star, X } from "lucide-react";
-import { type Design, type Layer, applyPreset, newLayer } from "@/features/tools/effects/design";
+import { Bookmark, Check, Maximize2, Minus, Pencil, Star, X } from "lucide-react";
+import { type Design, type Layer, type LayerSource, newLayer } from "@/features/tools/effects/design";
 import { effectPicture, libraryUrl } from "@/features/tools/effects/library";
 import { EFFECT_CATEGORIES, EFFECTS, type EffectCategory, type EffectEntry, effectById } from "@/features/tools/effects/table";
 import { Option, OptionGroup, Switcher } from "../picker";
@@ -16,9 +16,9 @@ import fx from "./effects.module.css";
 // The sidebar, titled Effects: on a computer from 1200px it sits left of the picture, and below that it is the rail's
 // Effects tab. A switch picks what it lists:
 // - Effects: the 80 effects, two a row, each drawn on a picture of its own. Picking one adds it as a new layer on
-//   top, and the rail's Adjust tab shows it. Hovering tries it on the stage.
-//   The search brings out filters by category and Favourites.
-// - Presets: the looks after works on Inspora, each on its own picture.
+//   top, and the rail's Adjust tab shows it; it then shows as chosen, and picking it again takes it out. Hovering
+//   tries what a pick would do on the stage. The search brings out filters by category and Favourites.
+// - Presets: the looks after works on Inspora, each on its own picture. They go in and come out as the effects do.
 // - Saved: your saved designs.
 
 export type SidebarView = "effects" | "presets" | "saved";
@@ -49,10 +49,22 @@ function tileLayers(effect: string): Layer[] {
   return layers;
 }
 
+/** The mark of a tile in the design: a check, which turns to a minus under the mouse, since a click takes it out. */
+function InDesign() {
+  return (
+    <span className={fx.inDesign} aria-hidden="true">
+      <Check size={12} strokeWidth={2.75} />
+      <Minus size={12} strokeWidth={2.75} />
+    </span>
+  );
+}
+
 type GridProps = {
   effects: readonly EffectEntry[];
   /** What a search keeps: the rest stay mounted but hidden, so their tiles aren't drawn again. */
   shown: ReadonlySet<string> | null;
+  /** The effects with a layer of their own in the design. */
+  chosen: ReadonlySet<string>;
   media: string;
   favourites: ReadonlySet<string>;
   onFavourite: (id: string) => void;
@@ -61,9 +73,9 @@ type GridProps = {
   labelledBy: string;
 };
 
-/** A group's effects as tiles: arrow keys move, Enter adds the effect, F marks a favourite. None shows as chosen:
- *  picking one adds a layer. */
-function EffectGrid({ effects, shown, media, favourites, onFavourite, onTry, onPick, labelledBy }: GridProps) {
+/** A group's effects as tiles: arrow keys move, Enter adds the effect or takes it out, F marks a favourite. Those in
+ *  the design show as chosen. */
+function EffectGrid({ effects, shown, chosen, media, favourites, onFavourite, onTry, onPick, labelledBy }: GridProps) {
   const [focus, setFocus] = useState<string | null>(null);
   const visible = shown ? effects.filter((e) => shown.has(e.id)) : effects;
   const stop = (visible.find((e) => e.id === focus) ?? visible[0])?.id;
@@ -86,16 +98,17 @@ function EffectGrid({ effects, shown, media, favourites, onFavourite, onTry, onP
     }
   };
   return (
-    <div role="listbox" aria-labelledby={labelledBy} aria-orientation="horizontal" className={styles.optionGrid} onKeyDown={onKeyDown}>
+    <div role="listbox" aria-labelledby={labelledBy} aria-multiselectable="true" aria-orientation="horizontal" className={styles.optionGrid} onKeyDown={onKeyDown}>
       {effects.map((effect) => {
         const favourite = favourites.has(effect.id);
         const picture = effectPicture(effect.id);
+        const on = chosen.has(effect.id);
         return (
           <div
             key={effect.id}
             role="option"
             data-effect={effect.id}
-            aria-selected={false}
+            aria-selected={on}
             aria-label={`${effect.name}${favourite ? ", favourite" : ""}: ${effect.description}`}
             hidden={shown ? !shown.has(effect.id) : undefined}
             tabIndex={effect.id === stop ? 0 : -1}
@@ -106,6 +119,7 @@ function EffectGrid({ effects, shown, media, favourites, onFavourite, onTry, onP
           >
             <span className={fx.effectThumb}>
               <Tile src={picture ? libraryUrl(media, picture, "tile") : undefined} layers={tileLayers(effect.id)} className={styles.tileThumb} width={160} height={112} />
+              {on ? <InDesign /> : null}
               <span
                 className={fx.star}
                 data-on={favourite || undefined}
@@ -135,8 +149,9 @@ type Props = {
   favouriteIds: readonly string[];
   recent: readonly string[];
   onFavourite: (id: string) => void;
-  onTryEffect: (id: string) => void;
-  onPickEffect: (id: string) => void;
+  /** Hovering an effect's or a preset's tile, and picking it: in, or out when the design has it. */
+  onTry: (source: LayerSource) => void;
+  onPick: (source: LayerSource) => void;
   saved: ReturnType<typeof useSavedDesigns>;
   savedMatch: SavedDesign | undefined;
   /** The tile picture of a saved design: its own picture while this device has it. */
@@ -144,14 +159,13 @@ type Props = {
   onSave: () => void;
   onRemoveSaved: (item: SavedDesign) => void;
   onLoadSaved: (item: SavedDesign) => void;
-  onChoosePreset: (id: string) => void;
   onViewPreset: (id: string) => void;
   searchRef: RefObject<HTMLInputElement | null>;
 };
 
 /** The sidebar's switch, search and filters (`top`, kept in view), and its three views (`body`, all kept mounted). */
 export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
-  const { api, media, view, onView, favouriteIds, recent, onFavourite, onTryEffect, onPickEffect, saved, savedMatch, savedPicture, onSave, onRemoveSaved, onLoadSaved, onChoosePreset, onViewPreset, searchRef } = props;
+  const { api, media, view, onView, favouriteIds, recent, onFavourite, onTry, onPick, saved, savedMatch, savedPicture, onSave, onRemoveSaved, onLoadSaved, onViewPreset, searchRef } = props;
   const id = useId();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -165,6 +179,9 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
   const { works, design, tryOn, leaveTrial } = api;
   const presets = useMemo(() => presetItems(works), [works]);
   const favourites = useMemo(() => new Set(favouriteIds), [favouriteIds]);
+  // What the design holds, by tile: the effects with layers of their own, and the presets
+  const chosenEffects = useMemo(() => new Set(design.layers.flatMap((l) => (l.preset === null ? [l.effect] : []))), [design.layers]);
+  const chosenPresets = useMemo(() => new Set(design.layers.flatMap((l) => (l.preset === null ? [] : [l.preset]))), [design.layers]);
   const words = searchWords(query);
   const searching = words.length > 0;
 
@@ -187,8 +204,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
 
   // ---- presets and saved designs ----
   const presetsShown = searching ? presets.filter((p) => words.every((w) => p.find.includes(w))) : presets;
-  const chosen = design.origin.preset;
-  const presetStop = presetsShown.find((p) => p.id === chosen)?.id ?? presetsShown[0]?.id;
+  const presetStop = presetsShown.find((p) => chosenPresets.has(p.id))?.id ?? presetsShown[0]?.id;
   const savedShown = searching ? saved.items.filter((s) => words.every((w) => fold(s.name).includes(w))) : saved.items;
 
   const switchView = (next: SidebarView) => {
@@ -276,11 +292,12 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
               <EffectGrid
                 effects={group.effects}
                 shown={group.shown}
+                chosen={chosenEffects}
                 media={media}
                 favourites={favourites}
                 onFavourite={onFavourite}
-                onTry={onTryEffect}
-                onPick={onPickEffect}
+                onTry={(effect) => onTry({ effect })}
+                onPick={(effect) => onPick({ effect })}
                 labelledBy={`${id}-${group.key}`}
               />
             ) : (
@@ -292,19 +309,20 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
       </div>
 
       <div id="sidebar-view-presets-panel" role="tabpanel" aria-labelledby="sidebar-view-presets" className={styles.view} hidden={view !== "presets"}>
-        <OptionGroup label="After works on Inspora" hidden={!presetsShown.length} onPreviewEnd={leaveTrial}>
+        <OptionGroup label="After works on Inspora" multiple hidden={!presetsShown.length} onPreviewEnd={leaveTrial}>
           {presets.map((item) => (
             <Option
               key={item.id}
               label={`${item.title}, after ${item.by.name}`}
-              selected={chosen === item.id}
+              selected={chosenPresets.has(item.id)}
               focusable={item.id === presetStop}
               hidden={searching && !presetsShown.includes(item)}
-              onPreview={() => tryOn(item.title, applyPreset(api.design, item.id))}
-              onSelect={() => onChoosePreset(item.id)}
+              onPreview={() => onTry({ preset: item.id })}
+              onSelect={() => onPick({ preset: item.id })}
             >
               <span className={fx.presetThumb}>
                 <Tile src={libraryUrl(media, item.image, "tile")} layers={item.layers} className={styles.tileThumb} width={160} height={112} />
+                {chosenPresets.has(item.id) ? <InDesign /> : null}
                 {item.poster ? (
                   // the work it is after, shown while the tile is hovered
                   // eslint-disable-next-line @next/next/no-img-element

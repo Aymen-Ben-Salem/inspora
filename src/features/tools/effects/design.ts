@@ -66,6 +66,8 @@ export type Layer = {
   /** Stable while the layer lives: it keys the list and the undo steps. */
   id: string;
   effect: string;
+  /** The preset after a work it was made from, for its credit and the sidebar; null for an effect's own layer. */
+  preset: PresetId | null;
   values: LayerValues;
   tone: Tone;
   blend: Blend;
@@ -149,8 +151,8 @@ export type Design = {
   framing: Framing;
   layers: readonly Layer[];
   texts: readonly TextBlock[];
-  /** Where it came from, for its credits: a preset, and a palette taken from a work. */
-  origin: { preset: PresetId | null; palette: string | null };
+  /** Where its colours came from, for their credit: a palette taken from a work. Each layer names its own preset. */
+  origin: { palette: string | null };
 };
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -189,7 +191,7 @@ export const usesPictureColours = (effect: EffectEntry, values: LayerValues) => 
 /** A new layer of an effect, at its defaults, over everything. */
 export function newLayer(effectId: string): Layer {
   const effect = effectById(effectId) ?? EFFECTS[0];
-  return { id: newId("l"), effect: effect.id, values: defaultValues(effect), tone: { ...effect.tone }, blend: "source-over", opacity: 1, mask: DEFAULT_MASK, hidden: false };
+  return { id: newId("l"), effect: effect.id, preset: null, values: defaultValues(effect), tone: { ...effect.tone }, blend: "source-over", opacity: 1, mask: DEFAULT_MASK, hidden: false };
 }
 
 /**
@@ -209,27 +211,23 @@ export function setValue(layer: Layer, key: string, value: number | string): Lay
   return { ...layer, values };
 }
 
-/** The same layer on another effect: its blend, opacity, mask and visibility stay. */
+/** The same layer on another effect: its blend, opacity, mask and visibility stay (a preset's credit stays with its effect). */
 export function swapEffect(layer: Layer, effectId: string): Layer {
   const fresh = newLayer(effectId);
-  return { ...layer, effect: fresh.effect, values: fresh.values, tone: fresh.tone };
+  return { ...layer, effect: fresh.effect, preset: fresh.effect === layer.effect ? layer.preset : null, values: fresh.values, tone: fresh.tone };
 }
 
 /** The layer's effect back at its defaults (its blend, opacity and mask stay). */
 export const resetLayer = (layer: Layer) => swapEffect(layer, layer.effect);
 
-/** A layer made from a preset after a work: the effect's defaults, then the preset's values and tone over them. */
+/**
+ * A layer made from a preset: the effect's defaults; a preset after a work then brings its values and tone, and its
+ * credit. A house preset is its effect at its defaults, so its layer is the effect's own.
+ */
 export function presetLayer(preset: EffectPreset | { effect: string }): Layer {
   const layer = newLayer(preset.effect);
   if (!("values" in preset)) return layer;
-  return { ...layer, values: { ...layer.values, ...preset.values }, tone: { ...layer.tone, ...preset.tone } };
-}
-
-/** The design on a preset: one layer of its look, on the picture you have. */
-export function applyPreset(design: Design, id: PresetId): Design {
-  const preset = presetById(id);
-  if (!preset) return design;
-  return { ...design, layers: [presetLayer(preset)], origin: { ...design.origin, preset: id } };
+  return { ...layer, preset: preset.post, values: { ...layer.values, ...preset.values }, tone: { ...layer.tone, ...preset.tone } };
 }
 
 export const updateLayer = (design: Design, id: string, change: (layer: Layer) => Layer): Design => ({
@@ -245,6 +243,39 @@ export function addLayer(design: Design, effectId: string): { design: Design; la
 }
 
 export const removeLayer = (design: Design, id: string): Design => ({ ...design, layers: design.layers.filter((layer) => layer.id !== id) });
+
+/** What a tile in the sidebar puts in the design: an effect at its defaults, or a preset after a work. */
+export type LayerSource = { effect: string } | { preset: PresetId };
+
+/** Whether a layer came from a tile: an effect's own layer (a preset's on that effect is the preset's), or a preset's. */
+export const cameFrom = (layer: Layer, source: LayerSource) => ("preset" in source ? layer.preset === source.preset : layer.preset === null && layer.effect === source.effect);
+
+/** Adds a preset's layer on top; nothing when the stack is full or the id names no preset after a work. */
+export function addPreset(design: Design, id: PresetId): { design: Design; layer: Layer | null } {
+  const preset = presetById(id);
+  if (preset?.kind !== "work" || design.layers.length >= MAX_LAYERS) return { design, layer: null };
+  const layer = presetLayer(preset);
+  return { design: { ...design, layers: [...design.layers, layer] }, layer };
+}
+
+/**
+ * A click on a tile in the sidebar: it takes out the layers the tile put in, when the design has any; else it adds
+ * the tile's layer on top (nothing when the stack is full).
+ */
+export function toggleSource(design: Design, source: LayerSource): { design: Design; added: Layer | null; removed: readonly Layer[] } {
+  const removed = design.layers.filter((layer) => cameFrom(layer, source));
+  if (removed.length) return { design: { ...design, layers: design.layers.filter((layer) => !removed.includes(layer)) }, added: null, removed };
+  const { design: next, layer } = "preset" in source ? addPreset(design, source.preset) : addLayer(design, source.effect);
+  return { design: next, added: layer, removed };
+}
+
+/** Another preset's look on a layer, for stepping through the presets: its place, blend, opacity, mask and visibility stay. */
+export function swapPreset(layer: Layer, id: PresetId): Layer {
+  const preset = presetById(id);
+  if (preset?.kind !== "work") return layer;
+  const look = presetLayer(preset);
+  return { ...layer, effect: look.effect, preset: look.preset, values: look.values, tone: look.tone };
+}
 
 /** Moves a layer up (toward the top, +1) or down the stack; the list is bottom first. */
 export function moveLayer(design: Design, id: string, by: number): Design {
@@ -343,7 +374,7 @@ export function clampFraming(framing: Framing): Framing {
   return { zoom, x: clamp(framing.x, -room, room), y: clamp(framing.y, -room, room) };
 }
 
-/** The design a first visit opens on: the opening picture with its first house preset. */
+/** The design a first visit opens on: the opening picture with Halftone, one of the house presets. */
 export function initialDesign(): Design {
   const opening = libraryImage(OPENING_IMAGE)!;
   return {
@@ -353,7 +384,7 @@ export function initialDesign(): Design {
     // a fixed id: the server and the browser draw the same first page
     layers: [{ ...presetLayer({ effect: "halftone" }), id: "l-opening" }],
     texts: [],
-    origin: { preset: "house:halftone", palette: null },
+    origin: { palette: null },
   };
 }
 

@@ -59,9 +59,12 @@ function readLayer(value: unknown, index: number): Layer | null {
     vignette: num(t.vignette, 0, 1, effect.tone.vignette),
     invert: t.invert === true,
   };
+  // a preset after a work, on the effect it is made with
+  const preset = typeof value.preset === "string" ? presetById(value.preset) : null;
   return {
     id: typeof value.id === "string" && /^[a-z0-9-]{1,40}$/.test(value.id) ? value.id : `l${index}`,
     effect: effect.id,
+    preset: preset?.kind === "work" && preset.effect === effect.id ? preset.post : null,
     values,
     tone,
     blend: BLENDS.some((b) => b.id === value.blend) ? (value.blend as Layer["blend"]) : "source-over",
@@ -108,15 +111,19 @@ export function readDesign(value: unknown, ownImages: readonly string[] = []): D
   if (!ref) return null;
   const framing = isObject(value.framing) ? value.framing : {};
   const origin = isObject(value.origin) ? value.origin : {};
+  const layers = value.layers.slice(0, MAX_LAYERS).map(readLayer).filter((l): l is Layer => l !== null);
+  // Before mockup round 4 a design named one preset for all its layers: it goes to the first layer on its effect.
+  const old = typeof origin.preset === "string" ? presetById(origin.preset) : null;
+  if (old?.kind === "work" && !layers.some((l) => l.preset !== null)) {
+    const at = layers.findIndex((l) => l.effect === old.effect);
+    if (at >= 0) layers[at] = { ...layers[at], preset: old.post };
+  }
   return {
     picture: ref,
     frame: typeof value.frame === "string" && FRAME_IDS.includes(value.frame) ? (value.frame as Frame) : "fill",
     framing: clampFraming({ x: num(framing.x, -1, 1, 0), y: num(framing.y, -1, 1, 0), zoom: num(framing.zoom, 1, 4, CENTRED.zoom) }),
-    layers: value.layers.slice(0, MAX_LAYERS).map(readLayer).filter((l): l is Layer => l !== null),
+    layers,
     texts: value.texts.slice(0, MAX_TEXTS).map(readText).filter((t): t is TextBlock => t !== null),
-    origin: {
-      preset: typeof origin.preset === "string" && presetById(origin.preset) ? origin.preset : null,
-      palette: typeof origin.palette === "string" && /^[a-z0-9-]{1,120}$/.test(origin.palette) ? origin.palette : null,
-    },
+    origin: { palette: typeof origin.palette === "string" && /^[a-z0-9-]{1,120}$/.test(origin.palette) ? origin.palette : null },
   };
 }

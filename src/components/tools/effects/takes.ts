@@ -48,7 +48,7 @@ export function variations(design: Design, seed: number, count = 6): Design[] {
   const random = seeded(seed);
   if (!design.layers.length) {
     const effects = [...HOUSE_PRESETS].sort(() => random() - 0.5).slice(0, count);
-    return effects.map((effect) => ({ ...design, layers: [{ ...presetLayer({ effect }), id: `v${seed}-${effect}` }], origin: { ...design.origin, preset: houseId(effect) } }));
+    return effects.map((effect) => ({ ...design, layers: [{ ...presetLayer({ effect }), id: `v${seed}-${effect}` }] }));
   }
   return Array.from({ length: count }, (_, i) => ({
     ...design,
@@ -86,7 +86,8 @@ export function remix(design: Design, seed: number, presets: readonly PresetId[]
       mask: random() < 0.5 ? { ...DEFAULT_MASK, kind: "fade", fade: { ...DEFAULT_MASK.fade, angle: Math.round(random() * 8) * 45 } } : { ...DEFAULT_MASK, kind: "spot", spot: { ...DEFAULT_MASK.spot, x: 0.3 + random() * 0.4, y: 0.3 + random() * 0.4 } },
     });
   }
-  return { ...design, layers, origin: { preset: presetId, palette } };
+  // the preset's layer carries its credit (see presetLayer)
+  return { ...design, layers, origin: { palette } };
 }
 
 /** Every preset Remix may start from: Inspora's own and those after public works. */

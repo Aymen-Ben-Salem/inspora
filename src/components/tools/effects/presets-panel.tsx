@@ -17,11 +17,15 @@ import { Tile } from "./pictures";
 import fx from "./effects.module.css";
 
 // The presets after works on Inspora, each shown on a picture of its own; your saved designs; and the viewer that
-// shows a work beside your picture in its preset. The sidebar (sidebar.tsx) lists them.
+// shows a work beside your picture in its preset. The sidebar (sidebar.tsx) lists them. A preset is one of the
+// effects with the settings that give a work's look, so it goes by its effect's name; the work is its credit.
 
 export type PresetItem = {
   id: PresetId;
+  /** Its effect's name. */
   title: string;
+  /** The title of the work it is after. */
+  after: string;
   /** The work's creator. */
   by: { name: string; username: string; avatar: string | null };
   post: string;
@@ -34,6 +38,9 @@ export type PresetItem = {
 
 export const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 export const searchWords = (query: string) => fold(query).split(/\s+/).filter(Boolean);
+
+/** A layer's name, as Adjust lists it: its effect's, for a preset's layer too (the stage credits the work). */
+export const layerName = (layer: { effect: string }) => effectById(layer.effect)?.name ?? layer.effect;
 
 // One layer per preset for its tiles, made once: a new layer id would draw the tile again.
 const presetTiles = new Map<string, Layer[]>();
@@ -51,30 +58,20 @@ function tileOf(id: PresetId): Layer[] {
 export function presetItems(works: Works): PresetItem[] {
   return WORK_PRESETS.filter((p) => works[p.post]).map((p) => {
     const work = works[p.post];
-    const effect = effectById(p.effect)?.name ?? p.effect;
+    const effect = layerName(p);
     return {
       id: p.post,
-      title: work.title,
+      title: effect,
+      after: work.title,
       by: { name: work.creator.name, username: work.creator.username, avatar: work.avatar },
       post: p.post,
       poster: work.media?.poster ?? (work.media?.type === "image" ? work.media.src : null),
       image: p.image,
-      find: fold(`${work.title} ${work.creator.name} ${work.creator.username} ${effect}`),
+      find: fold(`${effect} ${work.title} ${work.creator.name} ${work.creator.username}`),
       layers: tileOf(p.post),
     };
   });
 }
-
-/** A preset's name as credited: Inspora's own, or "<title> by <creator>". */
-export function presetName(id: PresetId | null, works: Works): string | null {
-  const preset = presetById(id);
-  if (!preset) return null;
-  if (preset.kind === "house") return effectById(preset.effect)?.name ?? preset.effect;
-  return works[preset.post]?.title ?? null;
-}
-
-/** A layer's name, as Adjust lists it: the work its preset is after, else its effect. */
-export const layerName = (layer: Layer, works: Works) => presetName(layer.preset, works) ?? effectById(layer.effect)?.name ?? layer.effect;
 
 // ---------- saved designs (the mockup keeps them in this browser; the real tool, in the account) ----------
 
@@ -146,10 +143,10 @@ export function designKey(design: Design) {
   return JSON.stringify([design.frame, design.layers.map((l) => [l.effect, l.values, l.tone, l.blend, l.opacity, l.mask, l.hidden]), design.texts.map((t) => ({ ...t, id: 0 }))]);
 }
 
-/** A saved design is named after its top layer (its preset's work, else its effect): "Halftone", "Halftone 2". */
-export function savedName(design: Design, saved: readonly SavedDesign[], works: Works) {
+/** A saved design is named after its top layer's effect: "Halftone", "Halftone 2". */
+export function savedName(design: Design, saved: readonly SavedDesign[]) {
   const top = design.layers.at(-1);
-  const base = top ? layerName(top, works) : "No effect";
+  const base = top ? layerName(top) : "No effect";
   const taken = new Set(saved.map((s) => s.name));
   if (!taken.has(base)) return base;
   let n = 2;
@@ -213,7 +210,8 @@ export function PresetViewer({ items, at, onAt, onUse, onClose, api, backRef }: 
           // eslint-disable-next-line @next/next/no-img-element
           <img className={fx.avatar} src={item.by.avatar} alt="" />
         ) : null}
-        <span><b>{work.title}</b> by {work.creator.name}<small>{at + 1} of {items.length}</small></span>
+        {/* the work, credited; under it, the effect the preset is and where it sits in the list */}
+        <span><b>{work.title}</b> by {work.creator.name}<small>{item.title} · {at + 1} of {items.length}</small></span>
         <Link href={workHref(work.post) as Route} target="_blank">View on Inspora</Link>
         {/* as a preset's tile: in the design, a click takes it out */}
         <button type="button" className={`${styles.creditButton} ${fx.useButton}`} aria-pressed={inUse} data-tip={inUse ? "In your design · click to remove" : undefined} data-tip-side="top-end" onClick={() => onUse(item.id)}>{inUse ? "In use" : "Use this preset"}</button>

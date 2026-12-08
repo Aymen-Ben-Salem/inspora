@@ -247,8 +247,11 @@ export const removeLayer = (design: Design, id: string): Design => ({ ...design,
 /** What a tile in the sidebar puts in the design: an effect at its defaults, or a preset after a work. */
 export type LayerSource = { effect: string } | { preset: PresetId };
 
-/** Whether a layer came from a tile: an effect's own layer (a preset's on that effect is the preset's), or a preset's. */
-export const cameFrom = (layer: Layer, source: LayerSource) => ("preset" in source ? layer.preset === source.preset : layer.preset === null && layer.effect === source.effect);
+/**
+ * Whether a tile holds a layer: an effect's tile, every layer on that effect (a preset is its effect with a work's
+ * settings, so its layer counts); a preset's tile, only its own.
+ */
+export const heldBy = (layer: Layer, source: LayerSource) => ("preset" in source ? layer.preset === source.preset : layer.effect === source.effect);
 
 /** Adds a preset's layer on top; nothing when the stack is full or the id names no preset after a work. */
 export function addPreset(design: Design, id: PresetId): { design: Design; layer: Layer | null } {
@@ -259,11 +262,11 @@ export function addPreset(design: Design, id: PresetId): { design: Design; layer
 }
 
 /**
- * A click on a tile in the sidebar: it takes out the layers the tile put in, when the design has any; else it adds
+ * A click on a tile in the sidebar: it takes out the layers the tile holds, when the design has any; else it adds
  * the tile's layer on top (nothing when the stack is full).
  */
 export function toggleSource(design: Design, source: LayerSource): { design: Design; added: Layer | null; removed: readonly Layer[] } {
-  const removed = design.layers.filter((layer) => cameFrom(layer, source));
+  const removed = design.layers.filter((layer) => heldBy(layer, source));
   if (removed.length) return { design: { ...design, layers: design.layers.filter((layer) => !removed.includes(layer)) }, added: null, removed };
   const { design: next, layer } = "preset" in source ? addPreset(design, source.preset) : addLayer(design, source.effect);
   return { design: next, added: layer, removed };

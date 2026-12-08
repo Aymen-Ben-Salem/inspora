@@ -18,7 +18,9 @@ import fx from "./effects.module.css";
 // - Effects: the 80 effects, two a row, each drawn on a picture of its own. Picking one adds it as a new layer on
 //   top, and the rail's Adjust tab shows it; it then shows as chosen, and picking it again takes it out. Hovering
 //   tries what a pick would do on the stage. The search brings out filters by category and Favourites.
-// - Presets: the looks after works on Inspora, each on its own picture. They go in and come out as the effects do.
+// - Presets: the looks after works on Inspora, each on its own picture. A preset is an effect with a work's settings,
+//   so it goes by its effect's name with the work's creator under it, and its layer counts for that effect's tile
+//   too. They go in and come out as the effects do.
 // - Saved: your saved designs.
 
 export type SidebarView = "effects" | "presets" | "saved";
@@ -179,8 +181,8 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
   const { works, design, tryOn, leaveTrial } = api;
   const presets = useMemo(() => presetItems(works), [works]);
   const favourites = useMemo(() => new Set(favouriteIds), [favouriteIds]);
-  // What the design holds, by tile: the effects with layers of their own, and the presets
-  const chosenEffects = useMemo(() => new Set(design.layers.flatMap((l) => (l.preset === null ? [l.effect] : []))), [design.layers]);
+  // What the design holds, by tile (as heldBy counts): the effects of all its layers, a preset's included, and the presets
+  const chosenEffects = useMemo(() => new Set(design.layers.map((l) => l.effect)), [design.layers]);
   const chosenPresets = useMemo(() => new Set(design.layers.flatMap((l) => (l.preset === null ? [] : [l.preset]))), [design.layers]);
   const words = searchWords(query);
   const searching = words.length > 0;
@@ -313,7 +315,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
           {presets.map((item) => (
             <Option
               key={item.id}
-              label={`${item.title}, after ${item.by.name}`}
+              label={`${item.title}, after ${item.after} by ${item.by.name}`}
               selected={chosenPresets.has(item.id)}
               focusable={item.id === presetStop}
               hidden={searching && !presetsShown.includes(item)}

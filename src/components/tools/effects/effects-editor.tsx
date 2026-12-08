@@ -85,7 +85,7 @@ import type { EditorApi } from "./editor-api";
 import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportKinds, ExportMore, ExportOptions, codeText, exportSummary, imageFormat, promptText } from "./export-panel";
 import { ImagePanel, LibrarySheet, MAX_OWN, ViewAllFoot } from "./image-panel";
 import { type OwnImage, Tile, loadImage, pictureSource, usePicture } from "./pictures";
-import { PresetViewer, type SavedDesign, designKey, layerName, presetItems, presetName, savedName, useSavedDesigns } from "./presets-panel";
+import { PresetViewer, type SavedDesign, designKey, layerName, presetItems, savedName, useSavedDesigns } from "./presets-panel";
 import { pictureColours } from "./render";
 import { type SidebarView, useSidebar } from "./sidebar";
 import { Stage, type StageTool } from "./stage";
@@ -464,10 +464,10 @@ export function EffectsEditor({ works, media }: Props) {
   }, [saved, showToast]);
   const saveDesign = useCallback(() => {
     if (savedMatch) return removeSaved(savedMatch);
-    const name = savedName(design, saved.items, works);
+    const name = savedName(design, saved.items);
     saved.save(name, design);
     say(`Saved as “${name}”`);
-  }, [design, removeSaved, saved, savedMatch, say, works]);
+  }, [design, removeSaved, saved, savedMatch, say]);
   const loadSaved = useCallback((item: SavedDesign) => {
     // A saved design goes on the picture you have now.
     const same = item.design.picture.kind === latest.current.picture.kind && item.design.picture.id === latest.current.picture.id;
@@ -514,7 +514,11 @@ export function EffectsEditor({ works, media }: Props) {
     const list = FAVOURITES.read();
     FAVOURITES.write(list.includes(id) ? list.filter((x) => x !== id) : [id, ...list]);
   }, []);
-  const sourceName = (source: LayerSource) => ("preset" in source ? (presetName(source.preset, works) ?? "the preset") : (effectById(source.effect)?.name ?? source.effect));
+  // a tile's name in the messages: its effect's, a preset's too, as Adjust names its layer
+  const sourceName = (source: LayerSource) => {
+    const effect = "preset" in source ? presetById(source.preset)?.effect : source.effect;
+    return effect ? layerName({ effect }) : "the preset";
+  };
   const trySource = (source: LayerSource) => {
     // with four layers there's no room for another, so there's nothing to try
     const { design: next, added, removed } = toggleSource(latest.current, source);
@@ -556,7 +560,7 @@ export function EffectsEditor({ works, media }: Props) {
     return () => clearTimeout(t);
   }, [fresh]);
   const freshLayer = fresh ? design.layers.find((l) => l.id === fresh) : undefined;
-  const freshName = freshLayer ? layerName(freshLayer, works) : null;
+  const freshName = freshLayer ? layerName(freshLayer) : null;
 
   // ---- text ----
   const addTextBlock = useCallback(() => {

@@ -4,13 +4,13 @@ import {
   addLayer,
   addPreset,
   addText,
-  cameFrom,
   clampFraming,
   clampText,
   DEFAULT_MASK,
   defaultValues,
   EMPTY_PAINT,
   frameRatio,
+  heldBy,
   initialDesign,
   isShown,
   MAX_LAYERS,
@@ -142,15 +142,20 @@ describe("the sidebar's tiles", () => {
     expect(toggleSource(out.design, { preset: preset.post }).design.layers).toEqual(start.layers);
   });
 
-  it("count a preset's layer as the preset's, not its effect's", () => {
+  it("count a preset's layer as its effect's too, and only its own as the preset's", () => {
     const preset = WORK_PRESETS.find((p) => p.effect === "halftone")!;
     // the opening Halftone, and the preset's halftone over it
     const design = addPreset(initialDesign(), preset.post).design;
-    expect(cameFrom(design.layers[1], { preset: preset.post })).toBe(true);
-    expect(cameFrom(design.layers[1], { effect: "halftone" })).toBe(false);
+    expect(heldBy(design.layers[1], { preset: preset.post })).toBe(true);
+    expect(heldBy(design.layers[1], { effect: "halftone" })).toBe(true);
+    expect(heldBy(design.layers[0], { preset: preset.post })).toBe(false);
+    // the preset's tile takes out its own layer; the effect's, both
+    expect(toggleSource(design, { preset: preset.post }).design.layers.map((l) => l.preset)).toEqual([null]);
     const out = toggleSource(design, { effect: "halftone" });
-    expect(out.removed.map((l) => l.preset)).toEqual([null]);
-    expect(out.design.layers.map((l) => l.preset)).toEqual([preset.post]);
+    expect(out.removed.map((l) => l.preset)).toEqual([null, preset.post]);
+    expect(out.design.layers).toEqual([]);
+    // with none left on it, the effect's tile adds its own again
+    expect(toggleSource(out.design, { effect: "halftone" }).added).toMatchObject({ effect: "halftone", preset: null });
   });
 
   it("add nothing to a full stack, and still take one out", () => {

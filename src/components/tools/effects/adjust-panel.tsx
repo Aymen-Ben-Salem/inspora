@@ -13,8 +13,8 @@ import { layerName } from "./presets-panel";
 import fx from "./effects.module.css";
 
 // The Adjust tab: your layers (up to four, top first; an effect or preset picked in the sidebar comes in on top, a
-// preset's named after its work), then the picked layer's effect settings, its tone, how it blends and where it
-// shows. One Reset puts the effect's settings and tone back to its defaults.
+// preset's as its effect, with the work's settings), then the picked layer's effect settings, its tone, how it blends
+// and where it shows. One Reset puts the effect's settings and tone back to its defaults.
 
 /** Past this many settings, the rest fold under Advanced. */
 const SHOWN_SETTINGS = 5;
@@ -194,7 +194,7 @@ export function AdjustPanel({ api, fresh, painting, setPainting }: Props) {
       const rest = design.layers.filter((l) => l.id !== layer.id);
       api.pickLayer(rest.at(-1)?.id ?? null);
     }
-    api.say(`Removed ${layerName(layer, api.works)}`, () => {
+    api.say(`Removed ${layerName(layer)}`, () => {
       api.set(before);
       api.pickLayer(layer.id);
     });
@@ -234,10 +234,8 @@ export function AdjustPanel({ api, fresh, painting, setPainting }: Props) {
         {design.layers.length ? (
           <ol ref={list} className={fx.layerList} data-single={design.layers.length === 1 || undefined} aria-label="Layers, top first. Alt and the arrow keys move the focused one.">
             {top.map((layer, i) => {
-              const name = layerName(layer, api.works);
-              const effectName = effectById(layer.effect)?.name ?? layer.effect;
-              // a preset's layer says its effect too
-              const summary = [name === effectName ? "" : effectName, layerSummary(layer)].filter(Boolean).join(" · ");
+              const name = layerName(layer);
+              const summary = layerSummary(layer);
               const isPicked = picked?.id === layer.id;
               return (
                 <li key={layer.id} data-layer={layer.id} data-picked={isPicked || undefined} data-fresh={fresh === layer.id || undefined} data-hidden={layer.hidden || undefined} data-drop={dragging && dragging.id !== layer.id && dragging.over === i ? "true" : undefined} data-lifted={dragging?.id === layer.id || undefined}>

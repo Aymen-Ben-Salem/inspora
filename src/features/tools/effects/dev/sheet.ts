@@ -5,9 +5,9 @@ import type { RenderJob, RenderResult } from "../engine/protocol";
 import { effectById } from "../table";
 
 // The effects sheet (/tools/effects/dev, Preview only): every effect the engine has, at its defaults on two library
-// pictures, and the measurements the spec asks of each (decision "Performance"): drafts a second while a slider is
-// dragged, the full picture after letting go, the largest size the device allows, and how long the page's thread
-// was held up meanwhile.
+// pictures, and the measurements the spec asks of each (decision "Performance", step 7): drafts a second while a
+// slider is dragged and the full picture after letting go, at the stage size and at the largest size the device
+// allows, and how long the page's thread was held up meanwhile.
 
 /** A landscape and a portrait, both with fine detail and smooth skies or skin. */
 export const SHEET_PICTURES = ["mj-lighthouse-field", "profile-light"] as const;
@@ -84,39 +84,43 @@ export function watchThread(): { stop(): Held } {
 
 const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
 
-/** One render at the largest size the device allows. */
-export type Largest = { readonly size: Size; readonly ms: number; readonly held: Held; readonly failed?: string };
+/** What an effect measured at one size. */
+export type Timing = {
+  /** Drafts drawn a second while its slider moved every frame. */
+  readonly draftsPerSecond: number;
+  /** Request to picture drawn after letting go: the median of its full renders, NaN when none finished. */
+  readonly fullMs: number;
+  /** The page's thread meanwhile. */
+  readonly held: Held;
+};
 
-export type Measured = {
+/** At the largest size the device allows: a drag of 1 s, then one full render at the default. */
+export type Largest = Timing & { readonly size: Size; readonly failed?: string };
+
+/** At the stage size: a drag of 1.5 s, then full renders at five places along the slider. */
+export type Measured = Timing & {
   readonly effect: string;
   readonly picture: string;
-  /** Drafts shown a second while the drag slider moves every frame. */
-  readonly draftsPerSecond: number;
-  /** Request to frame shown, at the stage size, the drag slider at five places: the median. */
-  readonly fullMs: number;
-  readonly held: Held;
-  /** Null until measured: the sheet draws the largest sizes after every effect's drag (see measureLargest). */
+  /** Null until measured, after all the drags at the stage size (see measureLargest). */
   readonly largest: Largest | null;
   readonly failed?: string;
 };
 
 type Show = (result: Extract<RenderResult, { status: "done" }>) => void;
 type SheetPicture = { readonly id: string; readonly w: number; readonly h: number };
+const close: Show = (r) => r.bitmap.close();
 
 /**
- * Measures dragging one effect's slider and letting go, on the picture the engine has (`picture`, its file size),
- * showing each frame it draws.
+ * Drags the effect's slider for `forMs`: a draft asked for every frame, the slider a step further each time (the
+ * engine draws the newest), each draft drawn going to `show`. Drafts drawn a second, and a failure's words.
  */
-export async function measureEditing(engine: Engine, effect: string, picture: SheetPicture, show: Show, stopped: () => boolean): Promise<Measured> {
-  const stage = sizeFor(picture, STAGE_SIDE);
-  const watch = watchThread();
-  // a drag: a draft asked for every frame, the slider a step further each time; the engine draws the newest
+async function drag(engine: Engine, effect: string, size: Size, forMs: number, show: Show, stopped: () => boolean) {
   let shown = 0, failed = "";
-  const drags: Promise<void>[] = [];
+  const drafts: Promise<void>[] = [];
   const started = performance.now();
-  for (let i = 0; performance.now() - started < 1500 && !stopped(); i++) {
+  for (let i = 0; performance.now() - started < forMs && !stopped(); i++) {
     const t = (i % 60) / 59, back = Math.floor(i / 60) % 2 ? 1 - t : t;
-    drags.push(engine.render(jobFor([unseen(layerAt(effect, back))], stage, "draft")).then((r) => {
+    drafts.push(engine.render(jobFor([unseen(layerAt(effect, back))], size, "draft")).then((r) => {
       if (r.status === "done") {
         shown++;
         show(r);
@@ -127,53 +131,71 @@ export async function measureEditing(engine: Engine, effect: string, picture: Sh
     }));
     await frame();
   }
-  await Promise.all(drags);
-  const draftsPerSecond = (shown * 1000) / (performance.now() - started);
-  // letting go: a full render at five places along the slider
-  const fulls: number[] = [];
-  for (const t of [0.1, 0.3, 0.5, 0.7, 0.9]) {
-    if (stopped()) break;
-    const t0 = performance.now(), r = await engine.render(jobFor([unseen(layerAt(effect, t))], stage, "full"));
-    if (r.status === "done") {
-      show(r);
-      fulls.push(performance.now() - t0);
-    } else if (r.status === "failed") {
-      failed = r.message;
-      r.still?.close();
-    }
-    await frame();
-  }
-  const held = watch.stop();
-  return { effect, picture: picture.id, draftsPerSecond, fullMs: median(fulls), held, largest: null, ...(failed ? { failed } : {}) };
+  await Promise.all(drafts);
+  return { draftsPerSecond: (shown * 1000) / (performance.now() - started), failed };
 }
 
 /**
- * One render of the effect at the largest size the device allows, watched on its own; null when stopped. The sheet
- * draws these after every drag: the GPU spends a while after one freeing hundreds of megabytes, which held up the
- * page through the next effect's drag by 100–200 ms on Windows (Dec 9) and is no part of that effect's speed.
+ * A full render with the slider at `t` (its default when undefined), going to `show`: request to done in ms (NaN when
+ * it didn't finish), and a failure's words.
  */
-export async function measureLargest(engine: Engine, effect: string, picture: SheetPicture, maxSide: number, stopped: () => boolean): Promise<Largest | null> {
-  if (stopped()) return null;
-  const size = sizeFor(picture, maxSide), watch = watchThread(), t0 = performance.now();
-  const r = await engine.render(jobFor([unseen(layerAt(effect))], size, "full"));
-  const ms = performance.now() - t0;
-  await frame();
-  const held = watch.stop();
-  if (r.status === "done") r.bitmap.close();
+async function fullRender(engine: Engine, effect: string, size: Size, t: number | undefined, show: Show) {
+  const t0 = performance.now(), r = await engine.render(jobFor([unseen(layerAt(effect, t))], size, "full"));
+  const took = performance.now() - t0;
+  if (r.status === "done") show(r);
   else if (r.status === "failed") r.still?.close();
-  return { size, ms: r.status === "done" ? ms : Number.NaN, held, ...(r.status === "failed" ? { failed: r.message } : {}) };
+  return { ms: r.status === "done" ? took : Number.NaN, failed: r.status === "failed" ? r.message : "" };
 }
 
-/** Each measurement against the spec's minimums: true met, false missed, null not measured yet. */
-export function verdicts(m: Measured, phone: boolean) {
-  const held = (h: Held) => Math.max(h.frameGapMs, h.longTaskMs ?? 0);
+/** Measures editing one effect at the stage size, on the picture the engine has (`picture`, its file size), showing each frame. */
+export async function measureEditing(engine: Engine, effect: string, picture: SheetPicture, show: Show, stopped: () => boolean): Promise<Measured> {
+  const stage = sizeFor(picture, STAGE_SIDE), watch = watchThread();
+  const dragged = await drag(engine, effect, stage, 1500, show, stopped);
+  const fulls: number[] = [];
+  let failed = dragged.failed;
+  for (const t of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+    if (stopped()) break;
+    const done = await fullRender(engine, effect, stage, t, show);
+    if (Number.isFinite(done.ms)) fulls.push(done.ms);
+    failed = done.failed || failed;
+    await frame();
+  }
+  const held = watch.stop();
+  return { effect, picture: picture.id, draftsPerSecond: dragged.draftsPerSecond, fullMs: median(fulls), held, largest: null, ...(failed ? { failed } : {}) };
+}
+
+/**
+ * Measures one effect at the largest size the device allows, on the picture the engine has, showing nothing; null
+ * when stopped. After a render this big, the GPU spends a while freeing hundreds of megabytes, which held up the page
+ * through whatever was measured next by 100–230 ms on Windows (Dec 9). So the sheet measures these after all the drags
+ * at the stage size, and each only after an unwatched full render of its own (the last effect's surfaces go meanwhile)
+ * and half a second's rest.
+ */
+export async function measureLargest(engine: Engine, effect: string, picture: SheetPicture, maxSide: number, stopped: () => boolean): Promise<Largest | null> {
+  const size = sizeFor(picture, maxSide);
+  if (stopped()) return null;
+  await fullRender(engine, effect, size, undefined, close);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  if (stopped()) return null;
+  const watch = watchThread();
+  const dragged = await drag(engine, effect, size, 1000, close, stopped);
+  const done = await fullRender(engine, effect, size, undefined, close);
+  await frame();
+  const held = watch.stop(), failed = done.failed || dragged.failed;
+  return { size, draftsPerSecond: dragged.draftsPerSecond, fullMs: done.ms, held, ...(failed ? { failed } : {}) };
+}
+
+/** A timing against the spec's minimums, each true when met. */
+function judge(t: Timing, phone: boolean) {
   return {
-    drafts: m.draftsPerSecond >= (phone ? MINIMUMS.draftsPhone : MINIMUMS.draftsComputer),
-    full: m.fullMs <= MINIMUMS.fullMs,
-    held: held(m.held) <= MINIMUMS.heldMs,
-    largestHeld: m.largest ? held(m.largest.held) <= MINIMUMS.heldMs : null,
+    drafts: t.draftsPerSecond >= (phone ? MINIMUMS.draftsPhone : MINIMUMS.draftsComputer),
+    full: t.fullMs <= MINIMUMS.fullMs,
+    held: Math.max(t.held.frameGapMs, t.held.longTaskMs ?? 0) <= MINIMUMS.heldMs,
   };
 }
+
+/** Each measurement against the spec's minimums, at the stage size and at the largest (null until measured). */
+export const verdicts = (m: Measured, phone: boolean) => ({ ...judge(m, phone), largest: m.largest ? judge(m.largest, phone) : null });
 
 const ms = (v: number) => (Number.isFinite(v) ? `${Math.round(v)}` : "–");
 
@@ -181,18 +203,20 @@ const ms = (v: number) => (Number.isFinite(v) ? `${Math.round(v)}` : "–");
 export function resultsText(rows: readonly Measured[], about: { readonly device: string; readonly gpu: string; readonly phone: boolean; readonly when: string }): string {
   const lines = [
     `Effects sheet, ${about.when}. ${about.device}. GPU: ${about.gpu}.`,
-    `Minimums: drafts ≥ ${about.phone ? MINIMUMS.draftsPhone : MINIMUMS.draftsComputer}/s, full ≤ ${MINIMUMS.fullMs} ms at ${STAGE_SIDE} px, page held ≤ ${MINIMUMS.heldMs} ms (longest frame gap / longest task). ✗ marks a miss.`,
+    `Minimums, at ${STAGE_SIDE} px and at the largest size: drafts ≥ ${about.phone ? MINIMUMS.draftsPhone : MINIMUMS.draftsComputer}/s, full ≤ ${MINIMUMS.fullMs} ms, page held ≤ ${MINIMUMS.heldMs} ms (longest frame gap / longest task). ✗ marks a miss.`,
     "",
-    "| Effect | Picture | Drafts/s | Full ms | Held ms (gap / task) | Largest | Largest ms | Held ms (gap / task) |",
-    "|---|---|---|---|---|---|---|---|",
+    "| Effect | Picture | Drafts/s | Full ms | Held ms (gap / task) | Largest | Drafts/s | Full ms | Held ms (gap / task) |",
+    "|---|---|---|---|---|---|---|---|---|",
   ];
+  const miss = (ok: boolean) => (ok ? "" : " ✗");
+  const task = (h: Held) => (h.longTaskMs === null ? "n/a" : ms(h.longTaskMs));
+  const cells = (t: Timing, ok: ReturnType<typeof judge>) => `${t.draftsPerSecond.toFixed(1)}${miss(ok.drafts)} | ${ms(t.fullMs)}${miss(ok.full)} | ${ms(t.held.frameGapMs)} / ${task(t.held)}${miss(ok.held)}`;
+  const failure = (message: string) => `|  | ${message} |${"  |".repeat(7)}`;
   for (const m of rows) {
-    const v = verdicts(m, about.phone), x = (ok: boolean | null) => (ok === false ? " ✗" : "");
-    const task = (h: Held) => (h.longTaskMs === null ? "n/a" : ms(h.longTaskMs));
-    const big = m.largest;
-    const largest = big ? `${big.size.width}×${big.size.height} | ${big.failed ? `failed: ${big.failed}` : ms(big.ms)} | ${ms(big.held.frameGapMs)} / ${task(big.held)}${x(v.largestHeld)}` : "– | – | –";
-    lines.push(`| ${m.effect} | ${m.picture} | ${m.draftsPerSecond.toFixed(1)}${x(v.drafts)} | ${ms(m.fullMs)}${x(v.full)} | ${ms(m.held.frameGapMs)} / ${task(m.held)}${x(v.held)} | ${largest} |`);
-    if (m.failed) lines.push(`|  | failed: ${m.failed} |  |  |  |  |  |  |`);
+    const v = verdicts(m, about.phone), at = m.largest, size = at ? `${at.size.width}×${at.size.height}` : "";
+    lines.push(`| ${m.effect} | ${m.picture} | ${cells(m, v)} | ${at && v.largest ? `${size} | ${cells(at, v.largest)}` : "– | – | – | –"} |`);
+    if (m.failed) lines.push(failure(`failed: ${m.failed}`));
+    if (at?.failed) lines.push(failure(`failed at ${size}: ${at.failed}`));
   }
   return lines.join("\n");
 }

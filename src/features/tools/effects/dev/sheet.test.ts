@@ -10,7 +10,7 @@ const row = (over: Partial<Measured> = {}): Measured => ({
   draftsPerSecond: 40,
   fullMs: 120,
   held: held(20),
-  largest: { size: { width: 8192, height: 4584 }, ms: 900, held: held(30) },
+  largest: { size: { width: 8192, height: 4584 }, draftsPerSecond: 6, fullMs: 900, held: held(30) },
   ...over,
 });
 
@@ -42,17 +42,23 @@ describe("the effects sheet", () => {
   });
 
   it("judges each measurement against the minimums, phones by their own", () => {
-    expect(verdicts(row(), false)).toEqual({ drafts: true, full: true, held: true, largestHeld: true });
-    const slow = row({ draftsPerSecond: 20, fullMs: 320, held: held(10, 60), largest: { size: { width: 1, height: 1 }, ms: 1, held: held(80, null) } });
-    expect(verdicts(slow, false)).toEqual({ drafts: false, full: false, held: false, largestHeld: false });
+    expect(verdicts(row(), false)).toEqual({ drafts: true, full: true, held: true, largest: { drafts: false, full: false, held: true } });
+    const slow = row({ draftsPerSecond: 20, fullMs: 320, held: held(10, 60), largest: { size: { width: 1, height: 1 }, draftsPerSecond: 31, fullMs: 1, held: held(80, null) } });
+    expect(verdicts(slow, false)).toEqual({ drafts: false, full: false, held: false, largest: { drafts: true, full: true, held: false } });
     expect(verdicts(slow, true).drafts).toBe(true);
-    expect(verdicts(row({ largest: null }), false).largestHeld).toBeNull(); // not measured yet
+    expect(verdicts(row({ largest: null }), false).largest).toBeNull(); // not measured yet
+    expect(verdicts(row({ fullMs: Number.NaN }), false).full).toBe(false); // none finished
   });
 
   it("writes a table for the ticket, marking misses", () => {
-    const text = resultsText([row(), row({ effect: "paint", fullMs: 400, held: held(12, null) }), row({ effect: "dither", largest: null })], { device: "laptop", gpu: "Intel", phone: false, when: "2026-12-09 15:00" });
-    expect(text).toContain("| halftone | mj-lighthouse-field | 40.0 | 120 | 20 / 0 | 8192×4584 | 900 | 30 / 0 |");
-    expect(text).toContain("| paint | mj-lighthouse-field | 40.0 | 400 ✗ | 12 / n/a |");
-    expect(text).toContain("| dither | mj-lighthouse-field | 40.0 | 120 | 20 / 0 | – | – | – |");
+    const failedLargest = { size: { width: 8192, height: 4584 }, draftsPerSecond: 0, fullMs: Number.NaN, held: held(0), failed: "Out of memory." };
+    const rows = [row(), row({ effect: "paint", fullMs: 400, held: held(12, null) }), row({ effect: "dither", largest: null }), row({ effect: "focus", largest: failedLargest })];
+    const text = resultsText(rows, { device: "laptop", gpu: "Intel", phone: false, when: "2026-12-09 15:00" });
+    const lines = text.split("\n");
+    expect(lines).toContain("| halftone | mj-lighthouse-field | 40.0 | 120 | 20 / 0 | 8192×4584 | 6.0 ✗ | 900 ✗ | 30 / 0 |");
+    expect(lines).toContain("| paint | mj-lighthouse-field | 40.0 | 400 ✗ | 12 / n/a | 8192×4584 | 6.0 ✗ | 900 ✗ | 30 / 0 |");
+    expect(lines).toContain("| dither | mj-lighthouse-field | 40.0 | 120 | 20 / 0 | – | – | – | – |");
+    expect(lines).toContain("|  | failed at 8192×4584: Out of memory. |  |  |  |  |  |  |  |");
+    for (const line of lines.filter((l) => l.startsWith("|"))) expect(line.split("|").length, line).toBe(11); // nine columns each
   });
 });

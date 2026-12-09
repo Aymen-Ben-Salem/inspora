@@ -54,6 +54,16 @@ export function bilinear(grid: ArrayLike<number>, cols: number, rows: number, x:
  * mask, so a white bust on a pale wall keeps its shape). `rgba` is the grid as bytes, four a cell.
  */
 export function lightField(rgba: ArrayLike<number>, cols: number, rows: number): Float32Array {
+  const L = stretchedLight(rgba, cols, rows), n = cols * rows;
+  if (rows > 2) {
+    const r = Math.max(1, Math.round(Math.min(cols, rows) * 0.05)), B = blur(blur(L, cols, rows, r), cols, rows, r);
+    for (let i = 0; i < n; i++) L[i] = clamp01(L[i] + 0.6 * (L[i] - B[i]));
+  }
+  return L;
+}
+
+/** A sampled picture's light per cell, 0..1, stretched between its 1st and 99th percentiles: lightField before its local contrast. */
+export function stretchedLight(rgba: ArrayLike<number>, cols: number, rows: number): Float32Array {
   const n = cols * rows, L = new Float32Array(n), hist = new Uint32Array(256);
   for (let i = 0; i < n; i++) {
     const l = (0.2126 * rgba[i * 4] + 0.7152 * rgba[i * 4 + 1] + 0.0722 * rgba[i * 4 + 2]) / 255;
@@ -65,10 +75,6 @@ export function lightField(rgba: ArrayLike<number>, cols: number, rows: number):
   for (let c = 0; hi > 0 && (c += hist[hi]) < n * 0.01; ) hi--;
   const span = Math.max(0.2, (hi - lo) / 255), a = Math.min(lo / 255, 1 - span); // never stretch a flat picture into noise
   for (let i = 0; i < n; i++) L[i] = clamp01((L[i] - a) / span);
-  if (rows > 2) {
-    const r = Math.max(1, Math.round(Math.min(cols, rows) * 0.05)), B = blur(blur(L, cols, rows, r), cols, rows, r);
-    for (let i = 0; i < n; i++) L[i] = clamp01(L[i] + 0.6 * (L[i] - B[i]));
-  }
   return L;
 }
 

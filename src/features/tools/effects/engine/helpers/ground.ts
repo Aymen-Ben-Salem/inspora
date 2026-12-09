@@ -7,6 +7,32 @@ import { blur, clamp01 } from "../grid";
 // Linocut read it here; so do effects in other categories that lift a subject off its ground.
 
 /**
+ * The k-th smallest of `values` (from 0): what values.slice().sort()[k] reads, found in linear time (Hoare's
+ * selection, the middle of three as each pivot) instead of sorting. Reorders `values`.
+ */
+export function kthSmallest(values: Float32Array, k: number): number {
+  let lo = 0, hi = values.length - 1;
+  while (hi > lo) {
+    const a = values[lo], b = values[(lo + hi) >> 1], c = values[hi];
+    const pivot = a < b ? (b < c ? b : a < c ? c : a) : a < c ? a : b < c ? c : b;
+    let i = lo, j = hi;
+    while (i <= j) {
+      while (values[i] < pivot) i++;
+      while (values[j] > pivot) j--;
+      if (i <= j) {
+        const t = values[i];
+        values[i++] = values[j];
+        values[j--] = t;
+      }
+    }
+    if (k <= j) hi = j;
+    else if (k >= i) lo = i;
+    else return values[k];
+  }
+  return values[k];
+}
+
+/**
  * The model of a light field's ground (0..1 a cell): `k`, how plain and light the ground is (0 for a busy or dark
  * edge: a photo, no ground), and the subject as each cell's distance from the ground, 0..1 (its 97th percentile
  * is 1), or null with no ground.
@@ -54,7 +80,7 @@ export function groundModel(T: ArrayLike<number>, cols: number, rows: number): {
       D[i] = Math.abs(T[i] - g);
     }
   }
-  const sorted = D.slice().sort(), top3 = Math.max(0.12, sorted[Math.floor(sorted.length * 0.97)]);
+  const top3 = Math.max(0.12, kthSmallest(D.slice(), Math.floor(D.length * 0.97)));
   for (let i = 0; i < D.length; i++) D[i] = clamp01(D[i] / top3);
   return { k, distance: D };
 }

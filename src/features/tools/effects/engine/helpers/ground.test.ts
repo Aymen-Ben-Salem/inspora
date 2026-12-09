@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ghash } from "../random";
-import { groundLift, groundModel } from "./ground";
+import { groundLift, groundModel, kthSmallest } from "./ground";
 
 // The plain-ground model: a subject alone on a smooth light ground (a product shot) is found as its distance from
 // that ground; a busy or dark frame edge means a photo, and nothing changes.
@@ -41,5 +41,14 @@ describe("groundLift", () => {
   it("gives a photo back as it was", () => {
     const T = scene((x, y) => 0.6 + 0.5 * (ghash(x, y, 1) - 0.5));
     expect(groundLift(T, COLS, ROWS)).toBe(T);
+  });
+});
+
+describe("kthSmallest", () => {
+  it("reads what a sort would, duplicates and all", () => {
+    for (const n of [1, 2, 7, 100, 1001]) {
+      const values = Float32Array.from({ length: n }, (_, i) => Math.round(ghash(i, n, 3) * 20) / 20), sorted = values.slice().sort();
+      for (const k of [0, n >> 1, Math.floor(n * 0.97), n - 1]) expect(kthSmallest(values.slice(), k)).toBe(sorted[k]);
+    }
   });
 });

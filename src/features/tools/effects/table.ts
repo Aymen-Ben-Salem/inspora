@@ -975,7 +975,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "lens",
     name: "Lens",
     category: "glass",
-    unbuilt: true,
     description: "A glass object resting on the picture and bending it.",
     kind: "shape",
     settings: [

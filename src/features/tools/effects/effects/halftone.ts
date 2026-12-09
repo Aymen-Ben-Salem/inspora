@@ -1,31 +1,13 @@
 import { lightMarks, lum } from "../engine/colour";
-import { choice, type Effect, num } from "../engine/effect";
+import { choice, type Effect, type EffectInput, num } from "../engine/effect";
+import type { Gpu } from "../engine/gpu/gpu";
 import { coverage } from "../engine/grid";
 import { fieldOf, readGrid } from "../engine/helpers/read";
+import { DOT, type ScreenPlan } from "../engine/helpers/screens";
 
 // Halftone: a print screen of dots at an angle, each as large as the ink its place needs, round or square, in the
-// ink or in the picture's own colours. Ported from his `halftone`, `screen` and `DOT` (effects.js at dd71277).
-
-/**
- * A round dot's radius, as a share of the screen's cell, for a share of ink: the area of a disc clipped to its cell,
- * inverted by table, so 50% grey really is half ink. 257 entries, read at the nearest.
- */
-export const DOT: Float32Array = (() => {
-  const N = 256;
-  const area = (r: number) => {
-    if (r <= 0.5) return Math.PI * r * r;
-    if (r >= Math.SQRT1_2) return 1;
-    const h = Math.sqrt(r * r - 0.25);
-    return Math.PI * r * r - 4 * (r * r * Math.acos(0.5 / r) - 0.5 * h);
-  };
-  const t = new Float32Array(N + 1);
-  for (let i = 0, r = 0; i <= N; i++) {
-    const want = i / N;
-    while (area(r) < want && r < Math.SQRT1_2) r += 0.0005;
-    t[i] = r;
-  }
-  return t;
-})();
+// ink or in the picture's own colours. Ported from his `halftone`, `screen` and `DOT` (effects.js at dd71277). Its
+// plan (halftonePlan) is the SVG export's too: engine/helpers/screens.ts screenDots lists the dots it draws.
 
 /**
  * The picture's colour in a cell for a dot in Original colours: a touch deeper on light paper so pale colours still
@@ -105,36 +87,52 @@ void main() {
   o_col = vec4((mix(u_paper, c0, a.x) + mix(u_paper, c1, a.y) + mix(u_paper, c2, a.z) + mix(u_paper, c3, a.w)) / 4.0, 1.0);
 }`;
 
+/** Halftone's screen over the full render: its grid, its one screen at the Angle, and each cell's colour for Original. */
+export function halftonePlan(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "values" | "colours" | "tone">): ScreenPlan {
+  const { width: W, height: H } = input.full, { values, colours, tone } = input;
+  const rows = Math.max(8, Math.round(num(values, "detail"))), cell = H / rows, cols = Math.max(8, Math.round(W / cell));
+  const grid = readGrid(gpu, input.source, cols, rows);
+  const cov = coverage(fieldOf(grid, cols, rows), tone.contrast, tone.light, lightMarks(colours, tone.invert));
+  let cellColours: Uint8Array | undefined;
+  if (colours.original) {
+    const dark = lum(colours.paper) < 0.4;
+    cellColours = new Uint8Array(cols * rows * 4);
+    for (let k = 0; k < cols * rows; k++) {
+      cellColours.set(dotColour(grid[k * 4], grid[k * 4 + 1], grid[k * 4 + 2], dark), k * 4);
+      cellColours[k * 4 + 3] = 255;
+    }
+  }
+  return {
+    cols,
+    rows,
+    cell,
+    shape: choice(values, "shape") === "square" ? "square" : "round",
+    paper: colours.paper,
+    blend: "over",
+    screens: [{ cov, angle: num(values, "angle"), offset: [0, 0], ink: colours.ink }],
+    colours: cellColours,
+  };
+}
+
 const halftone: Effect = {
   shaders: [HALFTONE],
   render(gpu, input) {
-    const { width: W, height: H } = input.full, { values, colours, tone } = input;
-    const rows = Math.max(8, Math.round(num(values, "detail"))), cell = H / rows, cols = Math.max(8, Math.round(W / cell));
-    const grid = readGrid(gpu, input.source, cols, rows);
-    const cov = coverage(fieldOf(grid, cols, rows), tone.contrast, tone.light, lightMarks(colours, tone.invert));
-    const covTex = gpu.upload(cols, rows, "r32f", cov);
+    const { width: W, height: H } = input.full, plan = halftonePlan(gpu, input), [screen] = plan.screens;
+    const covTex = gpu.upload(plan.cols, plan.rows, "r32f", screen.cov);
     const dot = gpu.upload(DOT.length, 1, "r32f", DOT);
-    let colourTex = null;
-    if (colours.original) {
-      const dark = lum(colours.paper) < 0.4, bytes = new Uint8Array(cols * rows * 4);
-      for (let k = 0; k < cols * rows; k++) {
-        bytes.set(dotColour(grid[k * 4], grid[k * 4 + 1], grid[k * 4 + 2], dark), k * 4);
-        bytes[k * 4 + 3] = 255;
-      }
-      colourTex = gpu.upload(cols, rows, "rgba8", bytes);
-    }
-    const angle = (num(values, "angle") * Math.PI) / 180;
+    const colourTex = plan.colours ? gpu.upload(plan.cols, plan.rows, "rgba8", plan.colours) : null;
+    const angle = (screen.angle * Math.PI) / 180;
     const out = gpu.target(input.size.width, input.size.height);
     gpu.draw(HALFTONE, out, {
       u_cov: covTex,
       u_colour: colourTex ?? covTex,
       u_dot: dot,
-      u_original: colours.original,
-      u_square: choice(values, "shape") === "square",
-      u_ink: colours.ink.map((v) => v / 255),
-      u_paper: colours.paper.map((v) => v / 255),
+      u_original: Boolean(plan.colours),
+      u_square: plan.shape === "square",
+      u_ink: screen.ink.map((v) => v / 255),
+      u_paper: plan.paper.map((v) => v / 255),
       u_full: [W, H],
-      u_cell: cell,
+      u_cell: plan.cell,
       u_rot: [Math.cos(angle), Math.sin(angle)],
     });
     gpu.release(covTex, dot, colourTex);

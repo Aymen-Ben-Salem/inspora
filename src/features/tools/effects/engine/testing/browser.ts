@@ -1,3 +1,4 @@
+import { readdir, readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -8,8 +9,10 @@ import { CARD, cardPixels } from "./card";
 // The Node side of the GPU tests: bundles the engine (testing/page.ts and the worker), serves it with the test card
 // from a local port, and opens it in headless Chromium on SwiftShader, the same software GPU on any machine.
 // Needs Playwright's headless Chromium for playwright-core's version: `npx playwright-core install chromium-headless-shell`.
+// The effects' own fonts are served where the site serves them, so the worker loads them as it does on the site.
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+const FONTS = "/tools/effects/fonts/";
 
 /** The test card as a PNG file. */
 export const cardPng = () => sharp(Buffer.from(cardPixels()), { raw: { width: CARD.width, height: CARD.height, channels: 4 } }).png().toBuffer();
@@ -32,6 +35,8 @@ async function bundle(entry: string): Promise<string> {
 export async function openHarness(): Promise<Harness> {
   const files = new Map<string, { body: string | Buffer | Uint8Array; type: string }>();
   const [pageJs, workerJs, card] = await Promise.all([bundle(here("./page.ts")), bundle(here("../worker.ts")), cardPng()]);
+  const fontDir = here(`../../../../../../public${FONTS}`);
+  for (const name of await readdir(fontDir)) if (name.endsWith(".woff2")) files.set(FONTS + name, { body: await readFile(fontDir + name), type: "font/woff2" });
   files.set("/", { body: '<!doctype html><meta charset="utf-8"><script type="module" src="/page.js"></script>', type: "text/html" });
   files.set("/page.js", { body: pageJs, type: "text/javascript" });
   files.set("/worker.js", { body: workerJs, type: "text/javascript" });

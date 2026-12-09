@@ -46,11 +46,13 @@ describe("the effects sheet", () => {
     const slow = row({ draftsPerSecond: 20, fullMs: 320, held: held(10, 60), largest: { size: { width: 1, height: 1 }, ms: 1, held: held(80, null) } });
     expect(verdicts(slow, false)).toEqual({ drafts: false, full: false, held: false, largestHeld: false });
     expect(verdicts(slow, true).drafts).toBe(true);
+    expect(verdicts(row({ largest: null }), false).largestHeld).toBeNull(); // not measured yet
   });
 
   it("writes a table for the ticket, marking misses", () => {
-    const text = resultsText([row(), row({ effect: "paint", fullMs: 400, held: held(12, null) })], { device: "laptop", gpu: "Intel", phone: false, when: "2026-12-09 15:00" });
+    const text = resultsText([row(), row({ effect: "paint", fullMs: 400, held: held(12, null) }), row({ effect: "dither", largest: null })], { device: "laptop", gpu: "Intel", phone: false, when: "2026-12-09 15:00" });
     expect(text).toContain("| halftone | mj-lighthouse-field | 40.0 | 120 | 20 / 0 | 8192×4584 | 900 | 30 / 0 |");
     expect(text).toContain("| paint | mj-lighthouse-field | 40.0 | 400 ✗ | 12 / n/a |");
+    expect(text).toContain("| dither | mj-lighthouse-field | 40.0 | 120 | 20 / 0 | – | – | – |");
   });
 });

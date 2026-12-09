@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { jobFor, layerAt, measure, type Measured, MINIMUMS, resultsText, SHEET_PICTURES, sizeFor, STAGE_SIDE, verdicts } from "@/features/tools/effects/dev/sheet";
+import { jobFor, layerAt, measureEditing, measureLargest, type Measured, MINIMUMS, resultsText, SHEET_PICTURES, sizeFor, STAGE_SIDE, verdicts } from "@/features/tools/effects/dev/sheet";
 import { type Engine, type EngineReady, showFrame, startEngine } from "@/features/tools/effects/engine";
 import { deviceHints } from "@/features/tools/effects/engine/client";
 import { deviceClass } from "@/features/tools/effects/engine/limits";
@@ -94,18 +94,32 @@ export function EffectsSheet({ media, only }: { media: string; only: string[] | 
     setCopied("");
     const lock = await navigator.wakeLock?.request("screen").catch(() => null);
     const show = (r: { bitmap: ImageBitmap }) => (liveRef.current ? showFrame(liveRef.current, r.bitmap) : r.bitmap.close());
+    const stopped = () => stopRef.current, count = PICTURES.length * effects.length;
     try {
       let step = 0;
       for (const picture of PICTURES) {
+        if (stopped()) break;
         await load(engine, media, picture);
         for (const effect of effects) {
-          if (stopRef.current) break;
-          setStatus(`Measuring ${effect.name} on ${picture.title} (${++step} of ${PICTURES.length * effects.length})…`);
-          const row = await measure(engine, effect.id, picture, ready.limits.maxSide, show, () => stopRef.current);
+          if (stopped()) break;
+          setStatus(`Dragging ${effect.name} on ${picture.title} (${++step} of ${count})…`);
+          const row = await measureEditing(engine, effect.id, picture, show, stopped);
           setRows((all) => [...all, row]);
         }
       }
-      setStatus(stopRef.current ? "Stopped." : "Done.");
+      // the largest sizes last: the GPU frees what one used while the next render runs, which a drag would feel
+      step = 0;
+      for (const picture of PICTURES) {
+        if (stopped()) break;
+        await load(engine, media, picture);
+        for (const effect of effects) {
+          if (stopped()) break;
+          setStatus(`Drawing ${effect.name} on ${picture.title} at the largest size (${++step} of ${count})…`);
+          const largest = await measureLargest(engine, effect.id, picture, ready.limits.maxSide, stopped);
+          setRows((all) => all.map((m) => (m.effect === effect.id && m.picture === picture.id ? { ...m, largest } : m)));
+        }
+      }
+      setStatus(stopped() ? "Stopped." : "Done.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
@@ -166,8 +180,9 @@ export function EffectsSheet({ media, only }: { media: string; only: string[] | 
       <section className={s.section}>
         <h2>Measure</h2>
         <p className={s.small}>
-          For each effect and picture: a slider dragged for 1.5 s (drafts shown a second), the full picture at five places
-          along it (the median), then one render at the largest size, while the page&apos;s thread is watched. Minimums
+          For each effect and picture: a slider dragged for 1.5 s (drafts shown a second) and the full picture at five places
+          along it (the median), while the page&apos;s thread is watched; then, after all of those, one render each at the
+          largest size, watched on its own. Minimums
           {phone ? ` on a phone: ${MINIMUMS.draftsPhone}` : `: ${MINIMUMS.draftsComputer}`} drafts a second, the full picture in
           {" "}{MINIMUMS.fullMs} ms, the page never held up over {MINIMUMS.heldMs} ms. Keep this tab in front while it runs.
         </p>
@@ -194,8 +209,8 @@ export function EffectsSheet({ media, only }: { media: string; only: string[] | 
                       <td className={v.drafts ? s.ok : s.miss}>{m.draftsPerSecond.toFixed(1)}</td>
                       <td className={v.full ? s.ok : s.miss}>{ms(m.fullMs)}</td>
                       <td className={v.held ? s.ok : s.miss}>{held(m.held)}</td>
-                      <td>{m.largest.failed ?? `${m.largest.size.width}×${m.largest.size.height}, ${ms(m.largest.ms)}`}</td>
-                      <td className={v.largestHeld ? s.ok : s.miss}>{held(m.largest.held)}</td>
+                      <td>{m.largest ? (m.largest.failed ?? `${m.largest.size.width}×${m.largest.size.height}, ${ms(m.largest.ms)}`) : "…"}</td>
+                      <td className={v.largestHeld === null ? undefined : v.largestHeld ? s.ok : s.miss}>{m.largest ? held(m.largest.held) : "…"}</td>
                     </tr>
                   );
                 })}

@@ -21,6 +21,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   water: () => import("../effects/water"),
   dome: () => import("../effects/dome"),
   prism: () => import("../effects/prism"),
+  shatter: () => import("../effects/shatter"),
   // Light and colour (ticket 11)
   // Material (ticket 12)
 };

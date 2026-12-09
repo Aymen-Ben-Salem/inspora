@@ -1042,7 +1042,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "shatter",
     name: "Shatter",
     category: "glass",
-    unbuilt: true,
     description: "Glass cracked from one blow, its shards shifted and tilted.",
     settings: [
       { type: "number", key: "cx", label: "Across", min: 0, max: 1, step: 0.01, value: 0.42, when: [{ key: "aim", is: ["point"] }] },

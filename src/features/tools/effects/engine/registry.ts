@@ -8,6 +8,7 @@ import type { Effect } from "./effect";
 const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   // Print (ticket 07)
   banknote: () => import("../effects/banknote"),
+  comic: () => import("../effects/comic"),
   duotone: () => import("../effects/duotone"),
   gooey: () => import("../effects/gooey"),
   halftone: () => import("../effects/halftone"),

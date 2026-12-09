@@ -223,7 +223,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "comic",
     name: "Comic",
     category: "print",
-    unbuilt: true,
     description: "Bold outlines and dot shading in a few bright inks.",
     settings: [
       { type: "number", key: "inks", label: "Inks", min: 2, max: 5, step: 1, value: 3, when: [{ key: "colour", not: ["pop"] }] },

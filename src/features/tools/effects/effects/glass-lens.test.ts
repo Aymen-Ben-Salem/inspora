@@ -39,6 +39,9 @@ const CASES: Case[] = [
   { name: "lens-pill-frost-dim", id: "lens", values: { shape: "pill", aim: "point", cx: 0.6, cy: 0.4, frost: 0.5, back: "dim", disperse: 1 } },
   { name: "lens-ring-blur", id: "lens", values: { shape: "ring", size: 0.8, back: "blur", rim: 1, refract: 1 } },
   { name: "lens-bubbles", id: "lens", values: { shape: "bubbles", seed: 12, size: 0.6 }, tone: { contrast: 1.2 } },
+  { name: "fogpane", id: "fogpane" },
+  { name: "fogpane-stroke-placed", id: "fogpane", values: { wipe: "stroke", cx: 0.3, cy: 0.6, size: 0.5, fog: 1, drops: 1, drips: 1, seed: 40 } },
+  { name: "fogpane-no-wipe", id: "fogpane", values: { wipe: "none", fog: 0.2, drops: 0.2, drips: 0 }, tone: { invert: true } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -100,6 +103,7 @@ describe("the Glass and lens effects", () => {
     ["prism", {}, 2],
     ["shatter", {}, 4],
     ["lens", { back: "blur", frost: 0.4 }, 4],
+    ["fogpane", {}, 4],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

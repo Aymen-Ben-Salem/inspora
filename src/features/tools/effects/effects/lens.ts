@@ -1,8 +1,8 @@
 import { type Effect, type EffectInput, choice, num } from "../engine/effect";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
-import { blur3 } from "../engine/gpu/passes";
 import { blur } from "../engine/grid";
 import { readGrid } from "../engine/helpers/read";
+import { softened } from "../engine/helpers/soft";
 import { type Subject, subjectGrid, subjectOf } from "../engine/helpers/subject";
 import { TONED_SHADERS, tonedPicture } from "../engine/helpers/toned";
 import { mulberry32 } from "../engine/random";
@@ -140,19 +140,6 @@ function autoPlace(subject: Subject, grid: Uint8Array, aspect: number, rr: numbe
   const place: [number, number] = [0.5 + (bx - 0.5) * S.conf, 0.5 + (by - 0.5) * S.conf];
   byShape.set(key, place);
   return place;
-}
-
-/**
- * The toned picture softened by about `q` pixels of the full render: shrunk to a third of that, three box blurs of 2
- * there, read back up bilinear. The picture itself under 1.5 pixels.
- */
-function softened(gpu: Gpu, input: EffectInput, q: number): Surface {
-  const { width: W, height: H } = input.full;
-  if (Math.max(1, q) < 1.5) return tonedPicture(gpu, input);
-  const small = tonedPicture(gpu, input, Math.max(2, Math.ceil((W / q) * 3)), Math.max(2, Math.ceil((H / q) * 3)));
-  const soft = blur3(gpu, small, 2);
-  gpu.release(small);
-  return soft;
 }
 
 function render(gpu: Gpu, input: EffectInput): Surface {

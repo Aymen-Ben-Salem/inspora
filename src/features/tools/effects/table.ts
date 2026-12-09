@@ -952,7 +952,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "fogpane",
     name: "Foggy window",
     category: "glass",
-    unbuilt: true,
     description: "A window fogged up and wiped clear in places, with drops running down.",
     kind: "wipe",
     settings: [

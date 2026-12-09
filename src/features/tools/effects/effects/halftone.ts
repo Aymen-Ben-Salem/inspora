@@ -52,6 +52,23 @@ uniform vec3 u_paper;
 uniform vec2 u_full;
 uniform float u_cell;
 uniform vec2 u_rot;
+// A dot's share of one sample, d from the dot's centre to the sample: added to what the sample has, and its colour
+// the sample's when the sample lies deepest in it (the nearest dot where two overlap alike).
+void cover(vec2 d, float r, float edge, float px, vec3 own, inout float covered, inout float best, inout float nearest, inout vec3 colour) {
+  float a;
+  if (u_square) {
+    vec2 q = vec2(d.x * u_rot.x + d.y * u_rot.y, -d.x * u_rot.y + d.y * u_rot.x);
+    a = clamp((r - abs(q.x)) / px + 0.5, 0.0, 1.0) * clamp((r - abs(q.y)) / px + 0.5, 0.0, 1.0);
+  } else a = clamp(edge - length(d) / px + 0.5, 0.0, 1.0);
+  if (a <= 0.0) return;
+  float dist = length(d);
+  if (a > best + 1e-4 || (a > best - 1e-4 && dist < nearest)) {
+    colour = own;
+    nearest = dist;
+  }
+  best = max(best, a);
+  covered += a;
+}
 void main() {
   vec2 k = u_full / u_size, P = gl_FragCoord.xy * k;
   ivec2 grid = textureSize(u_cov, 0);
@@ -59,11 +76,12 @@ void main() {
   // Four samples a pixel, each with an edge half a pixel soft, as his canvas fills the dots as shapes: the dots' shares
   // of a sample add up, to all of it at most, so dots that nearly touch keep their ink and dots that meet close up with
   // no seam. (The largest share alone, one sample a pixel, left a speck of paper where round dots or the corners of
-  // squares meet: each covers only part of that point.)
+  // squares meet: each covers only part of that point.) The samples are a vec4's four parts and four colours, not
+  // arrays: Chrome's Direct3D 11 compiler (Windows) took about 3 s to build this with arrays indexed in the loops.
   float ca = u_rot.x, sa = u_rot.y, s = u_cell, px = max(k.x, k.y) * 0.5;
-  vec2 offsets[4] = vec2[4](vec2(-0.25, -0.25), vec2(0.25, -0.25), vec2(-0.25, 0.25), vec2(0.25, 0.25));
-  float covered[4] = float[4](0.0, 0.0, 0.0, 0.0), best[4] = float[4](0.0, 0.0, 0.0, 0.0), nearest[4] = float[4](1e9, 1e9, 1e9, 1e9);
-  vec3 colour[4] = vec3[4](u_ink, u_ink, u_ink, u_ink);
+  vec2 h = 0.25 * k;
+  vec4 covered = vec4(0.0), best = vec4(0.0), nearest = vec4(1e9);
+  vec3 c0 = u_ink, c1 = u_ink, c2 = u_ink, c3 = u_ink;
   // the screen: a lattice of cells s across, turned by the angle about the frame's top left corner
   int i0 = int(floor((P.x * ca + P.y * sa) / s)), j0 = int(floor((-P.x * sa + P.y * ca) / s));
   for (int dj = -1; dj <= 1; dj++) for (int di = -1; di <= 1; di++) {
@@ -77,30 +95,14 @@ void main() {
     float r = u_square ? sqrt(ink) * s / 2.0 : texelFetch(u_dot, ivec2(int(floor(clamp(ink, 0.0, 1.0) * 256.0 + 0.5)), 0), 0).r * s;
     float edge = discEdge(r / px);
     vec3 own = u_original ? texelFetch(u_colour, clamp(ivec2(floor(c / cellSize)), ivec2(0), grid - 1), 0).rgb : u_ink;
-    for (int n = 0; n < 4; n++) {
-      vec2 d = P + offsets[n] * k - c;
-      float a;
-      if (u_square) {
-        vec2 q = vec2(d.x * ca + d.y * sa, -d.x * sa + d.y * ca);
-        a = clamp((r - abs(q.x)) / px + 0.5, 0.0, 1.0) * clamp((r - abs(q.y)) / px + 0.5, 0.0, 1.0);
-      } else a = clamp(edge - length(d) / px + 0.5, 0.0, 1.0);
-      if (a <= 0.0) continue;
-      // in Original colours the dot a sample lies deepest in gives its colour, the nearest where dots overlap
-      float dist = length(d);
-      if (a > best[n] + 1e-4 || (a > best[n] - 1e-4 && dist < nearest[n])) {
-        colour[n] = own;
-        nearest[n] = dist;
-      }
-      best[n] = max(best[n], a);
-      covered[n] += a;
-    }
+    vec2 d = P - c;
+    cover(d + vec2(-h.x, -h.y), r, edge, px, own, covered.x, best.x, nearest.x, c0);
+    cover(d + vec2(h.x, -h.y), r, edge, px, own, covered.y, best.y, nearest.y, c1);
+    cover(d + vec2(-h.x, h.y), r, edge, px, own, covered.z, best.z, nearest.z, c2);
+    cover(d + vec2(h.x, h.y), r, edge, px, own, covered.w, best.w, nearest.w, c3);
   }
-  vec3 c = vec3(0.0);
-  for (int n = 0; n < 4; n++) {
-    float a = min(covered[n], 1.0);
-    c += mix(u_paper, colour[n], a) / 4.0;
-  }
-  o_col = vec4(c, 1.0);
+  vec4 a = min(covered, 1.0);
+  o_col = vec4((mix(u_paper, c0, a.x) + mix(u_paper, c1, a.y) + mix(u_paper, c2, a.z) + mix(u_paper, c3, a.w)) / 4.0, 1.0);
 }`;
 
 const halftone: Effect = {

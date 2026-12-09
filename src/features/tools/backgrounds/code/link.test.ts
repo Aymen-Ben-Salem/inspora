@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ARCHIVE_PALETTES } from "../color/archive-palettes";
+import { ARCHIVE_PALETTES } from "../../color/archive-palettes";
 import { EFFECT_IDS, EFFECTS, effectById } from "../effects";
 import type { EffectSetting } from "../effects/types";
 import { PLACEMENTS, RATIO_FRAMES, type Frame } from "../frames";

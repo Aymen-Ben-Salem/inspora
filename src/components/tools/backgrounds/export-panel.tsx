@@ -1,15 +1,16 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import { Copy, Download, Link2, Share, X } from "lucide-react";
+import { Share, X } from "lucide-react";
 import type { Design } from "@/features/tools/backgrounds/editor-state";
-import { type ExportChoice, type ExportKind } from "@/features/tools/backgrounds/export/choice";
+import type { ExportChoice } from "@/features/tools/backgrounds/export/choice";
 import { loopSeconds } from "@/features/tools/backgrounds/export/clip";
 import { PLACEMENTS } from "@/features/tools/backgrounds/export/prompt";
-import { inAppBrowser, isAppleTouch } from "@/features/tools/backgrounds/export/deliver";
+import { inAppBrowser, isAppleTouch } from "@/features/tools/export/deliver";
 import { frameRatio, isPlacement } from "@/features/tools/backgrounds/frames";
 import { durationText, imageSizes, videoResolutions } from "@/features/tools/backgrounds/export/sizes";
-import { chooseRadio, OWN_DISABLED_STATE, Group, Switcher } from "../picker";
+import { useBrowserValue } from "../browser-value";
+import { ExportFoot, ExportMoreRow, Segmented, formatName, mainAction } from "../export-frame";
+import { chooseRadio, OWN_DISABLED_STATE, Group } from "../picker";
 import styles from "../tools.module.css";
 import type { CodeExporter } from "./use-code-export";
 import type { Exporter } from "./use-export";
@@ -17,15 +18,8 @@ import type { Exporter } from "./use-export";
 // Export lives in the right sidebar: the rail's last tab shows these choices in the panel, so the picture stays in
 // view while you choose, and the main action sits at the panel's foot under a line saying what you'll get.
 
-export { EXPORT_DEFAULT, type ExportChoice, type ExportKind } from "@/features/tools/backgrounds/export/choice";
+export { EXPORT_DEFAULT, type ExportChoice } from "@/features/tools/backgrounds/export/choice";
 
-const KINDS: { value: ExportKind; label: string }[] = [
-  { value: "image", label: "Image" },
-  { value: "video", label: "Video" },
-  { value: "code", label: "Code" },
-  { value: "prompt", label: "Prompt" },
-];
-const FORMAT_NAME: Record<string, string> = { png: "PNG", jpg: "JPG", webp: "WebP", mp4: "MP4", webm: "WebM", gif: "GIF" };
 const RESOLUTION_NAME: Record<string, string> = { "720": "720p", "1080": "1080p", "1440": "1440p", "2160": "4K" };
 const PAIR_NOTE: Record<ExportChoice["layout"], string | null> = {
   one: null,
@@ -37,36 +31,11 @@ const PAIR_NOTE: Record<ExportChoice["layout"], string | null> = {
 const CLIP_SHAPES = [["9:16", "Story"], ["4:5", "Post"], ["1:1", "Square"], ["16:9", "Wide"]] as const;
 const SHAPE_RATIO: Record<(typeof CLIP_SHAPES)[number][0], number> = { "9:16": 9 / 16, "4:5": 4 / 5, "1:1": 1, "16:9": 16 / 9 };
 
-function Segmented<T extends string>({ label, value, options, onChange, bare }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void; bare?: boolean }) {
-  const at = Math.max(0, options.findIndex(([v]) => v === value));
-  const buttons = (
-    <div className={styles.segmented} role="radiogroup" aria-label={label} data-count={options.length} onKeyDown={chooseRadio}>
-      {options.map(([v, text], i) => (
-        <button key={v} type="button" role="radio" aria-checked={v === value} tabIndex={i === at ? 0 : -1} onClick={() => onChange(v)}>{text}</button>
-      ))}
-    </div>
-  );
-  if (bare) return buttons;
-  return (
-    <div className={styles.field}>
-      <span className={styles.fieldLabel} aria-hidden="true">{label}</span>
-      {buttons}
-    </div>
-  );
-}
-
 const CODE_NOTE: Record<ExportChoice["code"], string> = {
   html: "A page of its own, the background behind its content. It runs on its own: the renderer and this design’s shaders are in the file, nothing loads from Inspora.",
   react: "A component that fills the element it’s in. Give that element position: relative and isolation: isolate. The renderer and shaders are in the file.",
   css: "A still of the design in CSS gradients, without its motion or effects: for places that can’t run WebGL, or as a placeholder.",
 };
-
-/** Image, Video, Code or Prompt: kept at the top of the panel while the choices under it scroll. */
-export function ExportKinds({ value, onChange }: { value: ExportKind; onChange: (kind: ExportKind) => void }) {
-  return <Switcher id="export-kind" label="Export as" options={KINDS} value={value} onChange={onChange} />;
-}
-
-const unchanging = () => () => {};
 
 /** The choices for the chosen kind of export. */
 export function ExportOptions({
@@ -94,7 +63,7 @@ export function ExportOptions({
   const resolutions = videoResolutions(limits).map((r) => [String(r) as ExportChoice["resolution"], RESOLUTION_NAME[r]] as const);
   const resolution = resolutions.some(([r]) => r === choice.resolution) ? choice.resolution : resolutions[resolutions.length - 1][0];
   const loop = loopSeconds(design.speed);
-  const app = useSyncExternalStore(unchanging, inAppBrowser, () => null);
+  const app = useBrowserValue(inAppBrowser, null);
   // A shape the frame already has is the Frame choice: a 16:9 frame offers no Wide.
   const own = frameRatio(design.frame);
   const shapes = [["frame", "Frame"] as const, ...CLIP_SHAPES.filter(([shape]) => own === null || Math.abs(SHAPE_RATIO[shape] - own) > 0.005)];
@@ -211,9 +180,11 @@ export function ExportOptions({
 export function ExportMore({ choice, exporter, code, onCopyLink, copyingLink = false }: { choice: ExportChoice; exporter: Exporter; code: CodeExporter; onCopyLink: () => void; copyingLink?: boolean }) {
   const busy = exporter.job.state === "working";
   return (
-    <div className={styles.footRow}>
-      {/* a pair has no single picture to copy; a clip has no second action */}
-      {choice.kind === "image" && choice.layout === "one" ? (
+    <ExportMoreRow
+      copyingLink={copyingLink}
+      onCopyLink={onCopyLink}
+      // a pair has no single picture to copy; a clip has no second action
+      second={choice.kind === "image" && choice.layout === "one" ? (
         <button
           type="button"
           className={styles.textButton}
@@ -228,15 +199,8 @@ export function ExportMore({ choice, exporter, code, onCopyLink, copyingLink = f
         <button type="button" className={styles.textButton} {...OWN_DISABLED_STATE} disabled={!code.ready || code.blocked !== null} onClick={code.more}>
           {code.second}
         </button>
-      ) : (
-        <span />
-      )}
-      {/* a short link takes a moment to make: the button says so meanwhile */}
-      <button type="button" className={styles.textButton} aria-disabled={copyingLink || undefined} onClick={copyingLink ? undefined : onCopyLink}>
-        <Link2 size={14} aria-hidden="true" />
-        {copyingLink ? "Making link…" : "Copy link"}
-      </button>
-    </div>
+      ) : null}
+    />
   );
 }
 
@@ -248,13 +212,7 @@ export function ExportMore({ choice, exporter, code, onCopyLink, copyingLink = f
 export function ExportActions({ choice, exporter, code, onCopyLink, copyingLink = false, more = true }: { choice: ExportChoice; exporter: Exporter; code: CodeExporter; onCopyLink: () => void; copyingLink?: boolean; more?: boolean }) {
   const { job } = exporter;
   const format = choice.kind === "image" ? choice.format : exporter.clipFormat;
-  const main = {
-    image: { label: `Download ${FORMAT_NAME[format]}`, icon: Download },
-    video: { label: `Download ${FORMAT_NAME[format]}`, icon: Download },
-    code: { label: "Copy code", icon: Copy },
-    prompt: { label: "Copy prompt", icon: Copy },
-  }[choice.kind];
-  const Icon = main.icon;
+  const main = mainAction(choice.kind, format);
   const exportable = choice.kind === "image" || choice.kind === "video";
   const moreRow = more ? <ExportMore choice={choice} exporter={exporter} code={code} onCopyLink={onCopyLink} copyingLink={copyingLink} /> : null;
 
@@ -278,16 +236,7 @@ export function ExportActions({ choice, exporter, code, onCopyLink, copyingLink 
   }
 
   if (job.state === "done" && job.outcome === "needs-tap") {
-    return (
-      <div className={styles.panelFoot}>
-        <p id="export-summary" className={styles.exportSummary}>Ready. Save opens the share sheet, where Save to Photos keeps it.</p>
-        <button type="button" className={styles.primary} aria-describedby="export-summary" onClick={exporter.saveAgain}>
-          <Share size={15} strokeWidth={1.75} aria-hidden="true" />
-          Save {FORMAT_NAME[format]}
-        </button>
-        {moreRow}
-      </div>
-    );
+    return <ExportFoot summary="Ready. Save opens the share sheet, where Save to Photos keeps it." main={{ label: `Save ${formatName(format)}`, icon: Share }} onMain={exporter.saveAgain} more={moreRow} />;
   }
 
   const summary = !exportable
@@ -299,26 +248,14 @@ export function ExportActions({ choice, exporter, code, onCopyLink, copyingLink 
         : exporter.summary;
   const saved = job.state === "done" ? (job.files.length > 1 ? "Saved both images" : job.outcome === "dismissed" ? "Not saved yet" : `Saved ${job.files[0].name}`) : null;
   return (
-    <div className={styles.panelFoot}>
-      {saved ? (
-        <p className={styles.exportSummary} data-saved>
-          <span>{saved}</span> · <button type="button" className={styles.link} onClick={exporter.saveAgain}>{job.state === "done" && job.outcome === "dismissed" ? "Save" : "Save again"}</button>
-        </p>
-      ) : summary ? (
-        <p id="export-summary" className={styles.exportSummary} data-problem={(exportable ? exporter.blocked !== null || job.state === "failed" : code.blocked !== null) || undefined}>{summary}</p>
-      ) : null}
-      <button
-        type="button"
-        className={styles.primary}
-        {...OWN_DISABLED_STATE}
-        disabled={(choice.kind === "video" && !exporter.clip) || (exportable ? exporter.blocked !== null : !code.ready || code.blocked !== null)}
-        aria-describedby={summary && !saved ? "export-summary" : undefined}
-        onClick={() => (exportable ? exporter.run() : code.copy())}
-      >
-        <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
-        {main.label}
-      </button>
-      {moreRow}
-    </div>
+    <ExportFoot
+      summary={summary}
+      problem={exportable ? exporter.blocked !== null || job.state === "failed" : code.blocked !== null}
+      saved={saved ? <><span>{saved}</span> · <button type="button" className={styles.link} onClick={exporter.saveAgain}>{job.state === "done" && job.outcome === "dismissed" ? "Save" : "Save again"}</button></> : null}
+      main={main}
+      disabled={(choice.kind === "video" && !exporter.clip) || (exportable ? exporter.blocked !== null : !code.ready || code.blocked !== null)}
+      onMain={() => (exportable ? exporter.run() : code.copy())}
+      more={moreRow}
+    />
   );
 }

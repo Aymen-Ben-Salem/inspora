@@ -4,8 +4,8 @@ import { SiteNavbar } from "@/components/site-navbar";
 import { EffectsEditor } from "@/components/tools/effects/effects-editor";
 import { ToolsAccountProvider } from "@/components/tools/tools-account";
 import styles from "@/components/tools/tools.module.css";
-import { ARCHIVE_PALETTES } from "@/features/tools/backgrounds/color/archive-palettes";
-import { loadWorks } from "@/features/tools/backgrounds/presets/catalog";
+import { ARCHIVE_PALETTES } from "@/features/tools/color/archive-palettes";
+import { loadWorks } from "@/features/tools/credits/catalog";
 import { PRESET_POSTS } from "@/features/tools/effects/presets";
 
 export const metadata: Metadata = {

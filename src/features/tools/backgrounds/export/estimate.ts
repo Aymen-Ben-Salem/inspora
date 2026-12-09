@@ -1,4 +1,4 @@
-import { canvas2d, freeCanvas } from "./engine";
+import { canvas2d, freeCanvas } from "../../export/job";
 import { type ImageRequest, encodeImage, renderImages } from "./image";
 
 // How big an image comes out, measured rather than guessed: the picture is drawn at its size and encoded whole

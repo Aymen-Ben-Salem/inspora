@@ -5,7 +5,9 @@ import { SiteNavbar } from "@/components/site-navbar";
 import { BackgroundsEditor } from "@/components/tools/backgrounds/backgrounds-editor";
 import { ToolsAccountProvider } from "@/components/tools/tools-account";
 import styles from "@/components/tools/tools.module.css";
-import { loadWorks } from "@/features/tools/backgrounds/presets/catalog";
+import { loadWorks } from "@/features/tools/credits/catalog";
+import { BACKGROUNDS_FORMAT } from "@/features/tools/backgrounds/format";
+import { CREDITED_POSTS } from "@/features/tools/backgrounds/presets/credited";
 import { SHARE_HEADER } from "@/features/tools/shares/header";
 import { SHARE_IMAGE } from "@/features/tools/shares/limits";
 import { shareFromHeader } from "@/features/tools/shares/request";
@@ -19,7 +21,7 @@ import { getR2PublicUrl } from "@/storage/r2";
 const DESCRIPTION = "A looping background made with Inspora’s Moving Backgrounds. Open it to make it yours.";
 
 async function requestedShare() {
-  return shareFromHeader((await headers()).get(SHARE_HEADER), "backgrounds");
+  return shareFromHeader((await headers()).get(SHARE_HEADER), "backgrounds", BACKGROUNDS_FORMAT);
 }
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -38,7 +40,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function BackgroundsSharePage() {
-  const [share, works] = await Promise.all([requestedShare(), loadWorks()]);
+  const [share, works] = await Promise.all([requestedShare(), loadWorks(CREDITED_POSTS)]);
   return (
     <div className={styles.page}>
       <SiteNavbar page="tools" />

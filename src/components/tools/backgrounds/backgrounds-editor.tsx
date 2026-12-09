@@ -4,11 +4,7 @@ import Link from "next/link";
 import type { Route } from "next";
 import {
   type CSSProperties,
-  type DragEvent as ReactDragEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
   type ReactNode,
-  type RefObject,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -38,33 +34,28 @@ import {
   LocateFixed,
   Lock,
   LockOpen,
-  Maximize,
-  Minimize,
   Palette,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
   Pause,
   Pencil,
   Play,
   Plus,
-  Redo2,
-  Search,
   Shapes,
   Shuffle,
   Sparkles,
   Trash2,
-  Undo2,
   WandSparkles,
   X,
 } from "lucide-react";
-import { ARCHIVE_PALETTES, type ArchivePalette } from "@/features/tools/backgrounds/color/archive-palettes";
-import { ImagePaletteError, paletteFromImage } from "@/features/tools/backgrounds/color/image-palette";
-import { MAX_COLOURS, MIN_COLOURS, type Swatches as SwatchSet, addColour, hexList, locksFor, removeColour, reverseColours, sameColourSet, setColour, toggleLock } from "@/features/tools/backgrounds/color/palette";
+import { ARCHIVE_PALETTES, type ArchivePalette } from "@/features/tools/color/archive-palettes";
+import { ImagePaletteError, paletteFromImage } from "@/features/tools/color/image-palette";
+import { MAX_COLOURS, MIN_COLOURS, type Swatches as SwatchSet, addColour, hexList, locksFor, removeColour, reverseColours, sameColourSet, setColour, toggleLock } from "@/features/tools/color/palette";
 import { codeFromHash, decodeDesign, encodeDesign } from "@/features/tools/backgrounds/code/link";
-import { type Credit, creditLine as lineOf, designCredits } from "@/features/tools/backgrounds/credits";
+import { type Credit, designCredits } from "@/features/tools/backgrounds/credits";
+import { creditLine as lineOf } from "@/features/tools/credits/credit";
 import {
   type Design,
+  canRedo,
+  canUndo,
   fromLink,
   fromPreset,
   historyReducer,
@@ -79,20 +70,27 @@ import { EFFECT_GROUPS, EFFECT_MENU, type EffectId, type EffectModule, effectByI
 import { type Frame, MAX_RATIO, MAX_SIDE, MIN_SIDE, PLACEMENTS, RATIO_FRAMES, customFrame, customSize, frameRatio } from "@/features/tools/backgrounds/frames";
 import { LOOKS, lookById } from "@/features/tools/backgrounds/looks";
 import { LISTED_HOUSE_PRESETS, WORK_PRESETS, designKey, presetById, presetDesign, sameAsPreset, workPreset } from "@/features/tools/backgrounds/presets";
-import { type Works, workHref } from "@/features/tools/backgrounds/presets/catalog-work";
+import { type Works, workHref } from "@/features/tools/credits/works";
 import { sharePreview } from "@/features/tools/backgrounds/export/share-preview";
 import { imageSizes } from "@/features/tools/backgrounds/export/sizes";
 import { TAU, type BackgroundDesign, type StillView, lookDesign, queueStill } from "@/features/tools/backgrounds/renderer";
+import { fold, searchWords } from "@/features/tools/search";
 import { createShareLink } from "@/features/tools/shares/actions";
 import type { ShareFailure } from "@/features/tools/shares/service";
-import { chooseRadio, OWN_DISABLED_STATE, Group, Option, OptionGroup, Picker, Switcher, usePhone, useWide } from "../picker";
+import { chooseRadio, moveRadio, OWN_DISABLED_STATE, Group, Option, OptionGroup, Picker, Switcher, usePhone, useWide } from "../picker";
 import { useToolsAccount } from "../tools-account";
 import { useTouchSlider } from "../touch-slider";
-import { ColourPicker } from "./colour-picker";
+import { ColourPicker } from "../colour-picker";
+import { ExportKinds } from "../export-frame";
+import { useApple, useEditorKeys, useTipsOff } from "../keys";
+import { Panel, Rail, SearchField, Sidebar, useSections, useSidebarState } from "../panel";
+import { FullscreenButton, StageCredit, StageFrame, TryingNote, canGoFullscreen, useCreditNote, useFullscreen, useTrial } from "../stage-shell";
+import { ToastPill, useToast } from "../toast";
+import { SaveButton, ShowSidebarButton, UndoRedo, turnIcon } from "../toolbar";
 import { CroppedMedia } from "./cropped-media";
-import { holdSaveForSignIn, readDraft, readSteps, takeHeldSave, useBrowserSaves, useFollowPointer, useLastTab, writeDraft, writeSteps, writeTab } from "./editor-storage";
+import { holdSaveForSignIn, readDraft, readSteps, takeHeldSave, useBrowserSaves, useDraftWriter, useFollowPointer, useLastTab, writeDraft, writeTab } from "./editor-storage";
 import { type Placement as PromptPlace, placeForFrame } from "@/features/tools/backgrounds/export/prompt";
-import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportKinds, ExportMore, ExportOptions } from "./export-panel";
+import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportMore, ExportOptions } from "./export-panel";
 import { cssStill } from "./live-canvas";
 import { Stage, type StageHandle } from "./stage";
 import { useCodeExport } from "./use-code-export";
@@ -110,7 +108,6 @@ const SECTIONS: { id: Section; label: string; icon: LucideIcon }[] = [
   { id: "effects", label: "Effects", icon: WandSparkles },
   { id: "export", label: "Export", icon: Download },
 ];
-const isSection = (value: string | null): value is Section => SECTIONS.some((s) => s.id === value);
 
 // Effect tiles all show one sample (Drift, at the loop's 0.6) so they're easy to compare, each with only its effect,
 // turned up where a small picture wouldn't show it; texture effects are magnified (as on the effects sheet).
@@ -142,22 +139,6 @@ function FrameGlyph({ frame }: { frame: Frame }) {
   return <i className={styles.glyph} data-frame={frame} style={{ width: size[0], height: size[1] }} aria-hidden="true" />;
 }
 
-/**
- * Arrow keys move the checked frame's focus through the whole menu, top to bottom then the next column; Home and
- * End go to its first and last rows.
- */
-function moveRadio(event: ReactKeyboardEvent<HTMLElement>) {
-  const radios = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
-  const index = radios.indexOf(document.activeElement as HTMLElement);
-  if (index < 0) return;
-  const step = { ArrowDown: 1, ArrowRight: 6, ArrowUp: -1, ArrowLeft: -6, Home: -radios.length, End: radios.length }[event.key];
-  if (!step) return;
-  event.preventDefault();
-  const next = radios[Math.max(0, Math.min(radios.length - 1, index + step))];
-  radios.forEach((r) => (r.tabIndex = r === next ? 0 : -1));
-  next.focus();
-}
-
 function frameName(frame: Frame) {
   const named = [...FRAMES, ...PLACEMENT_MENU].find(([f]) => f === frame)?.[1];
   if (named) return named;
@@ -187,9 +168,6 @@ function presetLabel(id: string | null, works: Works): string | null {
 
 // Searching the presets matches every word typed, ignoring case and accents, against a preset's name, its shape,
 // its group and (for one made after a work) the work's creator.
-const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-/** The words of a search, folded. */
-const searchWords = (query: string) => fold(query).split(/\s+/).filter(Boolean);
 /** Where a group's one tab stop goes: its chosen item, else its first. */
 function firstFocusable<T>(items: readonly T[], selected: (item: T) => boolean) {
   const i = items.findIndex(selected);
@@ -214,30 +192,6 @@ function presetGroupsFor(works: Works): { label: string; items: PresetItem[] }[]
       }),
     },
   ];
-}
-
-/** No visible scrollbar in a panel: a soft fade at the top or bottom says there is more to scroll to. */
-function scrollFade(node: HTMLElement | null) {
-  if (!node) return;
-  const update = () => {
-    node.toggleAttribute("data-more-above", node.scrollTop > 2);
-    node.toggleAttribute("data-more-below", node.scrollTop + node.clientHeight < node.scrollHeight - 2);
-  };
-  update();
-  const resize = new ResizeObserver(update);
-  resize.observe(node);
-  for (const child of node.children) resize.observe(child);
-  const mutations = new MutationObserver(() => {
-    for (const child of node.children) resize.observe(child);
-    update();
-  });
-  mutations.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
-  node.addEventListener("scroll", update, { passive: true });
-  return () => {
-    resize.disconnect();
-    mutations.disconnect();
-    node.removeEventListener("scroll", update);
-  };
 }
 
 /** A saved design is named after its preset while it keeps the preset's shape, else after its shape: "Aurora", "Aurora 2". */
@@ -274,37 +228,6 @@ function shortLinkFailureText(failure: ShareFailure): string {
 
 /** A name as typed for a saved preset: one line, at most 60 characters (the server cleans it again). */
 const typedName = (value: string) => [...value.normalize("NFC").replace(/\s+/g, " ").trim()].slice(0, 60).join("").trim();
-
-/** The presets' search field; Escape clears it, and "/" anywhere else brings the focus here. */
-function SearchField({ value, onChange, inputRef, placeholder }: { value: string; onChange: (value: string) => void; inputRef: RefObject<HTMLInputElement | null>; placeholder: string }) {
-  return (
-    <div className={styles.search}>
-      <Search size={15} strokeWidth={1.75} aria-hidden="true" />
-      <input
-        ref={inputRef}
-        type="search"
-        value={value}
-        placeholder={placeholder}
-        aria-label="Search presets"
-        aria-keyshortcuts="/"
-        autoComplete="off"
-        spellCheck={false}
-        enterKeyHint="search"
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape" || !value) return;
-          event.preventDefault();
-          onChange("");
-        }}
-      />
-      {value ? (
-        <button type="button" aria-label="Clear search" onClick={() => { onChange(""); inputRef.current?.focus(); }}>
-          <X size={14} strokeWidth={2} aria-hidden="true" />
-        </button>
-      ) : null}
-    </div>
-  );
-}
 
 /**
  * A labelled range with its value beside it. `name` is what assistive tech calls it, when the label alone isn't
@@ -371,22 +294,6 @@ function subscribeReducedMotion(notify: () => void) {
   return () => query.removeEventListener("change", notify);
 }
 
-const unchanging = () => () => {};
-// Shortcut hints name the keys of the keyboard in use.
-const isApple = () => /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
-
-// Full screen: Safari on iPad still uses the prefixed names; iPhone has none for a page element, so the button hides.
-type FullscreenDocument = Document & { webkitFullscreenEnabled?: boolean; webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void };
-type FullscreenTarget = HTMLElement & { webkitRequestFullscreen?: () => void };
-const fullscreenNode = () => document.fullscreenElement ?? (document as FullscreenDocument).webkitFullscreenElement ?? null;
-const canGoFullscreen = () => Boolean(document.fullscreenEnabled || (document as FullscreenDocument).webkitFullscreenEnabled);
-
-/** A one-off turn of a button's icon, so a press feels answered (skipped with reduced motion). */
-function turnIcon(event: ReactMouseEvent<HTMLElement>, degrees: number) {
-  if (window.matchMedia(REDUCED).matches) return;
-  event.currentTarget.querySelector("svg")?.animate([{ transform: "rotate(0deg)" }, { transform: `rotate(${degrees}deg)` }], { duration: 620, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
-}
-
 /** The address without its hash, keeping Next's own history state. */
 /** The editor's own address; a short link (/s/<id>) is the editor too, opened on that link's design. */
 const TOOL_PATH = "/tools/backgrounds";
@@ -398,21 +305,10 @@ function clearAddressDesign() {
   window.history.replaceState(window.history.state, "", TOOL_PATH + search);
 }
 
-/** A design being tried by hovering over a choice; clicking keeps it. */
-type Trial = { name: string; design: Design };
-/** A short message at the foot of the screen, sometimes with Undo. */
-type Toast = { text: string; undo?: () => void };
-
 /** Copy link waits this long for a short link, then copies the long one. */
 const SHORT_LINK_WAIT_MS = 5000;
 /** A second Remove in an effect's row this soon after one is ignored. */
 const REMOVE_AGAIN_MS = 450;
-/** A toast stays at least this long, and longer for longer words: about the time it takes to read them. */
-const toastMs = (toast: Toast) => Math.max(toast.undo ? 5000 : 2600, 1800 + 55 * toast.text.length);
-
-/** Hovering tries a choice after this long; once trying, the next one at once. Leaving ends the try after a beat. */
-const TRY_AFTER_MS = 120;
-const TRY_END_MS = 80;
 
 /** A short link the page opened: its id and design code, or "missing" (an unknown or taken-down link). */
 export type OpenedShare = { id: string; code: string } | "missing";
@@ -434,29 +330,23 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   });
   const phone = usePhone();
   const wide = useWide();
-  const apple = useSyncExternalStore(unchanging, isApple, () => true);
-  const fullscreenable = useSyncExternalStore(unchanging, canGoFullscreen, () => false);
+  const apple = useApple();
   const tabs = wide ? SECTIONS.filter((s) => s.id !== "presets") : SECTIONS;
-  const [chosen, setSection] = useState<Section | null>(null);
+  const { trial, tryOn, endTrial, leaveTrial } = useTrial<Design>();
+  const { toast, shown: toastShown, showToast, say } = useToast();
+  // The panel's scrolling part: its fades, and held so a newly chosen tab can start at its top.
+  const panelScroll = useRef<HTMLDivElement | null>(null);
   const lastTab = useLastTab();
   // The tab chosen, else the one last open in this browser, else the rail's first (Shape once the presets have
-  // their own sidebar).
-  const section: Section = [chosen, lastTab].find((id): id is Section => isSection(id) && tabs.some((s) => s.id === id)) ?? tabs[0].id;
-  // The rail's chip stays on the last part of the design you edited while Export is open (Export has its own chip).
-  const [lastEdited, setLastEdited] = useState<Section | null>(null);
-  const designTabs = tabs.filter((s) => s.id !== "export");
-  const chipTab = section !== "export" ? section : lastEdited && designTabs.some((s) => s.id === lastEdited) ? lastEdited : designTabs[0].id;
-  const [panelOpen, setPanelOpen] = useState(true); // desktop: the active tab, clicked again, hides the panel
-  const [libraryOpen, setLibraryOpen] = useState(true); // wide screens: the presets sidebar can be hidden too
+  // their own sidebar). While Export is open, the rail's chip stays on the last part of the design you edited.
+  const sections = useSections({ tabs, opening: lastTab, phone, scrollRef: panelScroll, onOpen: writeTab, onChoose: endTrial });
+  const { section, panelShown } = sections;
   const [query, setQuery] = useState("");
   const [frameOpen, setFrameOpen] = useState(false);
   const [shapeOpen, setShapeOpen] = useState(false);
   const reducedMotion = useSyncExternalStore(subscribeReducedMotion, () => window.matchMedia(REDUCED).matches, () => false);
   const [playChoice, setPlaying] = useState<boolean | null>(null);
   const playing = playChoice ?? !reducedMotion; // reduced motion starts paused
-  const [fullscreen, setFullscreen] = useState(false);
-  const [idle, setIdle] = useState(false); // full screen: the controls and pointer hide when the mouse rests
-  const [trial, setTrial] = useState<Trial | null>(null);
   const [exportPicked, setExportPicked] = useState<ExportChoice>(EXPORT_DEFAULT);
   // The prompt's place follows the frame (a hero, card or sign-in frame's own, else a section) until another is
   // picked; the pick holds while the frame stays.
@@ -482,56 +372,16 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   const [followPointer, setFollowPointer] = useFollowPointer();
   // After a shape is picked, its own colours are offered while yours differ (a preset or palette ends the offer).
   const [offerFor, setOfferFor] = useState<string | null>(null);
-  // The toast keeps its words while it fades out; `toastShown` says whether it's up.
-  const [toast, setToast] = useState<Toast | null>(null);
-  const [toastShown, setToastShown] = useState(false);
   const [custom, setCustom] = useState({ w: "1600", h: "900" });
   const [customInvalid, setCustomInvalid] = useState(false);
   const imageInput = useRef<HTMLInputElement>(null);
   const swatchRow = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const libraryTrigger = useRef<HTMLButtonElement>(null);
   const frameTrigger = useRef<HTMLButtonElement>(null);
   const shapeTrigger = useRef<HTMLButtonElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const toastRef = useRef<HTMLDivElement>(null);
-  // The panel's scrolling part: its fades, and held so a newly chosen tab can start at its top.
-  const panelScroll = useRef<HTMLDivElement | null>(null);
-  const panelSections = useCallback((node: HTMLDivElement | null) => {
-    panelScroll.current = node;
-    const stop = scrollFade(node);
-    return () => {
-      panelScroll.current = null;
-      stop?.();
-    };
-  }, []);
-  const trialTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const trying = useRef(false);
-  const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-
-  // Hovering a choice tries it on the stage after a beat (so sweeping across tiles doesn't flicker); while trying,
-  // the next one shows at once.
-  const tryOn = useCallback((name: string, next: Design) => {
-    clearTimeout(trialTimer.current);
-    trialTimer.current = setTimeout(() => {
-      trying.current = true;
-      setTrial({ name, design: next });
-    }, trying.current ? 0 : TRY_AFTER_MS);
-  }, []);
-  const endTrial = useCallback(() => {
-    clearTimeout(trialTimer.current);
-    trying.current = false;
-    setTrial(null);
-  }, []);
-  // The pointer left a group of choices: the try ends after a beat, unless it comes onto another choice first.
-  const leaveTrial = useCallback(() => {
-    clearTimeout(trialTimer.current);
-    trialTimer.current = setTimeout(() => {
-      trying.current = false;
-      setTrial(null);
-    }, TRY_END_MS);
-  }, []);
   const edit = useCallback((patch: Partial<Design>, live?: boolean) => {
     endTrial();
     dispatch({ type: "edit", patch, live });
@@ -541,11 +391,6 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     endTrial();
     dispatch({ type });
   }, [endTrial]);
-  const showToast = useCallback((next: Toast) => {
-    setToast(next);
-    setToastShown(true);
-  }, []);
-  const say = useCallback((text: string) => showToast({ text }), [showToast]);
   // Saved presets live in the account: signed out, the Saved view offers sign-in instead.
   const account = useToolsAccount();
   const { items: saved, status: savedStatus, save: keepSaved, remove: dropSaved, rename: renameSaved, retry: retrySaved } = useSavedDesigns(account, (count) =>
@@ -562,13 +407,6 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     endTrial();
   }, [endTrial]);
   const togglePlay = useCallback(() => setPlaying((choice) => !(choice ?? !window.matchMedia(REDUCED).matches)), []);
-
-  useEffect(() => {
-    if (!toast || !toastShown) return;
-    // A toast you can undo from stays long enough to reach it; a long one, long enough to read.
-    const t = setTimeout(() => setToastShown(false), toastMs(toast));
-    return () => clearTimeout(t);
-  }, [toast, toastShown]);
 
   // ---- links, the draft and the last tab ----
   // A link (#<code>) opens its design; without one the editor opens where it was left (the draft this browser
@@ -662,28 +500,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   }, [design]);
   // The draft and this tab's steps follow the history a moment after it settles, and at once when the page goes
   // (closed, reloaded, hidden or left), so the last edit is never lost.
-  const unwritten = useRef<(() => void) | null>(null);
-  useEffect(() => {
-    if (!opened.current) return;
-    unwritten.current = () => {
-      unwritten.current = null;
-      writeDraft(steps.present);
-      writeSteps(steps);
-    };
-    const t = setTimeout(() => unwritten.current?.(), 300);
-    return () => clearTimeout(t);
-  }, [steps]);
-  useEffect(() => {
-    const flush = () => unwritten.current?.();
-    const onVisibility = () => document.visibilityState === "hidden" && flush();
-    window.addEventListener("pagehide", flush);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.removeEventListener("pagehide", flush);
-      document.removeEventListener("visibilitychange", onVisibility);
-      flush();
-    };
-  }, []);
+  useDraftWriter(steps, opened);
 
   // Save keeps the design under the presets sidebar's "Saved" tab; the bookmark fills while what's on the stage is
   // saved, and pressing it then takes it out again (with Undo), as saving a post does on Inspora.
@@ -719,7 +536,6 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   });
   useEffect(() => {
     // The held design waits in this tab's storage, outside React; it's taken once the account's list is here.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (account.userId && savedStatus === "ready") saveHeld();
   }, [account.userId, savedStatus]);
   const removeSaved = useCallback((item: SavedPreset) => {
@@ -796,38 +612,9 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   }, [account.userId, design, linkBusy, say, shortLinks]);
 
   // Full screen shows the stage alone; its controls fade when the mouse rests and come back when it moves.
-  const wake = useCallback(() => {
-    setIdle(false);
-    clearTimeout(idleTimer.current);
-    idleTimer.current = setTimeout(() => setIdle(true), 2400);
-  }, []);
-  useEffect(() => {
-    const onChange = () => {
-      const on = stageRef.current !== null && fullscreenNode() === stageRef.current;
-      setFullscreen(on);
-      if (on) wake();
-    };
-    document.addEventListener("fullscreenchange", onChange);
-    document.addEventListener("webkitfullscreenchange", onChange);
-    return () => {
-      document.removeEventListener("fullscreenchange", onChange);
-      document.removeEventListener("webkitfullscreenchange", onChange);
-      clearTimeout(idleTimer.current);
-    };
-  }, [wake]);
-  const toggleFullscreen = useCallback(() => {
-    const node = stageRef.current as FullscreenTarget | null;
-    if (!node) return;
-    if (fullscreenNode()) {
-      if (document.exitFullscreen) void document.exitFullscreen();
-      else (document as FullscreenDocument).webkitExitFullscreen?.();
-    } else if (node.requestFullscreen) {
-      node.requestFullscreen().catch(() => say("Full screen isn't available here."));
-    } else {
-      node.webkitRequestFullscreen?.();
-    }
-  }, [say]);
-
+  const fullscreenRefused = useCallback(() => say("Full screen isn't available here."), [say]);
+  const screen = useFullscreen(stageRef, fullscreenRefused);
+  const fullscreen = screen.on;
   const shuffle = useCallback(() => {
     edit(shuffledColours(design));
     setActiveColour(null);
@@ -872,25 +659,13 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   // When a creator's work comes into the design (by Remix, a preset, a palette, a shape or undo), the stage credits
   // it for a few seconds, then the note fades; the tiles, the Shape note and every export keep the credit. A credit
   // that only changes kind ("After" to "Started from") or drops away doesn't bring the note back.
-  const [creditSeen, setCreditSeen] = useState({ line: "", slugs: [] as string[] });
-  const [creditNote, setCreditNote] = useState({ text: "", shown: false });
-  if (creditLine !== creditSeen.line) {
-    const arrived = credits.some((c) => !creditSeen.slugs.includes(c.post));
-    setCreditSeen({ line: creditLine, slugs: credits.map((c) => c.post) });
-    setCreditNote((note) => (arrived ? { text: creditLine, shown: true } : !creditLine ? { ...note, shown: false } : note.shown ? { ...note, text: creditLine } : note));
-  }
-  useEffect(() => {
-    if (!creditNote.shown) return;
-    // Long enough to read: three seconds and a little more for each letter, seven at most.
-    const t = setTimeout(() => setCreditNote((note) => ({ ...note, shown: false })), Math.min(7000, 3000 + creditNote.text.length * 40));
-    return () => clearTimeout(t);
-  }, [creditNote]);
+  const creditNote = useCreditNote(credits, creditLine);
   const originalButton = useRef<HTMLButtonElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   // The original takes the stage in place of its controls, so the focus goes with it, there and back.
   const showOriginal = (on: boolean) => {
     setViewOriginal(on);
-    if (on) setCreditNote((note) => ({ ...note, shown: false }));
+    if (on) creditNote.hide();
     requestAnimationFrame(() => (on ? backButton : originalButton).current?.focus());
   };
 
@@ -913,8 +688,6 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
       say(error instanceof ImagePaletteError ? IMAGE_TROUBLE[error.reason] : IMAGE_TROUBLE.unreadable);
     }
   }, [edit, say]);
-  const [dropping, setDropping] = useState(false);
-  const dragsFiles = (event: ReactDragEvent) => event.dataTransfer.types.includes("Files");
   // A palette from an Inspora work replaces the colours (and their locks); its work is credited while they stay.
   const applyPalette = useCallback((palette: ArchivePalette) => {
     edit(palettePatch(palette, latest.current));
@@ -966,42 +739,9 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   const setEffect = (id: string, patch: Partial<Design["effects"][number]>, live?: boolean) =>
     edit({ effects: design.effects.map((e) => (e.id === id ? { ...e, ...patch } : e)) }, live);
 
-  const panelShown = phone || panelOpen;
-  const hidePanel = () => setPanelOpen(false);
-  const openSection = (id: Section) => {
-    // a newly chosen tab starts at its top, not where the last one was scrolled to
-    if (id !== section) panelScroll.current?.scrollTo({ top: 0 });
-    setSection(id);
-    writeTab(id);
-    if (id !== "export") setLastEdited(id);
-    setPanelOpen(true);
-  };
-  const chooseSection = (id: Section) => {
-    endTrial();
-    if (!phone && id === section && panelOpen) return hidePanel();
-    openSection(id);
-  };
-  // Arrow keys move along the rail and show that part, as tabs do; Home and End jump to the ends.
-  const moveTab = (event: ReactKeyboardEvent<HTMLElement>) => {
-    const index = tabs.findIndex((s) => s.id === section);
-    const offset = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -tabs.length, End: tabs.length }[event.key];
-    if (!offset) return;
-    event.preventDefault();
-    const next = tabs[Math.max(0, Math.min(tabs.length - 1, index + offset))].id;
-    openSection(next);
-    event.currentTarget.querySelector<HTMLElement>(`#tab-${next}`)?.focus();
-  };
-  // The presets sidebar folds away to give the picture more room; the toolbar's first button brings it back.
-  const hideLibrary = () => {
-    endTrial();
-    setLibraryOpen(false);
-    requestAnimationFrame(() => libraryTrigger.current?.focus());
-  };
-  const showLibrary = () => {
-    setLibraryOpen(true);
-    // The search, or the view tabs when there's nothing to search.
-    requestAnimationFrame(() => (searchRef.current ?? document.getElementById(`presets-view-${presetsView}`))?.focus());
-  };
+  // The presets sidebar folds away to give the picture more room; the toolbar's first button brings it back, to the
+  // search, or the view tabs when there's nothing to search.
+  const library = useSidebarState({ id: "presets", name: "presets", onHide: endTrial, focusOnShow: () => searchRef.current ?? document.getElementById(`presets-view-${presetsView}`) });
   const loadSaved = (item: SavedPreset) => {
     edit({ ...item.design, frame: design.frame });
     setViewOriginal(false);
@@ -1023,7 +763,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   }, [presetGroupsAll, query, chosenPreset]);
   const found = presetGroups.reduce((n, g) => n + g.shown.length, 0);
   // While nothing has the focus, ← and → step through the presets as listed (those a search shows), round the ends.
-  const stepPreset = useEffectEvent((forward: boolean) => {
+  const stepPreset = (forward: boolean) => {
     const order = presetGroups.flatMap((group) => group.shown.map((item) => item.slug));
     if (!order.length) return;
     const at = order.indexOf(latest.current.origin.preset ?? "");
@@ -1031,73 +771,39 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     choosePreset(next);
     // its tile comes into view, once marked chosen
     requestAnimationFrame(() => document.getElementById("presets-view-inspora-panel")?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }));
-  });
+  };
   // Single keys pause while a menu or the colour picker is open; R also while Export shows, where a shuffle
   // would change what's being exported.
-  const keysPaused = useEffectEvent((key: string) => frameOpen || shapeOpen || activeColour !== null || (key === "r" && section === "export" && panelShown));
+  const keysPaused = (key: string) => frameOpen || shapeOpen || activeColour !== null || (key === "r" && section === "export" && panelShown);
 
   // Escape hides a tooltip that shows; the next move of the pointer or of the focus brings tips back.
-  const [tipsOff, setTipsOff] = useState(false);
-  useEffect(() => {
-    if (tipsOff) {
-      const back = () => setTipsOff(false);
-      window.addEventListener("pointermove", back);
-      window.addEventListener("focusin", back);
-      return () => {
-        window.removeEventListener("pointermove", back);
-        window.removeEventListener("focusin", back);
-      };
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setTipsOff(true);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [tipsOff]);
+  const tipsOff = useTipsOff();
 
   // The editor's keys (the toolbar's shortcuts, the presets' arrows, play and pause).
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.defaultPrevented) return;
+  useEditorKeys({
+    save: saveDesign,
+    step,
+    single: (key, event) => {
       const target = event.target as HTMLElement;
-      const mod = event.metaKey || event.ctrlKey;
-      const key = event.key.toLowerCase();
-      // Saving works from anywhere on the page, so the browser's "Save page" never opens.
-      if (mod && !event.shiftKey && !event.altKey && key === "s") {
+      if (keysPaused(key)) return;
+      if (key === "r") shuffle();
+      else if (key === "/" && searchRef.current?.offsetParent) {
+        // "/" jumps to the presets search, while it's on screen.
         event.preventDefault();
-        saveDesign();
-        return;
+        searchRef.current.focus();
+      } else if (key === "f" && canGoFullscreen()) {
+        event.preventDefault();
+        screen.toggle();
+      } else if ((key === "arrowright" || key === "arrowleft") && target === document.body) {
+        event.preventDefault();
+        stepPreset(key === "arrowright");
+      } else if (key === " " && (target === document.body || target.closest("[data-stage]"))) {
+        // Space plays and pauses when nothing else has the focus (on a button or a tile, Space presses it).
+        event.preventDefault();
+        togglePlay();
       }
-      if (target.closest("input:not([type=range]), textarea, [contenteditable=true]")) return;
-      if (mod && key === "z") {
-        event.preventDefault();
-        step(event.shiftKey ? "redo" : "undo");
-      } else if (mod && key === "y") {
-        event.preventDefault();
-        step("redo");
-      } else if (!mod && !event.altKey) {
-        if (keysPaused(key)) return;
-        if (key === "r") shuffle();
-        else if (key === "/" && searchRef.current?.offsetParent) {
-          // "/" jumps to the presets search, while it's on screen.
-          event.preventDefault();
-          searchRef.current.focus();
-        } else if (key === "f" && canGoFullscreen()) {
-          event.preventDefault();
-          toggleFullscreen();
-        } else if ((key === "arrowright" || key === "arrowleft") && target === document.body) {
-          event.preventDefault();
-          stepPreset(key === "arrowright");
-        } else if (key === " " && (target === document.body || target.closest("[data-stage]"))) {
-          // Space plays and pauses when nothing else has the focus (on a button or a tile, Space presses it).
-          event.preventDefault();
-          togglePlay();
-        }
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [shuffle, saveDesign, step, toggleFullscreen, togglePlay]);
+    },
+  });
   const savedShown = searching ? saved.filter((p) => words.every((w) => fold(`${p.name} ${shapeName(p.design.look)}`).includes(w))) : saved;
   const noMatch = useCallback((what: string) => (
     <div className={styles.empty}>
@@ -1239,7 +945,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
         options={[{ value: "inspora", label: "Inspora" }, { value: "saved", label: "Saved", count: savedStatus === "ready" ? saved.length : undefined }]}
       />
       {presetsView === "inspora" || (savedStatus === "ready" && saved.length) ? (
-        <SearchField value={query} onChange={setQuery} inputRef={searchRef} placeholder={presetsView === "saved" ? "Search saved presets" : `Search ${presetCount} presets`} />
+        <SearchField value={query} onChange={setQuery} inputRef={searchRef} placeholder={presetsView === "saved" ? "Search saved presets" : `Search ${presetCount} presets`} label="Search presets" shortcut="/" />
       ) : null}
     </div>
   );
@@ -1620,14 +1326,12 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
       <span className={styles.frameText}>{name}<small>{use}</small></span>
     </button>
   );
-  const keys = apple ? { undo: "⌘Z", redo: "⇧⌘Z", save: "⌘S" } : { undo: "Ctrl+Z", redo: "Ctrl+Shift+Z", save: "Ctrl+S" };
-
   return (
     <main
       className={styles.editor}
       data-phone={phone || undefined}
       data-wide={wide || undefined}
-      data-library-hidden={(wide && !libraryOpen) || undefined}
+      data-library-hidden={(wide && !library.open) || undefined}
       data-panel-hidden={!panelShown || undefined}
       data-exporting={section === "export" || undefined}
       data-tips-off={tipsOff || undefined}
@@ -1635,33 +1339,21 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
       <h1 className={styles.srOnly}>Moving Backgrounds</h1>
 
       {wide ? (
-        <aside id="presets" className={styles.library} aria-labelledby="presets-title" hidden={!libraryOpen}>
-          <div className={styles.panelHead}>
-            <h2 id="presets-title" className={styles.panelTitle}>Presets</h2>
-            <button type="button" className={styles.iconButton} aria-label="Hide presets" data-tip="Hide presets" onClick={hideLibrary}>
-              <PanelLeftClose size={16} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </div>
-          {presetsTop}
-          <div ref={scrollFade} className={styles.sections}>
-            <div className={styles.sectionBody}>{presetsBody}</div>
-          </div>
-        </aside>
+        <Sidebar sidebar={library} title="Presets" top={presetsTop}>
+          {presetsBody}
+        </Sidebar>
       ) : null}
 
       {/* The picture's toolbar: history on the left, the frame in the middle, quick changes and Save on the right. */}
       <div className={styles.toolbar} role="toolbar" aria-label="Design">
         <div className={styles.toolGroup}>
-          {wide && !libraryOpen ? (
-            <>
-              <button ref={libraryTrigger} type="button" className={styles.toolButton} data-icon aria-label="Show presets" aria-controls="presets" aria-expanded={false} data-tip="Show presets" data-tip-side="bottom-start" onClick={showLibrary}>
-                <PanelLeftOpen size={16} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-              <span className={styles.divider} aria-hidden="true" />
-            </>
-          ) : null}
-          <button type="button" className={styles.toolButton} data-icon aria-label="Undo" aria-keyshortcuts={apple ? "Meta+Z" : "Control+Z"} data-tip={`Undo · ${keys.undo}`} data-tip-side="bottom-start" {...OWN_DISABLED_STATE} disabled={!steps.past.length && !steps.draftBase && !steps.colourBase} onClick={() => step("undo")}><Undo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
-          <button type="button" className={styles.toolButton} data-icon aria-label="Redo" aria-keyshortcuts={apple ? "Shift+Meta+Z" : "Control+Shift+Z"} data-tip={`Redo · ${keys.redo}`} data-tip-side="bottom-start" {...OWN_DISABLED_STATE} disabled={!steps.future.length || steps.draftBase !== null || steps.colourBase !== null} onClick={() => step("redo")}><Redo2 size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+          {wide && !library.open ? <ShowSidebarButton sidebar={library} /> : null}
+          <UndoRedo
+            apple={apple}
+            canUndo={canUndo(steps)}
+            canRedo={canRedo(steps)}
+            onStep={step}
+          />
         </div>
         <div className={styles.toolMiddle}>
           <button ref={frameTrigger} type="button" className={styles.toolButton} aria-haspopup="dialog" aria-expanded={frameOpen} aria-label={`Frame: ${frameName(design.frame)}`} onClick={openFrameMenu}>
@@ -1669,7 +1361,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
           </button>
           <Picker open={frameOpen} onClose={closeFrame} title="Frame" description="Export sizes follow the frame." className={styles.popFrame} returnFocus={frameTrigger} bare>
             <div className={styles.frameMenu}>
-              <div className={styles.frameCols} role="radiogroup" aria-label="Frame" onKeyDown={moveRadio}>
+              <div className={styles.frameCols} role="radiogroup" aria-label="Frame" onKeyDown={(event) => moveRadio(event, FRAMES.length)}>
                 <div className={styles.frameCol}><p className={styles.frameHead}>Frame</p>{FRAMES.map(frameOption)}</div>
                 <div className={styles.frameCol}><p className={styles.frameHead}>In use</p>{PLACEMENT_MENU.map(frameOption)}</div>
               </div>
@@ -1717,62 +1409,31 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
             <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
           </button>
           <button type="button" className={styles.toolButton} data-icon aria-label="Shuffle colours" aria-keyshortcuts="R" data-tip="Shuffle colours · R" data-tip-side="bottom-end" onClick={(e) => { turnIcon(e, 180); shuffle(); }}><Shuffle size={16} strokeWidth={1.75} aria-hidden="true" /></button>
-          <button
-            ref={saveButton}
-            type="button"
-            className={styles.toolButton}
-            data-icon
-            data-save
-            aria-label="Save this design"
-            aria-pressed={Boolean(savedMatch)}
-            aria-keyshortcuts={apple ? "Meta+S" : "Control+S"}
-            data-tip={savedMatch ? `Saved as “${savedMatch.name}” · click to remove` : `Save · ${keys.save}`}
-            data-tip-side="bottom-end"
-            onClick={() => (savedMatch ? removeSaved(savedMatch) : saveDesign())}
-          >
-            <Bookmark size={16} strokeWidth={1.75} fill={savedMatch ? "currentColor" : "none"} aria-hidden="true" />
-          </button>
+          <SaveButton apple={apple} savedAs={savedMatch?.name ?? null} buttonRef={saveButton} onClick={() => (savedMatch ? removeSaved(savedMatch) : saveDesign())} />
         </div>
       </div>
 
       <div className={styles.work}>
-        <div
-          ref={stageRef}
-          className={styles.stageWrap}
-          data-idle={(fullscreen && idle) || undefined}
-          onPointerMove={fullscreen ? wake : undefined}
-          onDragOver={(event) => {
-            if (!dragsFiles(event) || fullscreen) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "copy";
-            setDropping(true);
-          }}
-          onDragLeave={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false);
-          }}
-          onDrop={(event) => {
-            if (!dragsFiles(event)) return;
-            event.preventDefault();
-            setDropping(false);
-            const file = event.dataTransfer.files[0];
-            if (file) void coloursFromImage(file);
-          }}
+        <StageFrame
+          frameRef={stageRef}
+          screen={screen}
+          dropHint="Drop an image to use its colours"
+          onFile={(file) => void coloursFromImage(file)}
+          stage={
+            <Stage
+              design={trial?.design ?? design}
+              playing={playing && !viewOriginal && !exporter.busy}
+              live={steps.draftBase !== null || steps.colourBase !== null}
+              follow={followPointer ? 1 : 0}
+              home={home}
+              onCentre={(centre, live) => edit({ centre }, live)}
+              onCentreCommit={commit}
+              controls={stageHandle}
+              onShape={setStageRatio}
+            />
+          }
         >
-          <Stage
-            design={trial?.design ?? design}
-            playing={playing && !viewOriginal && !exporter.busy}
-            live={steps.draftBase !== null || steps.colourBase !== null}
-            follow={followPointer ? 1 : 0}
-            home={home}
-            onCentre={(centre, live) => edit({ centre }, live)}
-            onCentreCommit={commit}
-            controls={stageHandle}
-            onShape={setStageRatio}
-          />
-          {dropping ? <p className={styles.dropHint} aria-hidden="true">Drop an image to use its colours</p> : null}
-          {trial && !fullscreen ? (
-            <p className={styles.trying} aria-hidden="true">Trying <b>{trial.name}</b><span>Click to keep it</span></p>
-          ) : null}
+          {trial && !fullscreen ? <TryingNote trial={trial} /> : null}
           {viewOriginal && work && after ? (
             <div className={styles.original} style={cssStill(after.design.colours)}>
               {original ? <CroppedMedia media={original} crop={after.crop} className={styles.originalMedia} /> : null}
@@ -1809,20 +1470,13 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
                   <Play size={15} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
                 </span>
               </button>
-              {fullscreenable ? (
-                <button type="button" aria-label={fullscreen ? "Exit full screen" : "Full screen"} data-tip={`${fullscreen ? "Exit full screen" : "Full screen"} · F`} data-tip-side="top-end" onClick={toggleFullscreen}>
-                  <span className={styles.morph} data-on={!fullscreen}>
-                    <Maximize size={15} strokeWidth={1.75} aria-hidden="true" />
-                    <Minimize size={15} strokeWidth={1.75} aria-hidden="true" />
-                  </span>
-                </button>
-              ) : null}
+              <FullscreenButton screen={screen} />
             </div>
           )}
           {/* No caption row: the picture takes the space. A creator's work coming into the design is credited here
               for a few seconds; it keeps its words while it fades. Screen readers hear the credit from the line below. */}
           {!viewOriginal && !fullscreen ? (
-            <p className={styles.stageCredit} data-show={creditNote.shown || undefined} aria-hidden="true">{creditNote.text}</p>
+            <StageCredit note={creditNote} />
           ) : null}
           <p className={styles.srOnly} aria-live="polite">
             {(() => {
@@ -1831,71 +1485,23 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
               return creditLine ? `${name}. ${creditLine}` : name;
             })()}
           </p>
-        </div>
+        </StageFrame>
       </div>
 
-      <div
-        className={styles.rail}
-        role="tablist"
-        aria-label="Edit the background"
-        aria-orientation={phone ? "horizontal" : "vertical"}
-        data-on-export={section === "export" || undefined}
-        style={{ ["--tab" as string]: designTabs.findIndex((s) => s.id === chipTab) } as CSSProperties}
-        onKeyDown={moveTab}
+      <Rail sections={sections} label="Edit the background" phone={phone} count={(id) => (id === "effects" ? design.effects.length : 0)} />
+
+      <Panel
+        sections={sections}
+        phone={phone}
+        top={panelTop}
+        scrollRef={panelScroll}
+        exportKind={exportChoice.kind}
+        foot={section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} code={codeExporter} onCopyLink={copyLink} copyingLink={linkBusy} more={!phone} /> : null}
       >
-        {tabs.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            id={`tab-${id}`}
-            type="button"
-            role="tab"
-            data-export={id === "export" || undefined}
-            aria-selected={section === id}
-            aria-expanded={phone ? undefined : section === id && panelShown}
-            aria-controls="edit-panel"
-            tabIndex={section === id ? 0 : -1}
-            aria-label={id === "effects" && design.effects.length ? `${label}: ${design.effects.length}` : undefined}
-            onClick={() => chooseSection(id)}
-          >
-            <span className={styles.railIcon}>
-              <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
-              {/* How many effects the stack holds; keyed by the number, so a new one pops in. */}
-              {id === "effects" && design.effects.length ? <span key={design.effects.length} className={styles.railCount} aria-hidden="true">{design.effects.length}</span> : null}
-            </span>
-            <span>{label}</span>
-          </button>
-        ))}
-      </div>
+        {body[section]()}
+      </Panel>
 
-      <section id="edit-panel" className={styles.panel} role="tabpanel" aria-labelledby={`tab-${section}`} hidden={!panelShown}>
-        <div className={styles.panelHead}>
-          <h2 className={styles.panelTitle}>{SECTIONS.find((s) => s.id === section)?.label}</h2>
-          {!phone ? (
-            <button type="button" className={styles.iconButton} aria-label="Hide panel" data-tip="Hide panel" data-tip-side="bottom-end" onClick={() => { hidePanel(); document.getElementById(`tab-${section}`)?.focus(); }}>
-              <PanelRightClose size={16} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          ) : null}
-        </div>
-        {phone ? null : panelTop}
-        <div ref={panelSections} className={styles.sections}>
-          {phone ? panelTop : null}
-          {section === "export" ? (
-            <div key={`export-${exportChoice.kind}`} id={`export-kind-${exportChoice.kind}-panel`} role="tabpanel" aria-labelledby={`export-kind-${exportChoice.kind}`} className={styles.sectionBody}>
-              {body.export()}
-            </div>
-          ) : (
-            <div key={section} className={styles.sectionBody}>{body[section]()}</div>
-          )}
-        </div>
-        {section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} code={codeExporter} onCopyLink={copyLink} copyingLink={linkBusy} more={!phone} /> : null}
-      </section>
-
-      {/* The toast is announced from here; the pill below keeps its words while it fades out, and can't be reached once gone. */}
-      <p className={styles.srOnly} role="status">{toastShown ? toast?.text : ""}</p>
-      <div ref={toastRef} className={styles.toast} data-show={toastShown || undefined} inert={!toastShown}>
-        <span aria-hidden="true">{toast?.text}</span>
-        {toast?.undo ? <button type="button" onClick={toast.undo}>Undo</button> : null}
-      </div>
+      <ToastPill toast={toast} shown={toastShown} pillRef={toastRef} />
     </main>
   );
 }

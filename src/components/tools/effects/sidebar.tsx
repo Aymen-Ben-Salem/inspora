@@ -5,12 +5,13 @@ import { Bookmark, Check, Maximize2, Minus, Pencil, Star, X } from "lucide-react
 import { type Design, type Layer, type LayerSource, newLayer } from "@/features/tools/effects/design";
 import { effectPicture, libraryUrl } from "@/features/tools/effects/library";
 import { EFFECT_CATEGORIES, EFFECTS, type EffectCategory, type EffectEntry, effectById } from "@/features/tools/effects/table";
+import { fold, searchWords } from "@/features/tools/search";
 import { Option, OptionGroup, Switcher } from "../picker";
 import styles from "../tools.module.css";
-import { SearchField } from "./controls";
+import { SearchField } from "../panel";
 import type { EditorApi } from "./editor-api";
 import { Tile } from "./pictures";
-import { type SavedDesign, fold, presetItems, searchWords, useSavedDesigns } from "./presets-panel";
+import { type SavedDesign, presetItems, useSavedDesigns } from "./presets-panel";
 import fx from "./effects.module.css";
 
 // The sidebar, titled Effects: on a computer from 1200px it sits left of the picture, and below that it is the rail's

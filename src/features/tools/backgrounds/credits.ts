@@ -1,8 +1,9 @@
-import { archivePalette } from "./color/archive-palettes";
-import { coloursAllFrom, sameColourSet } from "./color/palette";
+import { archivePalette } from "../color/archive-palettes";
+import { coloursAllFrom, sameColourSet } from "../color/palette";
 import { lookById } from "./looks";
 import { presetById, sameAsPreset, workPreset } from "./presets";
-import { type Works, workHref } from "./presets/catalog-work";
+import { type Credit as WorkCredit, creditTo } from "../credits/credit";
+import type { Works } from "../credits/works";
 import type { BackgroundDesign } from "./renderer/design";
 
 // Who a design credits. A design names every creator whose work is in it:
@@ -25,15 +26,8 @@ export type Origin = { preset: string | null; palette: string | null };
 
 export const NO_ORIGIN: Origin = { preset: null, palette: null };
 
-export type Credit = {
-  kind: CreditKind;
-  post: string;
-  title: string;
-  /** `username` without the @. */
-  creator: { name: string; username: string };
-  /** The work's page; null for a look's work that isn't public any more (credited by name only). */
-  href: string | null;
-};
+/** A credit Moving Backgrounds gives; a look's work that isn't public any more is credited by name only (no href). */
+export type Credit = WorkCredit<CreditKind>;
 
 /**
  * The origin once a change has settled: a preset stays while the design keeps its shape (look) or its colours (in
@@ -59,7 +53,7 @@ export function designCredits(design: BackgroundDesign, origin: Origin, works: W
   const credits: Credit[] = [];
   const credit = (kind: CreditKind, post: string) => {
     const work = works[post];
-    if (work && !credits.some((c) => c.post === post)) credits.push({ kind, post, title: work.title, creator: work.creator, href: workHref(post) });
+    if (work && !credits.some((c) => c.post === post)) credits.push(creditTo(kind, work));
   };
 
   const preset = workPreset(settled.preset);
@@ -85,9 +79,4 @@ export function leadCredit(credits: readonly Credit[], design: Pick<BackgroundDe
   const shape = credits.find((c) => c.kind === "Shape after");
   if (preset && (!shape || preset.kind === "After" || workPreset(preset.post)?.design.look === design.look)) return preset;
   return shape ?? credits.find((c) => c.kind === "Colours from" || c.kind === "Colours started from") ?? null;
-}
-
-/** The credits as one line: "After Shader Dial by @raul_dronca · Shape after Moving mountains by @nicforey". */
-export function creditLine(credits: readonly Credit[]): string {
-  return credits.map((c) => `${c.kind} ${c.title} by @${c.creator.username}`).join(" · ");
 }

@@ -1,13 +1,13 @@
 "use client";
 
-import { type PointerEvent, type ReactNode, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { type PointerEvent, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Pipette } from "lucide-react";
-import { type Hsv, hexToHsv, hsvToHex } from "@/features/tools/backgrounds/color/hsv";
-import { toHex } from "@/features/tools/backgrounds/color/palette";
-import { useTouchSlider } from "../touch-slider";
-import styles from "../tools.module.css";
+import { type Hsv, hexToHsv, hsvToHex } from "@/features/tools/color/hsv";
+import { toHex } from "@/features/tools/color/palette";
+import { useBrowserValue } from "./browser-value";
+import { useTouchSlider } from "./touch-slider";
+import styles from "./tools.module.css";
 
-const unchanging = () => () => {};
 type EyeDropperWindow = Window & { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } };
 const hasEyeDropper = () => typeof (window as EyeDropperWindow).EyeDropper === "function";
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
@@ -25,7 +25,7 @@ export function ColourPicker({ colour, onLive, onCancel, onDone, children }: { c
   const [hsv, setHsv] = useState<Hsv>(() => hexToHsv(colour));
   const [text, setText] = useState(colour);
   const [shown, setShown] = useState(colour);
-  const eyeDropper = useSyncExternalStore(unchanging, hasEyeDropper, () => false);
+  const eyeDropper = useBrowserValue(hasEyeDropper, false);
   // Once cancelled, the hex field losing focus as the picker closes mustn't bring back what was typed.
   const cancelled = useRef(false);
   // Escape also ends the eyedropper: that one is the eyedropper's, not a cancel.

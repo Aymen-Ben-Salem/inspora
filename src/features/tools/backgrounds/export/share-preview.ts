@@ -1,6 +1,7 @@
 import { MAX_SHARE_IMAGE_BYTES, SHARE_IMAGE } from "../../shares/limits";
 import type { BackgroundDesign } from "../renderer";
-import { ExportError, canvas2d, drawFrame, freeCanvas, withEngine } from "./engine";
+import { ExportError, canvas2d, freeCanvas } from "../../export/job";
+import { drawFrame, withEngine } from "./engine";
 
 // A short link's preview: the design's first loop frame at 1200×630, as a JPEG small enough for the server to take.
 // Drawn on the export canvas like an image export, so the stage keeps playing meanwhile.

@@ -1,6 +1,7 @@
 import type { BackgroundDesign } from "../renderer";
-import { ExportError, canvas2d, drawFrame, freeCanvas, loadPart, wait, withEngine } from "./engine";
-import { type FileCredits, creditComment, withJpegComment, withPngCredits, withWebpCredits } from "./metadata";
+import { ExportError, canvas2d, freeCanvas, loadPart, wait } from "../../export/job";
+import { drawFrame, withEngine } from "./engine";
+import { type FileCredits, creditComment, withJpegComment, withPngCredits, withWebpCredits } from "../../export/metadata";
 import { type DeviceLimits, type ImageFormat, type ImageLayout, type SizeOption, renderSize, stillSupersample } from "./sizes";
 
 // Images: one picture, or a pair for one X post, from a single render. PNG is exact; JPG and WebP are lossy, so

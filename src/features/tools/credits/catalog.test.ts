@@ -5,9 +5,7 @@ vi.mock("server-only", () => ({}));
 const getPostBySlug = vi.fn<(slug: string) => Promise<Post | null>>();
 vi.mock("@/data/posts-repository", () => ({ getPostBySlug: (slug: string) => getPostBySlug(slug) }));
 
-const { CREDITED_POSTS, loadWorks } = await import("./catalog");
-const { ARCHIVE_PALETTES } = await import("../color/archive-palettes");
-const { WORK_PRESETS } = await import("./works");
+const { loadWorks } = await import("./catalog");
 
 const CDN = "https://media.example.test";
 function post(slug: string, media: Post["media"][number], creator: Partial<Post["creator"]> = {}): Post {
@@ -53,14 +51,6 @@ const image = (slug: string): Post["media"][number] => ({
 beforeEach(() => getPostBySlug.mockReset());
 
 describe("credited works from the catalog", () => {
-  it("asks for every post the tool credits, once: the 34 work presets, 23 palettes and two looks' works", () => {
-    for (const p of WORK_PRESETS) expect(CREDITED_POSTS).toContain(p.post);
-    for (const p of ARCHIVE_PALETTES) expect(CREDITED_POSTS).toContain(p.post);
-    expect(CREDITED_POSTS).toEqual(expect.arrayContaining(["moving-mountains", "voice-model"]));
-    expect(new Set(CREDITED_POSTS).size).toBe(CREDITED_POSTS.length);
-    expect(CREDITED_POSTS).toHaveLength(39);
-  });
-
   it("takes title, creator, avatar, clip and poster from the catalog, using its own media URLs", async () => {
     getPostBySlug.mockImplementation(async (slug) =>
       slug === "shader-dial" ? post(slug, video(slug)) : post(slug, image(slug), { name: "Basit", username: undefined, handle: "@basit_designs" }),

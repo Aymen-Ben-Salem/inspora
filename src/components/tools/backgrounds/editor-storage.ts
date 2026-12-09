@@ -1,12 +1,13 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import { toHex } from "@/features/tools/backgrounds/color/palette";
+import { type RefObject, useSyncExternalStore } from "react";
+import { toHex } from "@/features/tools/color/palette";
 import { decodeDesign, encodeDesign } from "@/features/tools/backgrounds/code/link";
 import { type Design, fromLink } from "@/features/tools/backgrounds/editor-state";
 import { effectById } from "@/features/tools/backgrounds/effects";
 import { isFrame } from "@/features/tools/backgrounds/frames";
 import { isLookId } from "@/features/tools/backgrounds/looks";
+import { forgetKept, keep, keptValue, readKept, useWriteBehind } from "../browser-storage";
 
 // What this browser keeps for the editor: conveniences only (the spec's "last tab, current draft, pointer
 // setting"). Saved designs live in the account (ticket 09); saves made here before then wait to move into it.
@@ -18,31 +19,9 @@ const TAB_KEY = "inspora.tools.backgrounds.tab";
 const FOLLOW_KEY = "inspora.tools.followPointer";
 const SAVED_KEY = "inspora.tools.backgrounds.saved";
 
-function read(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-function write(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // full or blocked: nothing is kept
-  }
-}
-function forget(key: string) {
-  try {
-    localStorage.removeItem(key);
-  } catch {
-    // blocked: nothing was kept
-  }
-}
-
 /** A design and its colour locks as kept: its link code and the locks beside it. */
 type Kept = { code: string; locks?: boolean[] };
-const keep = (design: Design): Kept => ({ code: encodeDesign(design), locks: [...design.locks] });
+const asKept = (design: Design): Kept => ({ code: encodeDesign(design), locks: [...design.locks] });
 function restore(kept: Kept): Design | null {
   const link = decodeDesign(kept.code);
   if (!link) return null;
@@ -55,14 +34,14 @@ function restore(kept: Kept): Design | null {
 
 export function readDraft(): Design | null {
   try {
-    const kept = JSON.parse(read(DRAFT_KEY) ?? "null") as Kept | null;
+    const kept = JSON.parse(readKept(DRAFT_KEY) ?? "null") as Kept | null;
     return kept && typeof kept.code === "string" ? restore(kept) : null;
   } catch {
     return null;
   }
 }
 
-export const writeDraft = (design: Design) => write(DRAFT_KEY, JSON.stringify(keep(design)));
+export const writeDraft = (design: Design) => keep(DRAFT_KEY, JSON.stringify(asKept(design)));
 
 // ---- this tab's steps: after a reload, undo and redo still reach what they did, around the draft ----
 
@@ -84,54 +63,40 @@ export function readSteps(design: Design): Steps | null {
 
 export function writeSteps(steps: Steps) {
   try {
-    sessionStorage.setItem(STEPS_KEY, JSON.stringify({ past: steps.past.map(keep), present: keep(steps.present), future: steps.future.map(keep) }));
+    sessionStorage.setItem(STEPS_KEY, JSON.stringify({ past: steps.past.map(asKept), present: asKept(steps.present), future: steps.future.map(asKept) }));
   } catch {
     // full or blocked: a reload starts with no steps behind it
   }
 }
 
+/**
+ * The draft and this tab's steps follow the history a moment after it settles, and at once when the page goes, once
+ * the editor has `opened` what was kept.
+ */
+export function useDraftWriter(steps: Steps, opened: RefObject<boolean>) {
+  useWriteBehind(steps, writeDraftAndSteps, opened);
+}
+const writeDraftAndSteps = (steps: Steps) => {
+  writeDraft(steps.present);
+  writeSteps(steps);
+};
+
 // ---- the last tab of the rail ----
 
-const tabListeners = new Set<() => void>();
-const readTab = () => read(TAB_KEY);
-function subscribeTab(notify: () => void) {
-  tabListeners.add(notify);
-  return () => tabListeners.delete(notify);
-}
+const lastTab = keptValue<string | null>(TAB_KEY, { parse: (raw) => raw, format: (tab) => tab ?? "" });
 
 /** The rail's tab last opened in this browser (null on the server, so the first render matches it). */
-export const useLastTab = () => useSyncExternalStore(subscribeTab, readTab, () => null);
+export const useLastTab = () => useSyncExternalStore(lastTab.subscribe, lastTab.read, () => null);
 
-export function writeTab(tab: string) {
-  write(TAB_KEY, tab);
-  tabListeners.forEach((notify) => notify());
-}
+export const writeTab = (tab: string) => lastTab.write(tab);
 
 // ---- pointer-follow: a setting of this device, not of the design ----
 
-const followListeners = new Set<() => void>();
-const readFollow = () => read(FOLLOW_KEY) === "1";
-
-function subscribeFollow(notify: () => void) {
-  const onStorage = (event: StorageEvent) => event.key === FOLLOW_KEY && notify();
-  followListeners.add(notify);
-  window.addEventListener("storage", onStorage);
-  return () => {
-    followListeners.delete(notify);
-    window.removeEventListener("storage", onStorage);
-  };
-}
+const follow = keptValue(FOLLOW_KEY, { parse: (raw) => raw === "1", format: (on) => (on ? "1" : "0"), acrossTabs: true });
 
 /** Whether the stage follows the pointer on this device, and a way to change it. */
 export function useFollowPointer(): [boolean, (on: boolean) => void] {
-  const on = useSyncExternalStore(subscribeFollow, readFollow, () => false);
-  return [
-    on,
-    (next: boolean) => {
-      write(FOLLOW_KEY, next ? "1" : "0");
-      followListeners.forEach((notify) => notify());
-    },
-  ];
+  return [useSyncExternalStore(follow.subscribe, follow.read, () => false), follow.write];
 }
 
 // ---- saves from before ticket 09, kept in this browser: they move into the account at the first signed-in visit ----
@@ -203,7 +168,7 @@ type StoredSave = { id?: unknown; name?: unknown; code?: unknown; locks?: unknow
 export function readBrowserSaves(): BrowserSave[] {
   if (savesCache) return savesCache;
   try {
-    const raw: unknown = JSON.parse(read(SAVED_KEY) ?? "[]");
+    const raw: unknown = JSON.parse(readKept(SAVED_KEY) ?? "[]");
     savesCache = (Array.isArray(raw) ? (raw as StoredSave[]) : []).flatMap((item) => {
       if (typeof item?.id !== "string" || typeof item.name !== "string") return [];
       const design =
@@ -223,8 +188,8 @@ export function readBrowserSaves(): BrowserSave[] {
 /** Keeps only these of the browser's old saves (the ones not in the account yet); with none left, they're gone. */
 export function keepBrowserSaves(remaining: BrowserSave[]) {
   savesCache = remaining.length ? remaining : NO_SAVES;
-  if (remaining.length) write(SAVED_KEY, JSON.stringify(remaining.map((item) => ({ id: item.id, name: item.name, ...keep(item.design) }))));
-  else forget(SAVED_KEY);
+  if (remaining.length) keep(SAVED_KEY, JSON.stringify(remaining.map((item) => ({ id: item.id, name: item.name, ...asKept(item.design) }))));
+  else forgetKept(SAVED_KEY);
   savesListeners.forEach((notify) => notify());
 }
 
@@ -252,7 +217,7 @@ const HELD_FOR_MS = 30 * 60 * 1000;
 
 export function holdSaveForSignIn(design: Design) {
   try {
-    sessionStorage.setItem(HELD_KEY, JSON.stringify({ ...keep(design), at: Date.now() }));
+    sessionStorage.setItem(HELD_KEY, JSON.stringify({ ...asKept(design), at: Date.now() }));
   } catch {
     // blocked: the design is still the draft, so Save after signing in keeps it
   }

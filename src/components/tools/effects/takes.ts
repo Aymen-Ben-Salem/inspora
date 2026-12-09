@@ -1,4 +1,4 @@
-import type { ArchivePalette } from "@/features/tools/backgrounds/color/archive-palettes";
+import type { ArchivePalette } from "@/features/tools/color/archive-palettes";
 import { type Blend, type Design, type Layer, DEFAULT_MASK, allSettings, isShown, presetLayer, setValue } from "@/features/tools/effects/design";
 import { HOUSE_PRESETS, type PresetId, WORK_PRESETS, houseId, presetById } from "@/features/tools/effects/presets";
 import { EFFECTS, effectById } from "@/features/tools/effects/table";

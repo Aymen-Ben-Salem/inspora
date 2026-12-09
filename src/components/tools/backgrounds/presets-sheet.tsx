@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ARCHIVE_PALETTES } from "@/features/tools/backgrounds/color/archive-palettes";
-import { creditLine, designCredits } from "@/features/tools/backgrounds/credits";
+import { ARCHIVE_PALETTES } from "@/features/tools/color/archive-palettes";
+import { designCredits } from "@/features/tools/backgrounds/credits";
+import { creditLine } from "@/features/tools/credits/credit";
 import { lookById } from "@/features/tools/backgrounds/looks";
 import { HOUSE_PRESETS, type Preset, WORK_PRESETS, type WorkPreset, presetDesign } from "@/features/tools/backgrounds/presets";
-import { type WorkMedia, type Works, workHref } from "@/features/tools/backgrounds/presets/catalog-work";
+import { type WorkMedia, type Works, workHref } from "@/features/tools/credits/works";
 import { queueStill } from "@/features/tools/backgrounds/renderer";
 import { CroppedMedia } from "./cropped-media";
 import { cssStill } from "./live-canvas";

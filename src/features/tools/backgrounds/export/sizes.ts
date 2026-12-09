@@ -7,7 +7,6 @@ export type ImageFormat = "png" | "jpg" | "webp";
 /** One image, or a pair for one X post: the second mirrored, turned, or the other half of one wide picture. */
 export type ImageLayout = "one" | "mirror" | "turn" | "split";
 export type VideoFormat = "mp4" | "webm" | "gif";
-export type Quality = "low" | "medium" | "high" | "max";
 /** A clip's shape: the frame's own, or one named by use. */
 export type VideoShape = "frame" | "9:16" | "4:5" | "1:1" | "16:9";
 

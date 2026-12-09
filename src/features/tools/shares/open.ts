@@ -1,5 +1,6 @@
 import type { ToolsData } from "../db";
-import { readSettings, storesDesigns } from "../designs/settings";
+import type { DesignFormat, DesignFormats } from "../designs/format";
+import { readSettings } from "../designs/settings";
 import type { ToolSlug } from "../list";
 import { SHARE_ID, SHARE_SEGMENT } from "./ids";
 import { type LiveShare, findShare, liveShare } from "./repository";
@@ -20,17 +21,21 @@ export type OpenShare = { id: string; tool: ToolSlug; code: string; title: strin
 /** What a /s/ address shows: a live link, nothing (an unknown or taken-down id), or an address no link can have. */
 export type ShareLookup = { kind: "live"; share: OpenShare } | { kind: "missing" } | { kind: "not-found" };
 
-function openShare(share: LiveShare): OpenShare | null {
-  const settings = readSettings(share.tool, share.settings);
+function openShare(format: DesignFormat, share: LiveShare): OpenShare | null {
+  const settings = readSettings(format, share.settings);
   return settings && PREVIEW_KEY.test(share.previewKey) ? { id: share.id, tool: share.tool, code: settings.code, title: share.title, previewKey: share.previewKey } : null;
 }
 
-/** Looks up a /s/ address for a tool. A database that can't answer throws: the caller answers 503. */
-export async function lookUpShare(data: ToolsData, tool: ToolSlug, segment: string): Promise<ShareLookup> {
+/**
+ * Looks up a /s/ address for a tool, whose format `formats` finds (the tools' registry, from lookup.ts). A database
+ * that can't answer throws: the caller answers 503.
+ */
+export async function lookUpShare(data: ToolsData, tool: ToolSlug, segment: string, formats: DesignFormats): Promise<ShareLookup> {
   // A tool with no short links yet has no /s/ addresses: the site's 404, without asking the database.
-  if (!storesDesigns(tool) || !SHARE_SEGMENT.test(segment)) return { kind: "not-found" };
+  const format = formats(tool);
+  if (!format || !SHARE_SEGMENT.test(segment)) return { kind: "not-found" };
   if (!SHARE_ID.test(segment)) return { kind: "missing" };
   const live = liveShare(await data.read((db) => findShare(db, segment)));
-  const share = live && live.tool === tool ? openShare(live) : null;
+  const share = live && live.tool === tool ? openShare(format, live) : null;
   return share ? { kind: "live", share } : { kind: "missing" };
 }

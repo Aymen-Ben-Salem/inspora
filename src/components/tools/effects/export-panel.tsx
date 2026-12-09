@@ -1,17 +1,17 @@
 "use client";
 
-import { Copy, Download, Link2 } from "lucide-react";
 import { allSettings, BLENDS, type Design, type Frame, frameRatio, isShown, optionLabel, splitParts, type TextPlacement } from "@/features/tools/effects/design";
 import { effectById } from "@/features/tools/effects/table";
 import { fontById } from "@/features/tools/effects/text/fonts";
-import { chooseRadio, Group, Switcher } from "../picker";
+import type { ExportKind } from "@/features/tools/export/kinds";
+import { ExportFoot, ExportMoreRow, Segmented, formatName, mainAction } from "../export-frame";
+import { chooseRadio, Group } from "../picker";
 import styles from "../tools.module.css";
 import { Slider } from "./controls";
 
 // Export, the rail's last tab: Image, Video, Code or Prompt at the top, the choices under them, and at the panel's
 // foot a line saying what you'll get and the main action (rule 3). In the mockup every action says "Mockup".
 
-export type ExportKind = "image" | "video" | "code" | "prompt";
 export type ImageFormat = "png" | "jpg" | "webp" | "svg" | "txt";
 export type ExportChoice = {
   kind: ExportKind;
@@ -24,41 +24,11 @@ export type ExportChoice = {
 };
 export const EXPORT_DEFAULT: ExportChoice = { kind: "image", format: "png", show: "effect", size: "2k", zoom: "in", seconds: 10, code: "html" };
 
-const KINDS: { value: ExportKind; label: string }[] = [
-  { value: "image", label: "Image" },
-  { value: "video", label: "Video" },
-  { value: "code", label: "Code" },
-  { value: "prompt", label: "Prompt" },
-];
-const FORMAT_NAME: Record<ImageFormat, string> = { png: "PNG", jpg: "JPG", webp: "WebP", svg: "SVG", txt: "TXT" };
 /** The long side of each size. */
 const LONG_SIDE: Record<ExportChoice["size"], number> = { "1080": 1080, "2k": 2048, "4k": 3840 };
 const SIZE_NAME: Record<ExportChoice["size"], string> = { "1080": "1080", "2k": "2K", "4k": "4K" };
 /** About how many bytes a pixel takes, for the foot's estimate. */
 const BYTES_PER_PIXEL: Record<ImageFormat, number> = { png: 1.4, jpg: 0.32, webp: 0.22, svg: 0.5, txt: 0.002 };
-
-/** Image, Video, Code or Prompt: at the top of the panel, over the choices. */
-export function ExportKinds({ value, onChange }: { value: ExportKind; onChange: (kind: ExportKind) => void }) {
-  return <Switcher id="export-kind" label="Export as" options={KINDS} value={value} onChange={onChange} />;
-}
-
-function Segmented<T extends string>({ label, value, options, onChange, bare }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (value: T) => void; bare?: boolean }) {
-  const at = Math.max(0, options.findIndex(([v]) => v === value));
-  const buttons = (
-    <div className={styles.segmented} role="radiogroup" aria-label={label} data-count={options.length} onKeyDown={chooseRadio}>
-      {options.map(([v, text], i) => (
-        <button key={v} type="button" role="radio" aria-checked={v === value} tabIndex={i === at ? 0 : -1} onClick={() => onChange(v)}>{text}</button>
-      ))}
-    </div>
-  );
-  if (bare) return buttons;
-  return (
-    <div className={styles.field}>
-      <span className={styles.fieldLabel} aria-hidden="true">{label}</span>
-      {buttons}
-    </div>
-  );
-}
 
 /** The files besides images that the design can make: an effect's own SVG or TXT, while it is the only layer. */
 export function extraFiles(design: Design): ("svg" | "txt")[] {
@@ -97,10 +67,10 @@ export function exportSummary(choice: ExportChoice, design: Design, picture: { w
   if (choice.kind === "image") {
     if (format === "txt") return `TXT · ${Math.round(w / 12)} characters a line`;
     if (format === "svg") return `SVG · ${w} × ${h} · about ${megabytes(w * h * BYTES_PER_PIXEL.svg)}`;
-    if (parts) return `${parts} images · ${w} × ${h} each · ${FORMAT_NAME[format]}`;
+    if (parts) return `${parts} images · ${w} × ${h} each · ${formatName(format)}`;
     // before and after sit side by side in one image
     const width = choice.show === "compare" ? w * 2 : w;
-    return `${width} × ${h} · ${FORMAT_NAME[format]} · about ${megabytes(width * h * BYTES_PER_PIXEL[format])}`;
+    return `${width} × ${h} · ${formatName(format)} · about ${megabytes(width * h * BYTES_PER_PIXEL[format])}`;
   }
   if (choice.kind === "video") {
     const video = videoSize(design.frame, picture, stageRatio, choice.size === "4k" ? "4k" : "1080");
@@ -175,7 +145,7 @@ type OptionsProps = {
 export function ExportOptions({ design, picture, stageRatio, choice, onChange, credits, code, prompt }: OptionsProps) {
   const set = (patch: Partial<ExportChoice>) => onChange({ ...choice, ...patch });
   const files = extraFiles(design);
-  const formats: (readonly [ImageFormat, string])[] = [["png", "PNG"], ["jpg", "JPG"], ["webp", "WebP"], ...files.map((f) => [f, FORMAT_NAME[f]] as const)];
+  const formats: (readonly [ImageFormat, string])[] = [["png", "PNG"], ["jpg", "JPG"], ["webp", "WebP"], ...files.map((f) => [f, formatName(f)] as const)];
   const format = formats.some(([f]) => f === choice.format) ? choice.format : "png";
   const parts = splitParts(design.frame);
   const vector = format === "svg" || format === "txt";
@@ -188,7 +158,7 @@ export function ExportOptions({ design, picture, stageRatio, choice, onChange, c
             <Segmented label="Format" value={format} options={formats} onChange={(f) => set({ format: f })} />
             {!vector && !parts ? <Segmented label="Show" value={choice.show} options={[["effect", "Effect"], ["compare", "Before and after"]]} onChange={(show) => set({ show })} /> : null}
             {files.length ? (
-              <p className={styles.note}>{files.map((f) => FORMAT_NAME[f]).join(" and ")} {files.length === 1 ? "comes" : "come"} from {effectById(design.layers.find((l) => !l.hidden)!.effect)?.name} while it’s the only layer.</p>
+              <p className={styles.note}>{files.map((f) => formatName(f)).join(" and ")} {files.length === 1 ? "comes" : "come"} from {effectById(design.layers.find((l) => !l.hidden)!.effect)?.name} while it’s the only layer.</p>
             ) : null}
             {parts ? <p className={styles.note}>{parts} images for one post on X, cut where the seams are: attach them left to right.</p> : null}
           </Group>
@@ -251,37 +221,17 @@ export function ExportOptions({ design, picture, stageRatio, choice, onChange, c
 export function ExportMore({ choice, phone = false, onMockup }: { choice: ExportChoice; phone?: boolean; onMockup: (what: string) => void }) {
   const second = choice.kind === "image" ? "Copy image" : choice.kind === "code" ? `Download .${choice.code === "html" ? "html" : "jsx"}` : choice.kind === "prompt" ? "Download .md" : null;
   return (
-    <div className={styles.footRow}>
-      {second ? <button type="button" className={styles.textButton} onClick={() => onMockup(second)}>{second}</button> : <span />}
+    <ExportMoreRow second={second ? <button type="button" className={styles.textButton} onClick={() => onMockup(second)}>{second}</button> : null} onCopyLink={() => onMockup("Copy link")}>
       {/* on phones the image goes to the share sheet, and Post to X shares it there */}
       {phone && choice.kind === "image" ? <button type="button" className={styles.textButton} onClick={() => onMockup("Post to X")}>Post to X</button> : null}
-      <button type="button" className={styles.textButton} onClick={() => onMockup("Copy link")}>
-        <Link2 size={14} aria-hidden="true" />
-        Copy link
-      </button>
-    </div>
+    </ExportMoreRow>
   );
 }
 
 /** The panel's foot: what you'll get, the main action, then (on larger screens) the second action and Copy link. */
 export function ExportActions({ choice, summary, format, more, onMockup }: { choice: ExportChoice; summary: string; format: ImageFormat; more: boolean; onMockup: (what: string) => void }) {
-  const main = {
-    image: { label: `Download ${FORMAT_NAME[format]}`, icon: Download },
-    video: { label: "Download MP4", icon: Download },
-    code: { label: "Copy code", icon: Copy },
-    prompt: { label: "Copy prompt", icon: Copy },
-  }[choice.kind];
-  const Icon = main.icon;
-  return (
-    <div className={styles.panelFoot}>
-      <p id="export-summary" className={styles.exportSummary}>{summary}</p>
-      <button type="button" className={styles.primary} aria-describedby="export-summary" onClick={() => onMockup(main.label)}>
-        <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
-        {main.label}
-      </button>
-      {more ? <ExportMore choice={choice} onMockup={onMockup} /> : null}
-    </div>
-  );
+  const main = mainAction(choice.kind, choice.kind === "video" ? "mp4" : format);
+  return <ExportFoot summary={summary} main={main} onMain={() => onMockup(main.label)} more={more ? <ExportMore choice={choice} onMockup={onMockup} /> : null} />;
 }
 
 /** The format the image tab would make now (SVG and TXT only while the design can make them). */

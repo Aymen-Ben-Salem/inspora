@@ -1,18 +1,10 @@
+import { type NamedAfter, mediaFileName, textFileName } from "../../export/names";
 import { type Credit, type Origin, leadCredit } from "../credits";
 import type { LookId } from "../looks/types";
 import { presetById } from "../presets";
 
-// File names: what the design is, who it credits and its size, so two exports never land as "(1)" and a file
-// shared on its own still names its creator: inspora-night-drive-1920x1080.png,
+// Moving Backgrounds' file names (../../export/names): inspora-night-drive-1920x1080.png,
 // inspora-silk-by-raul_dronca-3840x2160-30fps.mp4, inspora-folio-1050x1200-left.png.
-
-const slug = (text: string) =>
-  text
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 
 export type NameParts = {
   design: { look: LookId; origin: Origin };
@@ -26,36 +18,18 @@ export type NameParts = {
   side?: "left" | "right";
 };
 
-/**
- * The file's name. It starts with the Inspora preset the design came from, else its shape, then `-by-<handle>`
- * for the creator the design is after, then the size.
- */
-export function exportFileName({ design, credits, width, height, ext, fps, side }: NameParts): string {
+/** A design's files start with the Inspora preset it came from, else its shape, then the creator it is after. */
+function namedAfter(design: NameParts["design"], credits: readonly Credit[]): NamedAfter {
   const preset = presetById(design.origin.preset);
-  const what = preset?.kind === "house" ? preset.id : design.look;
-  const lead = leadCredit(credits, design);
-  const handle = lead ? slug(lead.creator.username) : "";
-  return [
-    "inspora",
-    slug(what),
-    handle ? `by-${handle}` : "",
-    `${width}x${height}`,
-    fps ? `${fps}fps` : "",
-    side ?? "",
-  ]
-    .filter(Boolean)
-    .join("-")
-    .concat(`.${ext}`);
+  return { what: preset?.kind === "house" ? preset.id : design.look, by: leadCredit(credits, design)?.creator.username ?? null };
 }
 
-/**
- * A code or prompt file's name: like a picture's, without a size: inspora-silk-by-raul_dronca.html,
- * inspora-folio.css, inspora-night-drive-prompt.md.
- */
+/** The file's name: what the design is, `-by-<handle>` for the creator it is after, then the size. */
+export function exportFileName({ design, credits, ...file }: NameParts): string {
+  return mediaFileName({ ...namedAfter(design, credits), ...file });
+}
+
+/** A code or prompt file's name: like a picture's, without a size. */
 export function codeFileName({ design, credits, ext, suffix }: Pick<NameParts, "design" | "credits" | "ext"> & { suffix?: string }): string {
-  const preset = presetById(design.origin.preset);
-  const what = preset?.kind === "house" ? preset.id : design.look;
-  const lead = leadCredit(credits, design);
-  const handle = lead ? slug(lead.creator.username) : "";
-  return ["inspora", slug(what), handle ? `by-${handle}` : "", suffix ?? ""].filter(Boolean).join("-").concat(`.${ext}`);
+  return textFileName({ ...namedAfter(design, credits), ext, suffix });
 }

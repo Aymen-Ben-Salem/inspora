@@ -1,5 +1,5 @@
-// The works on Inspora the tool credits: the posts its work presets, archive palettes and two looks were made
-// after. The catalog (server) resolves them; a work that isn't public is missing, and what is made after it hides.
+// The works on Inspora a tool credits: the posts its presets, palettes and shapes were made after. The catalog
+// (server, catalog.ts) resolves them; a work that isn't public is missing, and what is made after it hides.
 
 /** A work's own media in the catalog, used as it is (never copied into the tool's storage). */
 export type WorkMedia = {

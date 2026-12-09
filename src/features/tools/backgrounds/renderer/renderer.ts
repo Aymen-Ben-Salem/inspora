@@ -1,4 +1,4 @@
-import { hexToOklab } from "../color/oklab";
+import { hexToOklab } from "../../color/oklab";
 import type { EffectSetting } from "../effects/types";
 import { type Catalog, type EffectProgram, type LookProgram, changesEveryFrameIn, lookIn } from "./catalog";
 import type { BackgroundDesign, DrawResult, FrameRequest } from "./design";

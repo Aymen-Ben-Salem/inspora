@@ -7,17 +7,20 @@ import type { Design } from "@/features/tools/backgrounds/editor-state";
 import { changesEveryFrame } from "@/features/tools/backgrounds/effects";
 import { type ClipChoicePlan, type ExportChoice, type ImagePlan, clipChoicePlan, imagePlan, summaryLine } from "@/features/tools/backgrounds/export/choice";
 import { clipPlan } from "@/features/tools/backgrounds/export/clip";
-import { deliver } from "@/features/tools/backgrounds/export/deliver";
-import { ExportError, PART_FAILED, deviceLimits, isCancel, isTouchDevice } from "@/features/tools/backgrounds/export/engine";
+import { deliver } from "@/features/tools/export/deliver";
+import { ExportError, PART_FAILED, isCancel, isTouchDevice } from "@/features/tools/export/job";
+import { deviceLimits } from "@/features/tools/backgrounds/export/engine";
 import { sampleImage } from "@/features/tools/backgrounds/export/estimate";
 import { type GifSample, gifBytes, makeGif, sampleGif } from "@/features/tools/backgrounds/export/gif";
 import { IMAGE_EXT, copyImage, makeImages } from "@/features/tools/backgrounds/export/image";
-import { creditComment, fileCredits } from "@/features/tools/backgrounds/export/metadata";
+import { fileCredits } from "@/features/tools/backgrounds/export/metadata";
+import { creditComment } from "@/features/tools/export/metadata";
 import { exportFileName } from "@/features/tools/backgrounds/export/names";
 import { recordVideo, recorderType } from "@/features/tools/backgrounds/export/recorder";
-import { DEFAULT_LIMITS, type DeviceLimits, fileSizeText } from "@/features/tools/backgrounds/export/sizes";
-import { type VideoRequest, type VideoSample, type VideoSetup, encodeVideo, encodesFormat, hasVideoEncoder, sampleVideo, videoBytes, videoSetup, warmMuxer } from "@/features/tools/backgrounds/export/video";
-import { videoBitrate } from "@/features/tools/backgrounds/export/video-config";
+import { DEFAULT_LIMITS, type DeviceLimits, type VideoFormat, fileSizeText } from "@/features/tools/backgrounds/export/sizes";
+import { type VideoRequest, encodeVideo, encodesFormat, sampleVideo, videoSetup } from "@/features/tools/backgrounds/export/video";
+import { type VideoSample, type VideoSetup, hasVideoEncoder, videoBytes, warmMuxer } from "@/features/tools/export/video";
+import { videoBitrate } from "@/features/tools/export/video-config";
 import { supportsWebGL2 } from "@/features/tools/backgrounds/renderer";
 
 // The export panel's engine room: what this browser can make, the size estimate over the button (measured by a
@@ -51,7 +54,7 @@ export type Exporter = {
   image: ImagePlan;
   clip: ClipChoicePlan | null;
   /** The format a clip comes out in: WebM where MP4 can only be recorded. */
-  clipFormat: string;
+  clipFormat: VideoFormat;
   summary: string | null;
   /** Why the main action can't run (no WebGL2, a size this browser can't encode, too big a file), or null. */
   blocked: string | null;

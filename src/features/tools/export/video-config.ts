@@ -1,6 +1,7 @@
-import type { Quality } from "./sizes";
-
 // How a clip is encoded: its bitrate for each quality, and the codec strings WebCodecs is asked for. Pure.
+
+/** How good a clip is, against how big its file is. */
+export type Quality = "low" | "medium" | "high" | "max";
 
 /**
  * Bitrates at 1080p and 60 fps, in bits a second: Max is 20 Mbit/s. High (the default) leaves enough for the

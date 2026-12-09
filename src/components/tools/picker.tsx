@@ -216,6 +216,23 @@ export function chooseRadio(event: KeyboardEvent<HTMLElement>) {
 }
 
 /**
+ * A menu's radios moved through without choosing: the arrows move the focus, up and down by one, left and right by
+ * `across` (a column's rows, in a menu set out in columns); Home and End go to the first and last. Enter or a click
+ * chooses. The menu is one Tab stop, which follows the focus.
+ */
+export function moveRadio(event: KeyboardEvent<HTMLElement>, across = 1) {
+  const radios = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')];
+  const index = radios.indexOf(document.activeElement as HTMLElement);
+  if (index < 0) return;
+  const step = { ArrowDown: 1, ArrowRight: across, ArrowUp: -1, ArrowLeft: -across, Home: -radios.length, End: radios.length }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  const next = radios[Math.max(0, Math.min(radios.length - 1, index + step))];
+  radios.forEach((r) => (r.tabIndex = r === next ? 0 : -1));
+  next.focus();
+}
+
+/**
  * Spread on a button whose `disabled` changes. Firefox brings back the disabled state a button had before a reload,
  * ahead of React, which then never corrects it (an Undo left enabled with nothing to undo); this attribute stops it.
  * React's types don't list it for buttons, so it comes as a spread.

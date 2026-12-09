@@ -2,7 +2,8 @@
 
 import { deleteR2StorageKeys, putR2PublicObjectOnce } from "@/storage/r2";
 import { toolsLimits } from "../access";
-import { loadWorks } from "../backgrounds/presets/catalog";
+import { loadWorks } from "../credits/catalog";
+import { designFormat } from "../formats";
 import { toolsData } from "../server-data";
 import { sessionViewer } from "../viewer";
 import { type ShareResult, createShare } from "./service";
@@ -19,6 +20,7 @@ export async function createShareLink(form: FormData): Promise<ShareResult> {
     return await createShare(
       {
         data: toolsData,
+        formats: designFormat,
         works: (posts) => loadWorks(posts),
         storePreview: (storageKey, bytes) => putR2PublicObjectOnce({ storageKey, bytes, contentType: "image/jpeg" }),
         removePreview: (storageKey) => deleteR2StorageKeys([storageKey]),

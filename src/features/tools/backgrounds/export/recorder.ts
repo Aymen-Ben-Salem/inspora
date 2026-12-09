@@ -1,7 +1,8 @@
 import { changesEveryFrame } from "../effects";
-import { ExportError, drawFrame, wait, withEngine } from "./engine";
+import { ExportError, wait } from "../../export/job";
+import { drawFrame, withEngine } from "./engine";
 import { type VideoRequest, frameRequest } from "./video";
-import { videoBitrate } from "./video-config";
+import { videoBitrate } from "../../export/video-config";
 
 // Where WebCodecs is missing, a WebM is recorded from the export canvas in real time: each frame is drawn when its
 // moment comes and handed to the browser's recorder, so the clip takes as long to make as it lasts (30 fps, long

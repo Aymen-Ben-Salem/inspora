@@ -1,8 +1,7 @@
-import { decodeDesign } from "../backgrounds/code/link";
-import { designCredits } from "../backgrounds/credits";
-import type { Works } from "../backgrounds/presets/catalog-work";
 import type { ToolsLimits } from "../access";
+import type { Works } from "../credits/works";
 import type { ToolsData } from "../db";
+import type { DesignFormats } from "../designs/format";
 import { designSettings } from "../designs/settings";
 import { isToolSlug } from "../list";
 import { shareId } from "./ids";
@@ -10,14 +9,16 @@ import { sharePreviewJpeg } from "./image";
 import { MAX_SHARE_IMAGE_BYTES } from "./limits";
 import { sharePath, sharePreviewKey } from "./open";
 import { findShare, liveShare, recordShare, shareAllowance } from "./repository";
-import { creditablePosts, shareTitle } from "./title";
+import { fitTitle } from "./title";
 
 // Short links: made by signed-in accounts from the editor, opened by anyone. A link shows only what the tool wrote:
-// the design's settings (read with the link decoder), the title the server writes from the design and the catalog,
+// the design's settings (read by the tool's format), the title the tool writes from the design and the catalog,
 // and the preview picture the server encoded. Each is stored once under its hash and never changed.
 
 export type ShareDeps = {
   data: ToolsData;
+  /** Each tool's design format (the tools' registry, formats.ts); a tool without one has no short links. */
+  formats: DesignFormats;
   /** The credited works that are public now, from the catalog. */
   works: (posts: string[]) => Promise<Works>;
   /** Stores a preview at its key, once: a key always holds the same picture. */
@@ -47,17 +48,19 @@ export async function createShare(deps: ShareDeps, account: ShareAccount, form: 
   const code = form.get("code");
   const image = form.get("image");
   if (!isToolSlug(tool) || typeof code !== "string" || !(image instanceof Blob) || image.size > MAX_SHARE_IMAGE_BYTES) return invalid;
-  const settings = designSettings(tool, code);
-  const design = settings && decodeDesign(settings.code);
-  if (!settings || !design) return invalid;
+  const format = deps.formats(tool);
+  const read = format && designSettings(format, code);
+  if (!read) return invalid;
+  const { settings, design } = read;
 
   const now = deps.data.now?.() ?? new Date();
   if (!(await deps.data.read((db) => shareAllowance(db, account.userId, account.limits.shareLinks, now)))) return { ok: false, reason: "limited" };
 
   const jpeg = await sharePreviewJpeg(new Uint8Array(await image.arrayBuffer()));
   if (!jpeg) return invalid;
-  const works = await deps.works(creditablePosts(design));
-  const title = shareTitle(design, designCredits(design, design.origin, works));
+  const works = await deps.works([...design.credited]);
+  const title = fitTitle(design.title(works));
+  if (!title) return invalid;
   const id = shareId({ tool, code: settings.code, title, image: jpeg });
 
   const known = await deps.data.read((db) => findShare(db, id));

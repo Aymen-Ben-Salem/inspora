@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 import { ArrowLeftRight, Hash, ImageUp, RotateCcw, Shuffle } from "lucide-react";
-import { ARCHIVE_PALETTES } from "@/features/tools/backgrounds/color/archive-palettes";
-import { hexList } from "@/features/tools/backgrounds/color/palette";
-import { shuffleColours } from "@/features/tools/backgrounds/color/shuffle";
+import { ARCHIVE_PALETTES } from "@/features/tools/color/archive-palettes";
+import { hexList } from "@/features/tools/color/palette";
+import { shuffleColours } from "@/features/tools/color/shuffle";
 import { type Layer, isShown, setValue, usesPictureColours } from "@/features/tools/effects/design";
 import { type ColourRole, type EffectEntry, effectById } from "@/features/tools/effects/table";
-import { ColourPicker } from "../backgrounds/colour-picker";
+import { ColourPicker } from "../colour-picker";
 import { Group, Option, OptionGroup, OWN_DISABLED_STATE, Switcher } from "../picker";
 import styles from "../tools.module.css";
 import { Choice, RoleSwatch } from "./controls";

@@ -1,4 +1,4 @@
-import { hexToOklab } from "../color/oklab";
+import { hexToOklab } from "../../color/oklab";
 import { blocks, card, drops, rain, reeds, ripple, shatter } from "./glass";
 import { droste, prism, smear, vignette } from "./lens";
 import { bloom, halation, motes, shade, torch } from "./light";

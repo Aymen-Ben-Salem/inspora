@@ -3,6 +3,8 @@ import { encodeDesign } from "../backgrounds/code/link";
 import { DEFAULT_PRESET, HOUSE_PRESETS, presetDesign } from "../backgrounds/presets";
 import type { ToolsLimits } from "../access";
 import { createToolsTestDatabase } from "../test-database";
+import { designFormat } from "../formats";
+import type { DesignFormat, DesignFormats } from "./format";
 import { deleteAccountDesigns } from "./repository";
 import { type DesignsAccount, deleteSavedDesign, renameSavedDesign, saveDesign, savedDesigns } from "./service";
 
@@ -22,10 +24,30 @@ const ana: DesignsAccount = { userId: "user_ana", limits: limits(500) };
 const ben: DesignsAccount = { userId: "user_ben", limits: limits(500) };
 const codeOf = (index: number) => encodeDesign({ ...presetDesign(HOUSE_PRESETS[index]), frame: "fill", origin: { preset: HOUSE_PRESETS[index].id, palette: null } });
 const folio = codeOf(0);
-const save = (account: DesignsAccount, input: Record<string, unknown>) => saveDesign(db.data, account, { tool: "backgrounds", name: "Folio", code: folio, ...input });
+const save = (account: DesignsAccount, input: Record<string, unknown>) => saveDesign(db.data, account, { tool: "backgrounds", name: "Folio", code: folio, ...input }, designFormat);
 const rows = async () => (await db.sql("select user_id, name, settings from tool_designs order by created_at")).rows as { user_id: string; name: string; settings: unknown }[];
 
 describe("saved designs", () => {
+  it("keeps any tool's designs through a format of its own, with colour locks matched to its colours", async () => {
+    // A stand-in tool: a code is a word and its colours ("glass-ffffff-000000").
+    const glass: DesignFormat = {
+      maxCodeLength: 32,
+      read: (code) => (/^[a-z]+(-[0-9a-f]{6})*$/.test(code) ? { code, colours: code.split("-").length - 1, credited: [], title: () => "Glass" } : null),
+    };
+    const formats: DesignFormats = (tool) => (tool === "effects" ? glass : null);
+    const kept = await saveDesign(db.data, ana, { tool: "effects", name: "Glass", code: "glass-ffffff-000000", locks: [true, false] }, formats);
+    expect(kept).toMatchObject({ ok: true, design: { name: "Glass", code: "glass-ffffff-000000", locks: [true, false] } });
+    expect(await saveDesign(db.data, ana, { tool: "effects", name: "Glass", code: "glass-ffffff", locks: [true, false] }, formats)).toEqual({ ok: false, reason: "invalid" });
+    expect(await saveDesign(db.data, ana, { tool: "effects", name: "Glass", code: "Glass!" }, formats)).toEqual({ ok: false, reason: "invalid" });
+    const listed = await savedDesigns(db.data, ana, "effects", formats);
+    expect(listed.ok && listed.designs.map((d) => d.code)).toEqual(["glass-ffffff-000000"]);
+    const id = kept.ok ? kept.design.id : "";
+    expect(await renameSavedDesign(db.data, ana, { tool: "effects", id, name: "Clear glass" }, formats)).toMatchObject({ ok: true, design: { id, name: "Clear glass" } });
+    // A tool without a format keeps nothing: Image Effects on the site, until its codes are settled.
+    expect(await savedDesigns(db.data, ana, "effects", designFormat)).toEqual({ ok: true, designs: [] });
+    expect(await saveDesign(db.data, ana, { tool: "effects", name: "Glass", code: "glass-ffffff" }, designFormat)).toEqual({ ok: false, reason: "invalid" });
+  });
+
   it("keeps a design's settings in the account and lists them newest first, only to their owner", async () => {
     expect(DEFAULT_PRESET.id).toBe(HOUSE_PRESETS[0].id);
     const first = await save(ana, { locks: [true, false, false, false].slice(0, presetDesign(HOUSE_PRESETS[0]).colours.length) });
@@ -34,7 +56,7 @@ describe("saved designs", () => {
     await save(ben, {});
     expect(first).toMatchObject({ ok: true, existing: false, design: { name: "Folio", code: folio } });
     expect(second).toMatchObject({ ok: true, design: { name: "Second one", locks: null } });
-    const listed = await savedDesigns(db.data, ana, "backgrounds");
+    const listed = await savedDesigns(db.data, ana, "backgrounds", designFormat);
     expect(listed.ok && listed.designs.map((d) => d.name)).toEqual(["Second one", "Folio"]);
     expect(listed.ok && listed.designs[1].locks).toEqual(first.ok ? first.design.locks : null);
     // Settings only: a version, the code and the locks, nothing else.
@@ -72,7 +94,7 @@ describe("saved designs", () => {
       { savedAt: 1 },
     ];
     for (const input of hostile) expect(await save(ana, input), JSON.stringify(input)).toEqual({ ok: false, reason: "invalid" });
-    for (const input of [null, "folio", [folio], 1]) expect(await saveDesign(db.data, ana, input)).toEqual({ ok: false, reason: "invalid" });
+    for (const input of [null, "folio", [folio], 1]) expect(await saveDesign(db.data, ana, input, designFormat)).toEqual({ ok: false, reason: "invalid" });
     expect(await rows()).toEqual([]);
   });
 
@@ -97,10 +119,10 @@ describe("saved designs", () => {
   it("renames only the owner's design, to a clean name", async () => {
     const saved = await save(ana, {});
     const id = saved.ok ? saved.design.id : "";
-    expect(await renameSavedDesign(db.data, ben, { tool: "backgrounds", id, name: "Mine now" })).toEqual({ ok: false, reason: "missing" });
-    expect(await renameSavedDesign(db.data, ana, { tool: "backgrounds", id, name: "\n" })).toEqual({ ok: false, reason: "invalid" });
-    expect(await renameSavedDesign(db.data, ana, { tool: "backgrounds", id: "1; drop table tool_designs", name: "X" })).toEqual({ ok: false, reason: "missing" });
-    expect(await renameSavedDesign(db.data, ana, { tool: "backgrounds", id, name: " Hero\tblue " })).toMatchObject({ ok: true, design: { id, name: "Hero blue" } });
+    expect(await renameSavedDesign(db.data, ben, { tool: "backgrounds", id, name: "Mine now" }, designFormat)).toEqual({ ok: false, reason: "missing" });
+    expect(await renameSavedDesign(db.data, ana, { tool: "backgrounds", id, name: "\n" }, designFormat)).toEqual({ ok: false, reason: "invalid" });
+    expect(await renameSavedDesign(db.data, ana, { tool: "backgrounds", id: "1; drop table tool_designs", name: "X" }, designFormat)).toEqual({ ok: false, reason: "missing" });
+    expect(await renameSavedDesign(db.data, ana, { tool: "backgrounds", id, name: " Hero\tblue " }, designFormat)).toMatchObject({ ok: true, design: { id, name: "Hero blue" } });
     expect((await rows())[0].name).toBe("Hero blue");
   });
 
@@ -124,14 +146,14 @@ describe("saved designs", () => {
     await deleteSavedDesign(db.data, ana, { tool: "backgrounds", id: removed?.id });
     const back = await save(ana, { name: removed?.name, code: removed?.code, savedAt: removed?.savedAt });
     expect(back).toMatchObject({ ok: true, design: { name: "Folio", savedAt: "2026-12-06T12:00:00.000Z" } });
-    const listed = await savedDesigns(db.data, ana, "backgrounds");
+    const listed = await savedDesigns(db.data, ana, "backgrounds", designFormat);
     expect(listed.ok && listed.designs.map((d) => d.name)).toEqual(["Newer", "Folio"]);
   });
 
   it("leaves out stored settings that no longer read as a design", async () => {
     await save(ana, {});
     await db.sql(`update tool_designs set settings = settings || '{"extra": 1}'::jsonb`);
-    const listed = await savedDesigns(db.data, ana, "backgrounds");
+    const listed = await savedDesigns(db.data, ana, "backgrounds", designFormat);
     expect(listed).toEqual({ ok: true, designs: [] });
   });
 

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { NO_ORIGIN, type Origin, creditLine, designCredits, leadCredit, settleOrigin } from "./credits";
-import { archivePalette } from "./color/archive-palettes";
+import { NO_ORIGIN, type Origin, designCredits, leadCredit, settleOrigin } from "./credits";
+import { creditLine } from "../credits/credit";
+import { archivePalette } from "../color/archive-palettes";
 import { DEFAULT_PRESET, presetDesign, workPreset } from "./presets";
-import type { Work, Works } from "./presets/catalog-work";
+import type { Work, Works } from "../credits/works";
 import type { BackgroundDesign } from "./renderer/design";
 
 const work = (post: string, title: string, username: string): Work => ({ post, title, creator: { name: username, username }, avatar: null, media: null });

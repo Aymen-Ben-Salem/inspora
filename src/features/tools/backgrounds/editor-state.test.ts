@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { ARCHIVE_PALETTES, archivePalette, isRichPalette } from "./color/archive-palettes";
-import { addColour, removeColour } from "./color/palette";
+import { ARCHIVE_PALETTES, archivePalette, isRichPalette } from "../color/archive-palettes";
+import { addColour, removeColour } from "../color/palette";
 import { decodeDesign, encodeDesign } from "./code/link";
 import { EFFECT_IDS, effectById } from "./effects";
 import {
   DEFAULT_DESIGN,
   REMIX_MIXES,
+  canRedo,
+  canUndo,
   fromLink,
   fromPreset,
   historyReducer,
@@ -24,6 +26,17 @@ import { PRESETS, presetById, sameAsPreset } from "./presets";
 const preset = (id: string) => fromPreset(presetById(id)!);
 
 describe("history", () => {
+  it("says when Undo and Redo have a step to take", () => {
+    let state = initialHistory();
+    expect([canUndo(state), canRedo(state)]).toEqual([false, false]);
+    state = historyReducer(state, { type: "edit", patch: { size: 1.2 }, live: true }); // a drag still going
+    expect([canUndo(state), canRedo(state)]).toEqual([true, false]);
+    state = historyReducer(historyReducer(state, { type: "commit" }), { type: "undo" });
+    expect([canUndo(state), canRedo(state)]).toEqual([false, true]);
+    state = historyReducer(state, { type: "pick", patch: { colours: ["#ff0000", ...state.present.colours.slice(1)] } }); // a colour being tried
+    expect([canUndo(state), canRedo(state)]).toEqual([true, false]);
+  });
+
   it("lands a slider drag as one undo step", () => {
     let state = initialHistory();
     const start = state.present.size;

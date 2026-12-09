@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isHex } from "../color/oklab";
+import { isHex } from "../../color/oklab";
 import { DEFAULT_LOOK, LOOKS, LOOK_IDS, defaultExtra, isLookId, lookById } from ".";
 
 // The 29 looks Marko rebuilt from X posts (from: 'x-…' at dd71277): the team keeps them out.

@@ -4,7 +4,7 @@ import { type RefObject, useCallback, useRef, useState } from "react";
 import { AlignCenter, AlignLeft, AlignRight, ChevronDown, Plus, Trash2 } from "lucide-react";
 import { MAX_TEXT_LENGTH, MAX_TEXTS, TEXT_PLACEMENTS, type TextBlock, addText, removeText, updateText } from "@/features/tools/effects/design";
 import { FONT_GROUPS, FONTS, fontById } from "@/features/tools/effects/text/fonts";
-import { ColourPicker } from "../backgrounds/colour-picker";
+import { ColourPicker } from "../colour-picker";
 import { chooseRadio, Group, Option, OptionGroup, OWN_DISABLED_STATE, Picker, Switcher } from "../picker";
 import styles from "../tools.module.css";
 import { RoleSwatch, Slider } from "./controls";

@@ -48,12 +48,6 @@ export function framePhase(plan: ClipPlan, index: number): number {
   return phase < 0 ? phase + TAU : phase;
 }
 
-/** When frame `index` starts, in microseconds (WebCodecs' clock): whole microseconds that never drift. */
-export const frameTimestamp = (plan: Pick<ClipPlan, "fps">, index: number) => Math.round((index * 1e6) / plan.fps);
-
-/** How long frame `index` lasts, in microseconds: the gap to the next frame's start. */
-export const frameDuration = (plan: Pick<ClipPlan, "fps">, index: number) => frameTimestamp(plan, index + 1) - frameTimestamp(plan, index);
-
 /**
  * A GIF's frame delays in hundredths of a second (the only unit GIF has). At 15 fps a frame lasts 6⅔: the delays
  * run 7, 7, 6, so every three frames take exactly a fifth of a second and the clip keeps its length.

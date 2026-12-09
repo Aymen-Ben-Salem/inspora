@@ -1,67 +1,11 @@
 "use client";
 
-import { type CSSProperties, type ReactNode, type RefObject, useId, useState } from "react";
-import { ChevronDown, Search, X } from "lucide-react";
+import { type CSSProperties, type ReactNode, useId, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { chooseRadio } from "../picker";
 import { useTouchSlider } from "../touch-slider";
 import styles from "../tools.module.css";
 import fx from "./effects.module.css";
-
-/** No visible scrollbar in a panel: a soft fade at the top or bottom says there is more to scroll to. */
-export function scrollFade(node: HTMLElement | null) {
-  if (!node) return;
-  const update = () => {
-    node.toggleAttribute("data-more-above", node.scrollTop > 2);
-    node.toggleAttribute("data-more-below", node.scrollTop + node.clientHeight < node.scrollHeight - 2);
-  };
-  update();
-  const resize = new ResizeObserver(update);
-  resize.observe(node);
-  for (const child of node.children) resize.observe(child);
-  const mutations = new MutationObserver(() => {
-    for (const child of node.children) resize.observe(child);
-    update();
-  });
-  mutations.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
-  node.addEventListener("scroll", update, { passive: true });
-  return () => {
-    resize.disconnect();
-    mutations.disconnect();
-    node.removeEventListener("scroll", update);
-  };
-}
-
-/** A search field; Escape clears it. */
-export function SearchField({ value, onChange, inputRef, placeholder, label, shortcut }: { value: string; onChange: (value: string) => void; inputRef?: RefObject<HTMLInputElement | null>; placeholder: string; label: string; shortcut?: string }) {
-  return (
-    <div className={styles.search}>
-      <Search size={15} strokeWidth={1.75} aria-hidden="true" />
-      <input
-        ref={inputRef}
-        type="search"
-        value={value}
-        placeholder={placeholder}
-        aria-label={label}
-        aria-keyshortcuts={shortcut}
-        autoComplete="off"
-        spellCheck={false}
-        enterKeyHint="search"
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape" || !value) return;
-          event.preventDefault();
-          event.stopPropagation();
-          onChange("");
-        }}
-      />
-      {value ? (
-        <button type="button" aria-label="Clear search" onClick={() => { onChange(""); inputRef?.current?.focus(); }}>
-          <X size={14} strokeWidth={2} aria-hidden="true" />
-        </button>
-      ) : null}
-    </div>
-  );
-}
 
 const decimals = (step: number) => (step >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(step))));
 

@@ -1,6 +1,7 @@
 "use server";
 
 import { toolsLimits } from "../access";
+import { designFormat } from "../formats";
 import { toolsData } from "../server-data";
 import { sessionViewer } from "../viewer";
 import {
@@ -29,15 +30,15 @@ async function asAccount<T>(work: (account: DesignsAccount) => Promise<DesignsRe
 }
 
 export async function listMyDesigns(tool: unknown): Promise<DesignsResult<{ designs: SavedDesign[] }>> {
-  return asAccount((account) => savedDesigns(toolsData, account, tool));
+  return asAccount((account) => savedDesigns(toolsData, account, tool, designFormat));
 }
 
 export async function saveMyDesign(input: unknown): Promise<DesignsResult<{ design: SavedDesign; existing: boolean }>> {
-  return asAccount((account) => saveDesign(toolsData, account, input));
+  return asAccount((account) => saveDesign(toolsData, account, input, designFormat));
 }
 
 export async function renameMyDesign(input: unknown): Promise<DesignsResult<{ design: SavedDesign }>> {
-  return asAccount((account) => renameSavedDesign(toolsData, account, input));
+  return asAccount((account) => renameSavedDesign(toolsData, account, input, designFormat));
 }
 
 export async function deleteMyDesign(input: unknown): Promise<DesignsResult<{ removed: boolean }>> {

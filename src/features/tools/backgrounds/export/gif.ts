@@ -1,8 +1,9 @@
 import type { BackgroundDesign } from "../renderer";
 import { type ClipPlan, framePhase, gifDelays, noiseFrame } from "./clip";
-import { type Engine, drawFrame, loadPart, readPixels, releaseReader, withEngine, yieldToPage } from "./engine";
+import { loadPart, yieldToPage } from "../../export/job";
+import { type Engine, drawFrame, readPixels, releaseReader, withEngine } from "./engine";
 import { PaletteIndex, type Rgb, clipPalette, ditherFrame, ditherSpread } from "./gif-palette";
-import { gifComment } from "./metadata";
+import { gifComment } from "../../export/metadata";
 import { type DeviceLimits, clipSupersample } from "./sizes";
 
 // GIFs: one palette for the whole clip, every frame dithered to it (ordered, so the pattern holds still), delays in

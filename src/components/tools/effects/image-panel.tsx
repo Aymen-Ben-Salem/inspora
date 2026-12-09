@@ -3,12 +3,12 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
 import { LIBRARY, LIBRARY_SERIES, type LibraryImage, type LibrarySeries, libraryUrl } from "@/features/tools/effects/library";
+import { fold, searchWords } from "@/features/tools/search";
 import { Group, Option, OptionGroup } from "../picker";
 import styles from "../tools.module.css";
-import { SearchField } from "./controls";
+import { SearchField } from "../panel";
 import type { EditorApi } from "./editor-api";
 import type { OwnImage } from "./pictures";
-import { fold, searchWords } from "./presets-panel";
 import fx from "./effects.module.css";
 
 /** Up to 12 of your images are kept (in the mockup, for this visit). */

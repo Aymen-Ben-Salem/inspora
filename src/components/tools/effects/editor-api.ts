@@ -1,4 +1,4 @@
-import type { Works } from "@/features/tools/backgrounds/presets/catalog-work";
+import type { Works } from "@/features/tools/credits/works";
 import type { Design, Layer } from "@/features/tools/effects/design";
 import type { Picture } from "./render";
 

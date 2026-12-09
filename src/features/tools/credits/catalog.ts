@@ -2,19 +2,10 @@ import "server-only";
 
 import { getPostBySlug } from "@/data/posts-repository";
 import type { Post } from "@/domain/post";
-import { ARCHIVE_PALETTES } from "../color/archive-palettes";
-import { LOOKS } from "../looks";
-import type { Work, WorkMedia, Works } from "./catalog-work";
-import { WORK_PRESETS } from "./works";
+import type { Work, WorkMedia, Works } from "./works";
 
-/** Every post the tool credits: its work presets, its archive palettes and the works two looks are shaped after. */
-export const CREDITED_POSTS: readonly string[] = [
-  ...new Set([
-    ...WORK_PRESETS.map((preset) => preset.post),
-    ...ARCHIVE_PALETTES.map((palette) => palette.post),
-    ...LOOKS.flatMap((look) => (look.shapeAfter ? [look.shapeAfter.post] : [])),
-  ]),
-];
+// The works on Inspora a tool credits, read from the catalog by slug. Each tool names the posts its presets,
+// palettes and shapes were made after; a work that isn't public is missing, and what is made after it hides.
 
 function mediaOf(post: Post): WorkMedia | null {
   const media = post.media[0];
@@ -58,7 +49,7 @@ function workOf(post: Post): Work {
  * live, creator not removed). A post that is gone, unpublished or failing to load is left out, and the presets,
  * palettes and credits made after it hide. The media are the catalog's own URLs.
  */
-export async function loadWorks(posts: readonly string[] = CREDITED_POSTS): Promise<Works> {
+export async function loadWorks(posts: readonly string[]): Promise<Works> {
   const found = await Promise.all(
     posts.map(async (slug) => {
       const post = await getPostBySlug(slug).catch(() => null);

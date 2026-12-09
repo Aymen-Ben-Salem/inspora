@@ -1,9 +1,11 @@
 import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeDesign } from "../backgrounds/code/link";
-import type { Works } from "../backgrounds/presets/catalog-work";
+import type { Works } from "../credits/works";
 import { HOUSE_PRESETS, WORK_PRESETS, presetDesign } from "../backgrounds/presets";
 import type { ToolsLimits } from "../access";
+import type { DesignFormat, DesignFormats } from "../designs/format";
+import { designFormat } from "../formats";
 import { createToolsTestDatabase } from "../test-database";
 import { SHARE_ID } from "./ids";
 import { forgetShareCreator, sharesBy, takeDownShare } from "./repository";
@@ -26,6 +28,7 @@ const works: Works = {
 const stored = new Map<string, Buffer>();
 const deps: ShareDeps = {
   data: undefined as never,
+  formats: designFormat,
   works: vi.fn(async (posts: string[]) => Object.fromEntries(posts.flatMap((post) => (works[post] ? [[post, works[post]]] : [])))),
   storePreview: vi.fn(async (key: string, bytes: Uint8Array) => void stored.set(key, Buffer.from(bytes))),
   removePreview: vi.fn(async (key: string) => void stored.delete(key)),
@@ -160,21 +163,21 @@ describe("short links", () => {
     vi.mocked(deps.storePreview).mockClear();
     expect(await share(ben)).toEqual({ ok: false, reason: "taken-down" });
     expect(deps.storePreview).not.toHaveBeenCalled();
-    expect(await lookUpShare(db.data, "backgrounds", id)).toEqual({ kind: "missing" });
+    expect(await lookUpShare(db.data, "backgrounds", id, designFormat)).toEqual({ kind: "missing" });
   });
 
   it("opens a live link by its id, and nothing else", async () => {
     const made = await share(ana, { code: fromWork });
     const id = made.ok ? made.id : "";
-    const live = await lookUpShare(db.data, "backgrounds", id);
+    const live = await lookUpShare(db.data, "backgrounds", id, designFormat);
     expect(live).toMatchObject({ kind: "live", share: { id, tool: "backgrounds", code: fromWork, previewKey: `tools/backgrounds/shares/${id}.jpg` } });
-    expect(await lookUpShare(db.data, "backgrounds", "abcdefghijklmnop")).toEqual({ kind: "missing" });
-    expect(await lookUpShare(db.data, "backgrounds", "old-style-id-9")).toEqual({ kind: "missing" });
-    for (const segment of [id.toUpperCase(), "", "a".repeat(65), "a_b", "a.b", "%2e%2e", "ab cd"]) expect(await lookUpShare(db.data, "backgrounds", segment), segment).toEqual({ kind: "not-found" });
+    expect(await lookUpShare(db.data, "backgrounds", "abcdefghijklmnop", designFormat)).toEqual({ kind: "missing" });
+    expect(await lookUpShare(db.data, "backgrounds", "old-style-id-9", designFormat)).toEqual({ kind: "missing" });
+    for (const segment of [id.toUpperCase(), "", "a".repeat(65), "a_b", "a.b", "%2e%2e", "ab cd"]) expect(await lookUpShare(db.data, "backgrounds", segment, designFormat), segment).toEqual({ kind: "not-found" });
     const broken = { ...db.data, read: async () => Promise.reject(new Error("database down")) };
-    await expect(lookUpShare(broken, "backgrounds", id)).rejects.toThrow("database down");
+    await expect(lookUpShare(broken, "backgrounds", id, designFormat)).rejects.toThrow("database down");
     // Image Effects has no short links yet: its /s/ addresses are the site's 404, and the database isn't asked.
-    expect(await lookUpShare(broken, "effects", id)).toEqual({ kind: "not-found" });
+    expect(await lookUpShare(broken, "effects", id, designFormat)).toEqual({ kind: "not-found" });
   });
 
   it("keeps a deleted account's links working without saying who made them", async () => {
@@ -182,7 +185,34 @@ describe("short links", () => {
     expect(await sharesBy(db.db, "user_ana")).toEqual([made.ok ? made.id : ""]);
     expect(await forgetShareCreator(db.db, "user_ana")).toBe(1);
     expect((await rows())[0]).toMatchObject({ created_by: null, taken_down_at: null });
-    expect((await lookUpShare(db.data, "backgrounds", made.ok ? made.id : "")).kind).toBe("live");
+    expect((await lookUpShare(db.data, "backgrounds", made.ok ? made.id : "", designFormat)).kind).toBe("live");
+  });
+
+  it("makes and opens links for any tool with a format of its own, which reads its codes and writes its titles", async () => {
+    // A stand-in tool: a code is a word and its colours ("glass-ffffff"); it credits the Shader Dial preset's work.
+    let title = (known: Works) => `Glass · ${known[work.post] ? "After Shader Dial" : "on its own"}`;
+    const glass: DesignFormat = {
+      maxCodeLength: 32,
+      read: (code) => (/^[a-z]+(-[0-9a-f]{6})*$/.test(code) ? { code, colours: code.split("-").length - 1, credited: [work.post], title: (known) => title(known) } : null),
+    };
+    const formats: DesignFormats = (tool) => (tool === "effects" ? glass : designFormat(tool));
+    const make = (code: string) => createShare({ ...deps, formats }, ana, form({ tool: "effects", code, image: blob(picture) }));
+    const made = await make("glass-ffffff");
+    const id = made.ok ? made.id : "";
+    expect(made).toEqual({ ok: true, id, path: `/tools/effects/s/${id}` });
+    expect(deps.works).toHaveBeenCalledWith([work.post]);
+    expect((await rows())[0]).toMatchObject({ id, title: "Glass · After Shader Dial", settings: { v: 1, code: "glass-ffffff" }, preview_key: `tools/effects/shares/${id}.jpg` });
+    expect(await lookUpShare(db.data, "effects", id, formats)).toMatchObject({ kind: "live", share: { id, tool: "effects", code: "glass-ffffff" } });
+    expect(await lookUpShare(db.data, "backgrounds", id, formats)).toEqual({ kind: "missing" });
+    // What its format doesn't read, or longer than its codes go, is refused.
+    expect(await make("Glass!")).toEqual({ ok: false, reason: "invalid" });
+    expect(await make(`glass${"-ffffff".repeat(5)}`)).toEqual({ ok: false, reason: "invalid" });
+    // A title is cut to what a link keeps, with an ellipsis.
+    title = () => `${"Glass ".repeat(60)}· After Shader Dial`;
+    const long = await make("glass-000000");
+    const kept = (await rows()).find((row) => row.id === (long.ok ? long.id : ""))?.title as string;
+    expect([...kept]).toHaveLength(300);
+    expect(kept).toMatch(/Glass…$/);
   });
 
   it("is held to its rules by the database too", async () => {

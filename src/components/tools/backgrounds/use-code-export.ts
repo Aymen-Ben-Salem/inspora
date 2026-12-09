@@ -6,7 +6,7 @@ import type { Credit } from "@/features/tools/backgrounds/credits";
 import type { Design } from "@/features/tools/backgrounds/editor-state";
 import type { ExportChoice } from "@/features/tools/backgrounds/export/choice";
 import { CODE_FILE, type CodeDesign, type CodeRuntime, carriesRuntime, exportCode, needsGlyphFont } from "@/features/tools/backgrounds/export/code";
-import { download } from "@/features/tools/backgrounds/export/deliver";
+import { download } from "@/features/tools/export/deliver";
 import { codeFileName } from "@/features/tools/backgrounds/export/names";
 import { promptFile, promptText } from "@/features/tools/backgrounds/export/prompt";
 import { fileSizeText } from "@/features/tools/backgrounds/export/sizes";

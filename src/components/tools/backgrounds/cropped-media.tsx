@@ -1,7 +1,7 @@
 "use client";
 
 import { type CSSProperties, useEffect, useRef, useState } from "react";
-import type { WorkMedia } from "@/features/tools/backgrounds/presets/catalog-work";
+import type { WorkMedia } from "@/features/tools/credits/works";
 import { cropPlacement } from "@/features/tools/backgrounds/presets/crop";
 import type { Crop } from "@/features/tools/backgrounds/presets/types";
 

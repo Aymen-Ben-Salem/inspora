@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ARCHIVE_PALETTES, archivePalette } from "../color/archive-palettes";
-import { isHex } from "../color/oklab";
+import { ARCHIVE_PALETTES, archivePalette } from "../../color/archive-palettes";
+import { isHex } from "../../color/oklab";
 import { EFFECT_IDS, effectById } from "../effects";
 import { isLookId } from "../looks";
 import { cropPlacement, WHOLE } from "./crop";

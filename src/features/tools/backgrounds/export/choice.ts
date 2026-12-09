@@ -1,3 +1,5 @@
+import type { ExportKind } from "../../export/kinds";
+import type { Quality } from "../../export/video-config";
 import type { Design } from "../editor-state";
 import type { Placement } from "./prompt";
 import { type ClipPlan, clipPlan, loopCounts } from "./clip";
@@ -6,7 +8,6 @@ import {
   type DeviceLimits,
   type ImageFormat,
   type ImageLayout,
-  type Quality,
   type SizeOption,
   type VideoFormat,
   type VideoShape,
@@ -20,8 +21,6 @@ import {
 
 // The export panel's choices, and what they come to: the image's size, or the clip's pixels, frame rate and
 // frames. Pure, so the panel, the export and the tests read the same plan.
-
-export type ExportKind = "image" | "video" | "code" | "prompt";
 
 export type ExportChoice = {
   kind: ExportKind;

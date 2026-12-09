@@ -2,9 +2,9 @@
 // drag (a slider, the stage's centre) shows every change at once and lands as one step when it is committed,
 // and a visit to a colour in the picker is one step when the picker closes. Every change settles the design's
 // origin, so its credits are right after any step, undo included.
-import { type ArchivePalette, isRichPalette } from "./color/archive-palettes";
-import { swatches } from "./color/palette";
-import { shuffleColours } from "./color/shuffle";
+import { type ArchivePalette, isRichPalette } from "../color/archive-palettes";
+import { swatches } from "../color/palette";
+import { shuffleColours } from "../color/shuffle";
 import { type Origin, settleOrigin } from "./credits";
 import { EFFECT_IDS, effectById, effectDefaults } from "./effects";
 import type { EffectId, EffectSetting } from "./effects/types";
@@ -101,6 +101,11 @@ export function fromLink(link: LinkDesign): Design {
 export const DEFAULT_DESIGN: Design = fromPreset(DEFAULT_PRESET);
 
 export const initialHistory = (design: Design = DEFAULT_DESIGN): History => ({ past: [], present: design, future: [], draftBase: null, colourBase: null });
+
+/** Whether Undo has a step to take: one taken, or a drag or a colour's visit still held. */
+export const canUndo = (state: History) => state.past.length > 0 || state.draftBase !== null || state.colourBase !== null;
+/** Whether Redo has a step to take: one undone, with nothing held (what is held clears it when it lands). */
+export const canRedo = (state: History) => state.future.length > 0 && state.draftBase === null && state.colourBase === null;
 
 /** Another look: its own setting starts where the look's does; colours and the rest stay. */
 export const lookPatch = (look: LookId): Pick<Design, "look" | "extra"> => ({ look, extra: defaultExtra(lookById(look)) });

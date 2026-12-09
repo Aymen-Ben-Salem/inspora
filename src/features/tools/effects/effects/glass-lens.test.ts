@@ -29,6 +29,9 @@ const CASES: Case[] = [
   { name: "water-light", id: "water", values: { kind: "light", scale: 0.9 }, tone: { contrast: 0.8 } },
   { name: "dome", id: "dome" },
   { name: "dome-copy-tilt", id: "dome", values: { cells: 6, copy: 0.6, tilt: 0.9, gap: 0.6, shine: 1, disperse: 1, paper: "#f1efe7" } },
+  { name: "prism", id: "prism" },
+  { name: "prism-few-moved", id: "prism", values: { count: 7, spread: 1, focus: 0.1, cx: 0.2, cy: 0.8, seed: 40 }, tone: { contrast: 1.3 } },
+  { name: "prism-no-streak", id: "prism", values: { count: 64, smear: 0, disperse: 1, focus: 0.9 }, tone: { invert: true } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -87,6 +90,7 @@ describe("the Glass and lens effects", () => {
     ["distort", { mode: "fisheye", amount: 1, split: 0.3 }, 2],
     ["water", {}, 2],
     ["dome", {}, 2],
+    ["prism", {}, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

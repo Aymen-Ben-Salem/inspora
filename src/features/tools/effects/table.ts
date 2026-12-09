@@ -1021,7 +1021,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "prism",
     name: "Prism lens",
     category: "glass",
-    unbuilt: true,
     description: "Prism shards that split and scatter the picture.",
     settings: [
       { type: "number", key: "count", label: "Shards", min: 6, max: 64, step: 1, value: 26 },

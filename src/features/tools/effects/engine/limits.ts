@@ -21,8 +21,12 @@ export type Limits = {
   readonly maxSourcePixels: number;
   /** The largest file taken (the spec: up to 40 MB). */
   readonly maxFileBytes: number;
-  /** Memory the layer cache keeps finished layers in, and spare textures kept between renders. */
+  /** Memory the layer cache keeps finished layers in. */
   readonly cacheBytes: number;
+  /**
+   * Memory kept between renders in spare textures; also the largest frame after which the engine's canvas keeps its
+   * buffers for the next frame (past it, it lets them go: runtime.ts, show).
+   */
   readonly spareBytes: number;
 };
 

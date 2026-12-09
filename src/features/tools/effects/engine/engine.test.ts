@@ -159,6 +159,13 @@ describe("the engine", () => {
     expect(difference(pixelsOf(after), pixelsOf(before)).mean).toBe(0);
   });
 
+  it("lets its canvas's buffer go after a frame past the spare budget, though the context is lost as it shows it", async () => {
+    const after = (side: number, lose: boolean) => harness.page.evaluate(([s, l]) => window.H.canvasAfter(s, l), [side, lose] as const);
+    expect(await after(300, false)).toEqual({ status: "done", width: 300, height: 300 }); // kept for the next frame
+    expect(await after(3000, false)).toEqual({ status: "done", width: 1, height: 1 }); // 36 MB, past a phone's 32 MiB
+    expect(await after(3000, true)).toEqual({ status: "failed", width: 1, height: 1 });
+  });
+
   // The Safari check (scripts/safari-check) draws these same designs in Safari and compares them with these results.
   it("keeps Chromium's results for the Safari check", async () => {
     const safari = (name: string) => fileURLToPath(new URL(`./results/safari/${name}.png`, import.meta.url));

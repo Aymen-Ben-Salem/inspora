@@ -180,15 +180,18 @@ export function createRuntime(
       canvas.width = size.width;
       canvas.height = size.height;
     }
-    present(gpu, surface);
-    if (timed) gpu.sync();
-    if (gl!.isContextLost()) throw new RenderError(RESET);
-    const frame = canvas.transferToImageBitmap();
-    // The browser gives the canvas a new buffer of the frame's size and keeps the page's old ones to reuse, which
-    // saves the next frame of that size 4 ms. Past the spare budget the canvas lets them go: after an 8192 px frame,
-    // the next drag's first draft took 60–110 ms longer on Windows while the GPU made and freed buffers that size.
-    if (size.width * size.height * 4 > limits.spareBytes) canvas.width = canvas.height = 1;
-    return frame;
+    try {
+      present(gpu, surface);
+      if (timed) gpu.sync();
+      if (gl!.isContextLost()) throw new RenderError(RESET);
+      return canvas.transferToImageBitmap();
+    } finally {
+      // The browser gives the canvas a new buffer of the frame's size and keeps the page's old ones to reuse, which
+      // saves the next frame of that size 4 ms. Past the spare budget the canvas lets them go, however the frame ended
+      // (a context that comes back makes a buffer of the canvas's size): after an 8192 px frame, the next drag's first
+      // draft took 60–110 ms longer on Windows while the GPU made and freed buffers that size.
+      if (size.width * size.height * 4 > limits.spareBytes) canvas.width = canvas.height = 1;
+    }
   }
 
   async function run(job: RenderJob, control: Control): Promise<Drawn> {

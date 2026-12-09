@@ -205,6 +205,23 @@ const H = {
       console.error = log;
     }
   },
+  /**
+   * The size an engine of its own, here on the page with a phone's budgets, leaves its canvas at after a frame `side`
+   * pixels square; with `lose`, the GPU context is lost as the frame is shown. How the render ended, and that size.
+   */
+  async canvasAfter(side: number, lose: boolean) {
+    const canvas = new OffscreenCanvas(1, 1), phone = { userAgent: "iPhone", maxTouchPoints: 5, mobile: true };
+    const runtime = createRuntime(canvas, phone, { onContext() {}, onProgress() {} });
+    const gl = canvas.getContext("webgl2") as WebGL2RenderingContext, ext = gl.getExtension("WEBGL_lose_context");
+    let gone = false;
+    if (lose) gl.isContextLost = () => (gone ||= canvas.width > 1); // the first look at it once the frame is on it
+    await runtime.setPicture({ url: "/card.png" });
+    const r = await runtime.render(jobOf({ layers: [], width: side, height: side }));
+    if (r.status === "done") r.bitmap.close();
+    const ended = { status: r.status, width: canvas.width, height: canvas.height };
+    ext?.loseContext(); // lets the engine's memory go
+    return ended;
+  },
   /** Loses the engine's GPU context and gets it back after `after` ms. */
   loseContext: async (after: number) => (await started()).loseContext(after),
   /** The engine's context events so far: true lost, false back. */

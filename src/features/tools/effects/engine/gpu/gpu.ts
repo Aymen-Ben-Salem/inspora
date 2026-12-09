@@ -336,15 +336,15 @@ export class Gpu {
 
   /** A surface's pixels on the CPU, rows top first: bytes for byte formats, floats (four a pixel) for float ones. */
   read(s: Surface): Uint8Array | Float32Array {
-    const gl = this.gl;
-    this.bind(s);
-    if (this.formats[s.format].float) {
-      const out = new Float32Array(s.width * s.height * 4);
-      gl.readPixels(0, 0, s.width, s.height, gl.RGBA, gl.FLOAT, out);
-      return out;
-    }
-    const out = new Uint8Array(s.width * s.height * 4);
-    gl.readPixels(0, 0, s.width, s.height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    return this.readBack(s, s.width, s.height);
+  }
+
+  /** The first `width` × `height` pixels of `on`, or of the canvas when null: floats for a float format, else bytes. */
+  private readBack(on: Surface | null, width: number, height: number): Uint8Array | Float32Array {
+    const gl = this.gl, float = on !== null && this.formats[on.format].float;
+    this.bind(on);
+    const out = float ? new Float32Array(width * height * 4) : new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, out);
     return out;
   }
 
@@ -462,10 +462,7 @@ export class Gpu {
    * have the browser give it a buffer of the last frame's size, to be thrown away.
    */
   sync(on: Surface | null = null) {
-    const gl = this.gl;
-    this.bind(on);
-    if (on && this.formats[on.format].float) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, new Float32Array(4));
-    else gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    this.readBack(on, 1, 1);
   }
 
   /** Frees everything: the context is being given up or was lost. */

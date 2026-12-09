@@ -265,7 +265,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "letterpress",
     name: "Letterpress",
     category: "print",
-    unbuilt: true,
     description: "Pressed into thick paper: bare, inked or foiled.",
     kind: "mode",
     settings: [

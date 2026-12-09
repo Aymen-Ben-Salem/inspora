@@ -11,6 +11,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   duotone: () => import("../effects/duotone"),
   gooey: () => import("../effects/gooey"),
   halftone: () => import("../effects/halftone"),
+  letterpress: () => import("../effects/letterpress"),
   mezzotint: () => import("../effects/mezzotint"),
   newsprint: () => import("../effects/newsprint"),
   riso: () => import("../effects/riso"),

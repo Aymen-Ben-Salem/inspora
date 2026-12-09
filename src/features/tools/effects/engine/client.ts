@@ -36,6 +36,19 @@ export function deviceHints(): DeviceHints {
   return { userAgent: nav.userAgent, maxTouchPoints: nav.maxTouchPoints ?? 0, mobile: nav.userAgentData?.mobile };
 }
 
+const LOST_FRAME = "This browser couldn’t show the design, perhaps for lack of memory. Try a smaller size, or close other tabs.";
+
+/**
+ * A render as the page gets it. Safari sends null, with no error, in place of a bitmap it couldn't send (WebKit's
+ * ImageBitmap::detach, when it can't serialize the bitmap's image buffer, as on GitHub's virtual Macs). A render done
+ * with no frame to show is a failure; a failure's still lost that way is none.
+ */
+function arrived(result: RenderResult): RenderResult {
+  if (result.status === "done" && !result.bitmap) return { status: "failed", message: LOST_FRAME };
+  if (result.status === "failed" && "still" in result && !result.still) return { status: "failed", message: result.message };
+  return result;
+}
+
 export function createEngine(spawn: () => Worker, hints: DeviceHints = deviceHints()): Engine {
   const worker = spawn();
   const pictures = new Map<number, (result: PictureResult) => void>();
@@ -70,7 +83,7 @@ export function createEngine(spawn: () => Worker, hints: DeviceHints = deviceHin
       case "progress":
         return renders.get(m.id)?.onProgress?.(m.value);
       case "rendered":
-        renders.get(m.id)?.resolve(m.result);
+        renders.get(m.id)?.resolve(arrived(m.result));
         return renders.delete(m.id);
       case "context":
         for (const listener of listeners) listener(m.lost);

@@ -59,6 +59,17 @@ describe("the engine's client", () => {
     expect(progress).toEqual([[], [0.5]]);
   });
 
+  it("fails in words, never done without a frame, when a frame is lost on its way to the page", async () => {
+    const w = fakeWorker(), engine = createEngine(() => w.worker, HINTS);
+    const pending = engine.render(JOB), id = (w.sent.at(-1) as { id: number }).id;
+    const lost = null as unknown as ImageBitmap; // Safari's stand-in for a bitmap it couldn't send
+    w.reply({ type: "rendered", id, result: { status: "done", bitmap: lost, width: 10, height: 10, timings: { total: 1, effects: [] }, skipped: [] } });
+    expect(await pending).toEqual({ status: "failed", message: "This browser couldn’t show the design, perhaps for lack of memory. Try a smaller size, or close other tabs." });
+    const failing = engine.render(JOB), next = (w.sent.at(-1) as { id: number }).id;
+    w.reply({ type: "rendered", id: next, result: { status: "failed", message: "This device can’t draw that.", still: lost } });
+    expect(await failing).toStrictEqual({ status: "failed", message: "This device can’t draw that." }); // a still lost too: none, as the type says
+  });
+
   it("tells listeners when the GPU context is lost and back, until they stop listening", () => {
     const w = fakeWorker(), engine = createEngine(() => w.worker, HINTS), heard: boolean[] = [];
     const stop = engine.onContext((lost) => heard.push(lost));

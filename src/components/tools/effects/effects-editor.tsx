@@ -876,9 +876,9 @@ export function EffectsEditor({ works, media }: Props) {
         </div>
       </Picker>
 
+      <ToastPill toast={toast} shown={toastShown} pillRef={toastRef} overViewer={viewer !== null} />
       {/* the ring on a layer just added, for screen readers */}
       <p className={styles.srOnly} role="status">{freshName ? `Added ${freshName} on top` : ""}</p>
-      <ToastPill toast={toast} shown={toastShown} pillRef={toastRef} overViewer={viewer !== null} />
     </main>
   );
 }

@@ -1,0 +1,468 @@
+import { NOISE_SIDE, noiseLattice } from "../random";
+import { HEAD, VERTEX } from "./glsl";
+
+// The engine's GPU: one WebGL2 context on the worker's OffscreenCanvas (ADR 0001). Effects draw through this and
+// nothing else: programs from a fragment shader's body, targets from a pool bounded by memory, passes over a whole
+// target, small reads back for the CPU's serial work. Pictures are stored top row first; see glsl.ts.
+
+export type Format = "rgba8" | "rgba16f" | "rgba32f" | "r32f" | "r16f" | "r8";
+
+/** A texture with a framebuffer to draw into it. */
+export interface Surface {
+  readonly tex: WebGLTexture;
+  readonly width: number;
+  readonly height: number;
+  readonly format: Format;
+  readonly bytes: number;
+  /** Its mip levels match its pixels (sampling a smaller grid from it reads them). */
+  mipped: boolean;
+  fb: WebGLFramebuffer | null;
+}
+
+export type Program = { readonly prog: WebGLProgram; readonly uniforms: Map<string, { loc: WebGLUniformLocation; type: number; size: number }>; readonly units: Map<string, number> };
+export type UniformValue = number | boolean | readonly number[] | Float32Array | Int32Array | Surface;
+export type Uniforms = Readonly<Record<string, UniformValue>>;
+
+type FormatInfo = { internal: number; format: number; type: number; bytes: number; float: boolean };
+
+export type GpuFacts = {
+  renderer: string;
+  maxTexture: number;
+  maxRenderbuffer: number;
+  maxViewport: [number, number];
+  /** The float target it draws into where precision matters: 32-bit, else 16-bit, else none. */
+  floatTargets: "32f" | "16f" | "none";
+  parallelCompile: boolean;
+};
+
+export class GpuError extends Error {}
+
+const POLY_VERTEX = `#version 300 es
+in vec2 a_pos;
+uniform vec2 u_size;
+void main() { gl_Position = vec4(a_pos / u_size * 2.0 - 1.0, 0.0, 1.0); }`;
+const POLY_FRAGMENT = `#version 300 es
+precision mediump float;
+out vec4 o_col;
+void main() { o_col = vec4(1.0); }`;
+
+const isSurface = (v: UniformValue): v is Surface => typeof v === "object" && v !== null && "tex" in v;
+
+export class Gpu {
+  readonly gl: WebGL2RenderingContext;
+  readonly facts: GpuFacts;
+  /** The best float format this device can draw into: 32-bit, else 16-bit, else bytes. */
+  readonly float: "rgba32f" | "rgba16f" | "rgba8";
+  readonly noise: Surface;
+  private readonly formats: Record<Format, FormatInfo>;
+  private readonly programs = new Map<string, Program>();
+  private readonly compiling = new Map<string, WebGLProgram>();
+  private readonly spare = new Map<string, Surface[]>();
+  private spareBytes = 0;
+  private readonly vao: WebGLVertexArrayObject;
+  private readonly parallel: { COMPLETION_STATUS_KHR: number } | null;
+
+  constructor(gl: WebGL2RenderingContext, private readonly spareBudget: number) {
+    this.gl = gl;
+    const f32 = !!gl.getExtension("EXT_color_buffer_float");
+    const f16 = f32 || !!gl.getExtension("EXT_color_buffer_half_float");
+    gl.getExtension("OES_texture_float_linear");
+    this.parallel = gl.getExtension("KHR_parallel_shader_compile");
+    this.formats = {
+      rgba8: { internal: gl.RGBA8, format: gl.RGBA, type: gl.UNSIGNED_BYTE, bytes: 4, float: false },
+      rgba16f: { internal: gl.RGBA16F, format: gl.RGBA, type: gl.HALF_FLOAT, bytes: 8, float: true },
+      rgba32f: { internal: gl.RGBA32F, format: gl.RGBA, type: gl.FLOAT, bytes: 16, float: true },
+      r32f: { internal: gl.R32F, format: gl.RED, type: gl.FLOAT, bytes: 4, float: true },
+      r16f: { internal: gl.R16F, format: gl.RED, type: gl.HALF_FLOAT, bytes: 2, float: true },
+      r8: { internal: gl.R8, format: gl.RED, type: gl.UNSIGNED_BYTE, bytes: 1, float: false },
+    };
+    this.vao = gl.createVertexArray()!;
+    gl.bindVertexArray(this.vao);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    // a format the extensions name can still be refused as a target: try one
+    let float: Gpu["float"] = f32 ? "rgba32f" : f16 ? "rgba16f" : "rgba8";
+    while (float !== "rgba8" && !this.renderable(float)) float = float === "rgba32f" ? "rgba16f" : "rgba8";
+    this.float = float;
+    const viewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array;
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    this.facts = {
+      renderer: String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)),
+      maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE),
+      maxRenderbuffer: gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
+      maxViewport: [viewport[0], viewport[1]],
+      floatTargets: float === "rgba32f" ? "32f" : float === "rgba16f" ? "16f" : "none",
+      parallelCompile: !!this.parallel,
+    };
+    this.noise = this.upload(NOISE_SIDE, NOISE_SIDE, "r32f", noiseLattice());
+  }
+
+  private renderable(format: Format) {
+    const s = this.create(4, 4, format);
+    const ok = this.bind(s) === this.gl.FRAMEBUFFER_COMPLETE;
+    this.destroy(s);
+    return ok;
+  }
+
+  // ------------------------------------------------------------ programs
+
+  private start(fragment: string): WebGLProgram {
+    const gl = this.gl, prog = gl.createProgram()!;
+    for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, HEAD + fragment]] as const) {
+      const shader = gl.createShader(type)!;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(prog, shader);
+    }
+    gl.linkProgram(prog);
+    return prog;
+  }
+
+  private finish(fragment: string, prog: WebGLProgram): Program {
+    const gl = this.gl;
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      const logs = (gl.getAttachedShaders(prog) ?? []).map((s) => gl.getShaderInfoLog(s)).filter(Boolean);
+      throw new GpuError(`A GPU program failed to build: ${gl.getProgramInfoLog(prog)} ${logs.join(" ")}`.trim());
+    }
+    for (const shader of gl.getAttachedShaders(prog) ?? []) gl.deleteShader(shader);
+    const uniforms: Program["uniforms"] = new Map(), units = new Map<string, number>();
+    for (let i = 0, n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); i < n; i++) {
+      const u = gl.getActiveUniform(prog, i)!, name = u.name.replace(/\[0\]$/, "");
+      uniforms.set(name, { loc: gl.getUniformLocation(prog, u.name)!, type: u.type, size: u.size });
+      if (u.type === gl.SAMPLER_2D) units.set(name, units.size);
+    }
+    const program = { prog, uniforms, units };
+    this.programs.set(fragment, program);
+    return program;
+  }
+
+  /** The program for a fragment shader's body (after HEAD), built once and kept. */
+  program(fragment: string): Program {
+    const ready = this.programs.get(fragment);
+    if (ready) return ready;
+    const started = this.compiling.get(fragment);
+    this.compiling.delete(fragment);
+    return this.finish(fragment, started ?? this.start(fragment));
+  }
+
+  /**
+   * Starts building programs ahead of their first use, all at once; with KHR_parallel_shader_compile the driver
+   * builds them on its own threads and this waits without blocking. Firefox has no such extension: there it builds
+   * them one by one, in the worker, never on the page.
+   */
+  async prepare(fragments: readonly string[]): Promise<void> {
+    const todo = fragments.filter((f) => !this.programs.has(f) && !this.compiling.has(f));
+    for (const f of todo) this.compiling.set(f, this.start(f));
+    if (this.parallel) {
+      const status = this.parallel.COMPLETION_STATUS_KHR;
+      while (!todo.every((f) => !this.compiling.has(f) || this.gl.getProgramParameter(this.compiling.get(f)!, status))) await new Promise((r) => setTimeout(r, 4));
+    }
+    for (const f of todo) if (this.compiling.has(f)) this.program(f);
+  }
+
+  // ------------------------------------------------------------ surfaces
+
+  private create(width: number, height: number, format: Format): Surface {
+    const gl = this.gl, info = this.formats[format], tex = gl.createTexture();
+    if (!tex) throw new GpuError("The GPU is out of memory.");
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, info.internal, width, height, 0, info.format, info.type, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, this.filterOf(format));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, this.filterOf(format));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return { tex, width, height, format, bytes: width * height * info.bytes, mipped: false, fb: null };
+  }
+
+  /** 32-bit floats are read texel by texel (bilin in glsl.ts): Safari can't filter them. */
+  private filterOf(format: Format) {
+    return format === "rgba32f" || format === "r32f" ? this.gl.NEAREST : this.gl.LINEAR;
+  }
+
+  private bind(s: Surface | null): number {
+    const gl = this.gl;
+    if (!s) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return gl.FRAMEBUFFER_COMPLETE;
+    }
+    if (!s.fb) {
+      s.fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, s.fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, s.tex, 0);
+      return gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, s.fb);
+    return gl.FRAMEBUFFER_COMPLETE;
+  }
+
+  private destroy(s: Surface) {
+    if (s.fb) this.gl.deleteFramebuffer(s.fb);
+    this.gl.deleteTexture(s.tex);
+  }
+
+  /** A target to draw into, from the spare ones when one fits. Give it back with release(). */
+  target(width: number, height: number, format: Format = "rgba8"): Surface {
+    width = Math.max(1, Math.round(width));
+    height = Math.max(1, Math.round(height));
+    const list = this.spare.get(`${width}x${height}:${format}`);
+    const s = list?.pop();
+    if (s) {
+      this.spareBytes -= s.bytes;
+      s.mipped = false;
+      return s;
+    }
+    if (this.gl.isContextLost()) throw new GpuError("The GPU context was lost.");
+    return this.create(width, height, format);
+  }
+
+  /** Gives targets back for reuse; past the spare budget the oldest are freed. */
+  release(...surfaces: (Surface | null | undefined)[]) {
+    for (const s of surfaces) {
+      if (!s) continue;
+      const key = `${s.width}x${s.height}:${s.format}`;
+      if (s.mipped) { // a reused target starts without levels: drop them now
+        this.gl.bindTexture(this.gl.TEXTURE_2D, s.tex);
+        this.gl.texParameteri(this.gl.TEXTURE_2D, this.gl.TEXTURE_MIN_FILTER, this.filterOf(s.format));
+        s.mipped = false;
+      }
+      const list = this.spare.get(key) ?? [];
+      list.push(s);
+      this.spare.set(key, list);
+      this.spareBytes += s.bytes;
+    }
+    this.trim(this.spareBudget);
+  }
+
+  /** Frees spare targets until they fit `budget` bytes, the largest first. */
+  trim(budget: number) {
+    if (this.spareBytes <= budget) return;
+    const all = [...this.spare.entries()].flatMap(([key, list]) => list.map((s) => ({ key, s }))).sort((a, b) => b.s.bytes - a.s.bytes);
+    for (const { key, s } of all) {
+      if (this.spareBytes <= budget) break;
+      const list = this.spare.get(key)!;
+      list.splice(list.indexOf(s), 1);
+      this.spareBytes -= s.bytes;
+      this.destroy(s);
+    }
+  }
+
+  /** A surface from data on the CPU (rows top first). */
+  upload(width: number, height: number, format: Format, data: ArrayBufferView): Surface {
+    const s = this.target(width, height, format), gl = this.gl, info = this.formats[format];
+    gl.bindTexture(gl.TEXTURE_2D, s.tex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, info.format, info.type, data);
+    return s;
+  }
+
+  /** A surface from a decoded picture (rows top first, alpha not premultiplied), its own size. */
+  uploadImage(image: ImageBitmap): Surface {
+    const s = this.target(image.width, image.height, "rgba8"), gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, s.tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    return s;
+  }
+
+  /** Builds a surface's mip levels, so a much smaller grid can be sampled from it (gpu/passes.ts sample). */
+  mipmaps(s: Surface) {
+    if (s.mipped) return;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, s.tex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    s.mipped = true;
+  }
+
+  // ------------------------------------------------------------ passes
+
+  /** Runs a program over the whole of a target (or the canvas, with null), setting its uniforms by name. */
+  draw(program: Program | string, target: Surface | null, uniforms: Uniforms = {}, size?: { width: number; height: number }) {
+    const gl = this.gl, p = typeof program === "string" ? this.program(program) : program;
+    if (this.bind(target) !== gl.FRAMEBUFFER_COMPLETE) throw new GpuError(`The GPU can't draw into a ${target?.format} target.`);
+    if (target) target.mipped = false;
+    const w = target?.width ?? size!.width, h = target?.height ?? size!.height;
+    gl.viewport(0, 0, w, h);
+    gl.useProgram(p.prog);
+    const all: Uniforms = { u_size: [w, h], ...uniforms };
+    for (const [name, value] of Object.entries(all)) {
+      const u = p.uniforms.get(name);
+      if (!u) continue; // optimised away, or not used by this program
+      if (isSurface(value)) {
+        if (value === target) throw new GpuError(`A pass reads ${name} from the target it draws into.`);
+        const unit = p.units.get(name)!;
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, value.tex);
+        gl.uniform1i(u.loc, unit);
+        continue;
+      }
+      this.set(u, value);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  private set(u: { loc: WebGLUniformLocation; type: number }, value: Exclude<UniformValue, Surface>) {
+    const gl = this.gl, v = typeof value === "boolean" ? (value ? 1 : 0) : value;
+    switch (u.type) {
+      case gl.FLOAT: return typeof v === "number" ? gl.uniform1f(u.loc, v) : gl.uniform1fv(u.loc, v as Float32List);
+      case gl.FLOAT_VEC2: return gl.uniform2fv(u.loc, v as Float32List);
+      case gl.FLOAT_VEC3: return gl.uniform3fv(u.loc, v as Float32List);
+      case gl.FLOAT_VEC4: return gl.uniform4fv(u.loc, v as Float32List);
+      case gl.INT: case gl.BOOL: return typeof v === "number" ? gl.uniform1i(u.loc, v) : gl.uniform1iv(u.loc, v as Int32List);
+      case gl.INT_VEC2: return gl.uniform2iv(u.loc, v as Int32List);
+      case gl.INT_VEC4: return gl.uniform4iv(u.loc, v as Int32List);
+      case gl.FLOAT_MAT3: return gl.uniformMatrix3fv(u.loc, false, v as Float32List);
+      default: throw new GpuError(`No setter for uniform type ${u.type}.`);
+    }
+  }
+
+  /** A surface's pixels on the CPU, rows top first: bytes for byte formats, floats (four a pixel) for float ones. */
+  read(s: Surface): Uint8Array | Float32Array {
+    const gl = this.gl;
+    this.bind(s);
+    if (this.formats[s.format].float) {
+      const out = new Float32Array(s.width * s.height * 4);
+      gl.readPixels(0, 0, s.width, s.height, gl.RGBA, gl.FLOAT, out);
+      return out;
+    }
+    const out = new Uint8Array(s.width * s.height * 4);
+    gl.readPixels(0, 0, s.width, s.height, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    return out;
+  }
+
+  // ------------------------------------------------------------ polygons
+
+  private polygons: { prog: WebGLProgram; size: WebGLUniformLocation; vao: WebGLVertexArrayObject; buffer: WebGLBuffer } | null = null;
+
+  private polygonProgram() {
+    if (this.polygons) return this.polygons;
+    const gl = this.gl, prog = gl.createProgram()!;
+    for (const [type, source] of [[gl.VERTEX_SHADER, POLY_VERTEX], [gl.FRAGMENT_SHADER, POLY_FRAGMENT]] as const) {
+      const shader = gl.createShader(type)!;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(prog, shader);
+    }
+    gl.bindAttribLocation(prog, 0, "a_pos");
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new GpuError(`The polygon program failed to build: ${gl.getProgramInfoLog(prog)}`);
+    const vao = gl.createVertexArray()!, buffer = gl.createBuffer()!;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(this.vao);
+    return (this.polygons = { prog, size: gl.getUniformLocation(prog, "u_size")!, vao, buffer });
+  }
+
+  /**
+   * Polygons filled with antialiasing, as a canvas fills a path: an r8 surface holding the share of each pixel they
+   * cover. A polygon is a closed run of points (x, y, x, y…) in the surface's pixels, y down. Within a batch the
+   * polygons fill as one path with the nonzero rule (his code fills many ribbons a path at a time); batches add up.
+   * Stencil, then cover, in a multisampled buffer that lives only for the call.
+   */
+  coverage(width: number, height: number, polygons: readonly ArrayLike<number>[], batch = 300): Surface {
+    const gl = this.gl, p = this.polygonProgram(), samples = Math.min(8, gl.getParameter(gl.MAX_SAMPLES) as number);
+    const colour = gl.createRenderbuffer(), stencil = gl.createRenderbuffer(), fb = gl.createFramebuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, colour);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.R8, width, height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, colour);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, stencil);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.STENCIL_INDEX8, width, height);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.STENCIL_ATTACHMENT, gl.RENDERBUFFER, stencil);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { // some drivers want depth with their stencil
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.STENCIL_ATTACHMENT, gl.RENDERBUFFER, null);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH24_STENCIL8, width, height);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, stencil);
+    }
+    try {
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new GpuError("The GPU can't fill shapes here.");
+      gl.viewport(0, 0, width, height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clearStencil(0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+      gl.useProgram(p.prog);
+      gl.uniform2f(p.size, width, height);
+      gl.bindVertexArray(p.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, p.buffer);
+      gl.enable(gl.STENCIL_TEST);
+      for (let start = 0; start < polygons.length; start += batch) {
+        const group = polygons.slice(start, start + batch);
+        let fans = 0;
+        for (const poly of group) fans += Math.max(0, poly.length / 2 - 2);
+        const data = new Float32Array(fans * 6 + 12);
+        let at = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const poly of group) {
+          for (let i = 0; i < poly.length; i += 2) {
+            x0 = Math.min(x0, poly[i]); x1 = Math.max(x1, poly[i]);
+            y0 = Math.min(y0, poly[i + 1]); y1 = Math.max(y1, poly[i + 1]);
+          }
+          for (let i = 2; i + 3 < poly.length; i += 2) {
+            data[at++] = poly[0]; data[at++] = poly[1];
+            data[at++] = poly[i]; data[at++] = poly[i + 1];
+            data[at++] = poly[i + 2]; data[at++] = poly[i + 3];
+          }
+        }
+        if (!fans) continue;
+        data.set([x0, y0, x1, y0, x0, y1, x0, y1, x1, y0, x1, y1], at); // the batch's box, for the cover
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+        // stencil: every triangle of every fan counts its winding at each sample
+        gl.colorMask(false, false, false, false);
+        gl.stencilFunc(gl.ALWAYS, 0, 0xff);
+        gl.stencilOpSeparate(gl.FRONT, gl.KEEP, gl.KEEP, gl.INCR_WRAP);
+        gl.stencilOpSeparate(gl.BACK, gl.KEEP, gl.KEEP, gl.DECR_WRAP);
+        gl.drawArrays(gl.TRIANGLES, 0, fans * 3);
+        // cover: the samples with a winding other than zero, which are reset as they are covered
+        gl.colorMask(true, true, true, true);
+        gl.stencilFunc(gl.NOTEQUAL, 0, 0xff);
+        gl.stencilOp(gl.ZERO, gl.ZERO, gl.ZERO);
+        gl.drawArrays(gl.TRIANGLES, fans * 3, 6);
+      }
+      gl.disable(gl.STENCIL_TEST);
+      gl.bindVertexArray(this.vao);
+      const out = this.target(width, height, "r8");
+      this.bind(out);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fb);
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      out.mipped = false;
+      return out;
+    } finally {
+      gl.disable(gl.STENCIL_TEST);
+      gl.bindVertexArray(this.vao);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fb);
+      gl.deleteRenderbuffer(colour);
+      gl.deleteRenderbuffer(stencil);
+    }
+  }
+
+  /** Waits for the GPU to finish what it was given: a one-pixel read (gl.finish can return early). For timings. */
+  sync() {
+    const px = new Uint8Array(4);
+    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+    this.gl.readPixels(0, 0, 1, 1, this.gl.RGBA, this.gl.UNSIGNED_BYTE, px);
+  }
+
+  /** Frees everything: the context is being given up or was lost. */
+  dispose() {
+    if (!this.gl.isContextLost()) {
+      for (const list of this.spare.values()) for (const s of list) this.destroy(s);
+      for (const p of this.programs.values()) this.gl.deleteProgram(p.prog);
+      if (this.polygons) {
+        this.gl.deleteProgram(this.polygons.prog);
+        this.gl.deleteBuffer(this.polygons.buffer);
+        this.gl.deleteVertexArray(this.polygons.vao);
+      }
+      this.destroy(this.noise);
+    }
+    this.spare.clear();
+    this.programs.clear();
+    this.compiling.clear();
+    this.polygons = null;
+    this.spareBytes = 0;
+  }
+}

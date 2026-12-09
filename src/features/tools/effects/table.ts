@@ -3,7 +3,8 @@
 // dd71277 as text (his final version of each: its first entry with every later patch merged), with the spec's drops
 // and renames applied. Names, descriptions and labels are ours; where his defaults were measured from a post, the
 // defaults here are ours, and tickets 07–12 compare them with the post before the effect ships.
-// Generated for ticket 01 (the mockup); the engine (ticket 04) adds each effect's module beside this table.
+// Generated for ticket 01 (the mockup). Each built effect's module is effects/<name>.ts, loaded through
+// engine/registry.ts; an effect or a kind marked `unbuilt` has none yet, and the engine draws it as its default.
 
 /** The seven categories, in the order the effect browser lists them. */
 export const EFFECT_CATEGORIES = [
@@ -22,7 +23,8 @@ export type EffectCategory = (typeof EFFECT_CATEGORIES)[number]["id"];
 export type ShowWhen = readonly ({ key: string; is: readonly string[] } | { key: string; not: readonly string[] } | { key: string; above: number })[];
 
 export type NumberSetting = { type: "number"; key: string; label: string; min: number; max: number; step: number; value: number; when?: ShowWhen };
-export type ChoiceOption = { value: string; label: string };
+/** `unbuilt`: a kind the engine can't draw yet; the ticket that builds it takes the mark off. */
+export type ChoiceOption = { value: string; label: string; unbuilt?: true };
 export type ChoiceSetting = {
   type: "choice";
   key: string;
@@ -58,6 +60,8 @@ export type EffectEntry = {
   id: string;
   name: string;
   category: EffectCategory;
+  /** The engine can't draw it yet: tickets 07–12 take the mark off as they add each effect's module. */
+  unbuilt?: true;
   description: string;
   /** The setting that holds the effect's kind, when it has kinds. */
   kind?: string;
@@ -96,6 +100,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "barrier",
     name: "Barrier grid",
     category: "print",
+    unbuilt: true,
     description: "A few frames cut into thin stripes behind a sheet of black bars.",
     kind: "motion",
     settings: [
@@ -118,6 +123,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "gooey",
     name: "Gooey halftone",
     category: "print",
+    unbuilt: true,
     description: "Halftone dots that run together into soft, inky blobs.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 24, max: 240, step: 1, value: 76 },
@@ -136,6 +142,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "newsprint",
     name: "Newsprint",
     category: "print",
+    unbuilt: true,
     description: "Four process inks on their own screens, as a newspaper prints colour.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 30, max: 220, step: 1, value: 110 },
@@ -152,6 +159,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "typewriter",
     name: "Typewriter",
     category: "print",
+    unbuilt: true,
     description: "The picture typed out in letters and marks, struck over one another.",
     settings: [
       { type: "number", key: "detail", label: "Rows", min: 40, max: 200, step: 1, value: 90 },
@@ -170,6 +178,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "riso",
     name: "Riso",
     category: "print",
+    unbuilt: true,
     description: "Two inks on separate screens, a little off register.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 30, max: 260, step: 1, value: 120 },
@@ -185,6 +194,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "screenprint",
     name: "Screen print",
     category: "print",
+    unbuilt: true,
     description: "Flat inks pulled through a screen, one at a time.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 40, max: 400, step: 1, value: 150 },
@@ -201,6 +211,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "duotone",
     name: "Duotone",
     category: "print",
+    unbuilt: true,
     description: "Every tone mapped between two colours, or along a palette.",
     settings: [
       { type: "choice", key: "edge", label: "Edge", options: [{ value: "clean", label: "Clean" }, { value: "brushed", label: "Brushed" }], value: "clean" },
@@ -215,6 +226,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "comic",
     name: "Comic",
     category: "print",
+    unbuilt: true,
     description: "Bold outlines and dot shading in a few bright inks.",
     settings: [
       { type: "number", key: "inks", label: "Inks", min: 2, max: 5, step: 1, value: 3, when: [{ key: "colour", not: ["pop"] }] },
@@ -234,6 +246,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "receipt",
     name: "Receipt",
     category: "print",
+    unbuilt: true,
     description: "Printed on a till roll by a thermal or dot-matrix printer.",
     kind: "kind",
     settings: [
@@ -254,6 +267,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "letterpress",
     name: "Letterpress",
     category: "print",
+    unbuilt: true,
     description: "Pressed into thick paper: bare, inked or foiled.",
     kind: "mode",
     settings: [
@@ -274,6 +288,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "stamp",
     name: "Stamp",
     category: "print",
+    unbuilt: true,
     description: "The picture as a postage stamp, with perforations and a postmark.",
     settings: [
       { type: "number", key: "margin", label: "Margin", min: 0, max: 1, step: 0.01, value: 0.4 },
@@ -292,6 +307,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "banknote",
     name: "Banknote",
     category: "print",
+    unbuilt: true,
     description: "Fine engraved lines that swell in the shadows, with rosettes and a tint.",
     settings: [
       { type: "number", key: "detail", label: "Lines", min: 40, max: 400, step: 1, value: 150 },
@@ -312,6 +328,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "linocut",
     name: "Linocut",
     category: "print",
+    unbuilt: true,
     description: "A bold carve in one ink, gouged through the mid tones.",
     kind: "carve",
     settings: [
@@ -328,6 +345,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "mezzotint",
     name: "Mezzotint",
     category: "print",
+    unbuilt: true,
     description: "A dense grain, burnished back where the picture is light.",
     kind: "style",
     settings: [
@@ -344,6 +362,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "ascii",
     name: "ASCII",
     category: "pixel",
+    unbuilt: true,
     description: "Characters ranked by how much ink each one puts down.",
     kind: "set",
     settings: [
@@ -364,6 +383,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "pixel",
     name: "Pixel",
     category: "pixel",
+    unbuilt: true,
     description: "Big pixels in a palette taken from the picture.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 12, max: 240, step: 1, value: 64 },
@@ -385,12 +405,12 @@ export const EFFECTS: readonly EffectEntry[] = [
     kind: "method",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 40, max: 640, step: 1, value: 240 },
-      { type: "choice", key: "method", label: "Method", options: [{ value: "bayer", label: "Bayer" }, { value: "noise", label: "Noise" }, { value: "blue", label: "Blue noise" }, { value: "atkinson", label: "Atkinson" }, { value: "floyd", label: "Floyd–Steinberg" }, { value: "jarvis", label: "Jarvis" }, { value: "stucki", label: "Stucki" }, { value: "sierra", label: "Sierra" }, { value: "burkes", label: "Burkes" }], value: "bayer" },
+      { type: "choice", key: "method", label: "Method", options: [{ value: "bayer", label: "Bayer" }, { value: "noise", label: "Noise" }, { value: "blue", label: "Blue noise", unbuilt: true }, { value: "atkinson", label: "Atkinson" }, { value: "floyd", label: "Floyd–Steinberg" }, { value: "jarvis", label: "Jarvis" }, { value: "stucki", label: "Stucki" }, { value: "sierra", label: "Sierra" }, { value: "burkes", label: "Burkes" }], value: "bayer" },
       { type: "number", key: "levels", label: "Tones", min: 2, max: 5, step: 1, value: 2, when: [{ key: "retro", is: ["inks"] }] },
       { type: "number", key: "gap", label: "Gap", min: 0, max: 0.6, step: 0.01, value: 0 },
-      { type: "choice", key: "shape", label: "Shape", options: [{ value: "square", label: "Square" }, { value: "round", label: "Round" }, { value: "sized", label: "Sized dots" }], value: "square", when: [{ key: "gap", above: 0 }] },
+      { type: "choice", key: "shape", label: "Shape", options: [{ value: "square", label: "Square" }, { value: "round", label: "Round" }, { value: "sized", label: "Sized dots", unbuilt: true }], value: "square", when: [{ key: "gap", above: 0 }] },
     ],
-    colours: { roles: [{ key: "ink", label: "Ink", value: "#1e1e1d", when: [{ key: "retro", is: ["inks"] }] }, { key: "paper", label: "Paper", value: "#f5f3ee", when: [{ key: "retro", is: ["inks"] }] }], fixed: { type: "choice", key: "retro", label: "Palette", options: [{ value: "inks", label: "Your inks" }, { value: "gameboy", label: "Game Boy" }, { value: "cga", label: "CGA" }, { value: "mac", label: "Mac (1-bit)" }, { value: "pico8", label: "PICO-8" }, { value: "c64", label: "Commodore 64" }, { value: "sweetie", label: "Sweetie 16" }, { value: "eink", label: "E-paper colour" }], value: "inks" } },
+    colours: { roles: [{ key: "ink", label: "Ink", value: "#1e1e1d", when: [{ key: "retro", is: ["inks"] }] }, { key: "paper", label: "Paper", value: "#f5f3ee", when: [{ key: "retro", is: ["inks"] }] }], fixed: { type: "choice", key: "retro", label: "Palette", options: [{ value: "inks", label: "Your inks" }, { value: "gameboy", label: "Game Boy" }, { value: "cga", label: "CGA" }, { value: "mac", label: "Mac (1-bit)" }, { value: "pico8", label: "PICO-8" }, { value: "c64", label: "Commodore 64" }, { value: "sweetie", label: "Sweetie 16" }, { value: "eink", label: "E-paper colour", unbuilt: true }], value: "inks" } },
     ownColours: false,
     tone: { contrast: 1.1, light: 0, grain: 0.15, glow: 0, chroma: 0, vignette: 0, invert: false },
     invert: true,
@@ -400,6 +420,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "flipdot",
     name: "Flip-dot",
     category: "pixel",
+    unbuilt: true,
     description: "A sign of discs, each flipped to its light or dark side.",
     kind: "method",
     settings: [
@@ -418,6 +439,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "led",
     name: "LED wall",
     category: "pixel",
+    unbuilt: true,
     description: "An LED wall up close, every cell a glowing light.",
     settings: [
       { type: "number", key: "detail", label: "LEDs", min: 16, max: 200, step: 1, value: 52 },
@@ -436,6 +458,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "rain",
     name: "Digital rain",
     category: "pixel",
+    unbuilt: true,
     description: "Trails of falling glyphs that light up the picture.",
     kind: "glyphs",
     settings: [
@@ -456,6 +479,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "crt",
     name: "CRT",
     category: "pixel",
+    unbuilt: true,
     description: "A tube screen: phosphor stripes, scanlines and curved glass.",
     kind: "mask",
     settings: [
@@ -475,6 +499,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "voxel",
     name: "Voxel",
     category: "pixel",
+    unbuilt: true,
     description: "The picture built of cubes that rise with the light.",
     settings: [
       { type: "number", key: "detail", label: "Cubes", min: 12, max: 120, step: 1, value: 72 },
@@ -491,6 +516,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "tracker",
     name: "Tracker",
     category: "pixel",
+    unbuilt: true,
     description: "Boxes and labels that lock on to what stands out.",
     kind: "look",
     settings: [
@@ -509,6 +535,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "glitch",
     name: "Glitch",
     category: "glitch",
+    unbuilt: true,
     description: "Pixel sorting: bands of light sorted or smeared into streaks.",
     kind: "mode",
     settings: [
@@ -531,6 +558,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "jpeg",
     name: "JPEG",
     category: "glitch",
+    unbuilt: true,
     description: "Compression gone wrong: blocks, broken data and smeared motion.",
     kind: "mode",
     settings: [
@@ -549,6 +577,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "vhs",
     name: "VHS",
     category: "glitch",
+    unbuilt: true,
     description: "A worn tape: colour bleed, tracking errors and noise.",
     settings: [
       { type: "number", key: "track", label: "Tracking", min: 0, max: 1, step: 0.01, value: 0.45 },
@@ -568,6 +597,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "stretch",
     name: "Pixel stretch",
     category: "glitch",
+    unbuilt: true,
     description: "The picture as it is up to a line, then pulled out, sliced or waved.",
     kind: "mode",
     settings: [
@@ -590,6 +620,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "photocopy",
     name: "Photocopy",
     category: "glitch",
+    unbuilt: true,
     description: "A copy of a copy: toner, streaks and hard edges.",
     settings: [
       { type: "number", key: "gens", label: "Copies", min: 1, max: 6, step: 1, value: 1 },
@@ -608,6 +639,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "dust",
     name: "Dust",
     category: "glitch",
+    unbuilt: true,
     description: "The picture blowing away as specks in the wind.",
     settings: [
       { type: "number", key: "at", label: "Position", min: 0, max: 1, step: 0.01, value: 0.7, when: [{ key: "aim", is: ["point"] }] },
@@ -628,6 +660,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "burn",
     name: "Burn",
     category: "glitch",
+    unbuilt: true,
     description: "The picture catching fire: scorched, charred and edged with embers.",
     settings: [
       { type: "number", key: "at", label: "Position", min: 0, max: 1, step: 0.01, value: 0.7, when: [{ key: "aim", is: ["point"] }] },
@@ -649,6 +682,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "lineart",
     name: "Line art",
     category: "drawn",
+    unbuilt: true,
     description: "Clean lines traced from the edges, in ink, blueprint or neon.",
     kind: "mode",
     settings: [
@@ -668,6 +702,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "filings",
     name: "Iron filings",
     category: "drawn",
+    unbuilt: true,
     description: "Short metal slivers that line up along the contours.",
     settings: [
       { type: "number", key: "amount", label: "Filings", min: 0, max: 1, step: 0.01, value: 0.6 },
@@ -686,6 +721,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "stringart",
     name: "String art",
     category: "drawn",
+    unbuilt: true,
     description: "One thread wound from nail to nail until the picture appears.",
     settings: [
       { type: "number", key: "pins", label: "Nails", min: 120, max: 400, step: 1, value: 300 },
@@ -704,6 +740,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "sketch",
     name: "Sketch",
     category: "drawn",
+    unbuilt: true,
     description: "Loose pencil or charcoal strokes over an outline.",
     kind: "medium",
     settings: [
@@ -723,6 +760,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "crosshatch",
     name: "Crosshatch",
     category: "drawn",
+    unbuilt: true,
     description: "Pen hatching that adds a direction as the tone darkens.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 24, max: 200, step: 1, value: 72 },
@@ -741,6 +779,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "lines",
     name: "Lines",
     category: "drawn",
+    unbuilt: true,
     description: "An engraver's line screen: lines that swell in the dark.",
     kind: "style",
     settings: [
@@ -760,6 +799,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "stipple",
     name: "Stipple",
     category: "drawn",
+    unbuilt: true,
     description: "Evenly spaced dots, denser in the shadows.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 60, max: 520, step: 1, value: 170 },
@@ -776,6 +816,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "pointillism",
     name: "Pointillism",
     category: "drawn",
+    unbuilt: true,
     description: "Touches of pure colour that mix when seen from afar.",
     settings: [
       { type: "number", key: "detail", label: "Dots", min: 40, max: 320, step: 1, value: 80 },
@@ -794,6 +835,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "contour",
     name: "Contour",
     category: "drawn",
+    unbuilt: true,
     description: "The tones traced as topographic lines.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 60, max: 400, step: 1, value: 140 },
@@ -811,6 +853,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "ridges",
     name: "Ridges",
     category: "drawn",
+    unbuilt: true,
     description: "Stacked lines lifted by the picture, like a relief plot.",
     settings: [
       { type: "number", key: "detail", label: "Lines", min: 20, max: 200, step: 1, value: 70 },
@@ -828,6 +871,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "oneline",
     name: "One line",
     category: "drawn",
+    unbuilt: true,
     description: "The picture drawn with one unbroken line.",
     kind: "kind",
     settings: [
@@ -866,6 +910,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "stained",
     name: "Stained glass",
     category: "glass",
+    unbuilt: true,
     description: "Pieces of coloured glass held together by lead.",
     settings: [
       { type: "number", key: "cells", label: "Pieces", min: 12, max: 70, step: 1, value: 55 },
@@ -888,7 +933,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     description: "The picture behind patterned glass: reeded, rippled, frosted and more.",
     kind: "glass",
     settings: [
-      { type: "choice", key: "glass", label: "Glass", options: [{ value: "reeded", label: "Reeded" }, { value: "blinds", label: "Blinds" }, { value: "brick", label: "Glass brick" }, { value: "rain", label: "Rain" }, { value: "ripple", label: "Ripple" }, { value: "flemish", label: "Flemish" }, { value: "hammered", label: "Hammered" }, { value: "frosted", label: "Frosted" }], value: "reeded" },
+      { type: "choice", key: "glass", label: "Glass", options: [{ value: "reeded", label: "Reeded" }, { value: "blinds", label: "Blinds", unbuilt: true }, { value: "brick", label: "Glass brick" }, { value: "rain", label: "Rain" }, { value: "ripple", label: "Ripple" }, { value: "flemish", label: "Flemish" }, { value: "hammered", label: "Hammered" }, { value: "frosted", label: "Frosted" }], value: "reeded" },
       { type: "number", key: "ribs", label: "Ribs", min: 4, max: 120, step: 1, value: 40 },
       { type: "number", key: "angle", label: "Angle", min: 0, max: 180, step: 1, value: 0, when: [{ key: "glass", not: ["ripple", "frosted"] }] },
       { type: "choice", key: "profile", label: "Profile", options: [{ value: "round", label: "Round" }, { value: "fluted", label: "Fluted" }, { value: "prism", label: "Prism" }], value: "round", when: [{ key: "glass", is: ["reeded"] }] },
@@ -907,6 +952,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "fogpane",
     name: "Foggy window",
     category: "glass",
+    unbuilt: true,
     description: "A window fogged up and wiped clear in places, with drops running down.",
     kind: "wipe",
     settings: [
@@ -929,6 +975,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "lens",
     name: "Lens",
     category: "glass",
+    unbuilt: true,
     description: "A glass object resting on the picture and bending it.",
     kind: "shape",
     settings: [
@@ -954,6 +1001,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "dome",
     name: "Compound eye",
     category: "glass",
+    unbuilt: true,
     description: "The picture seen through a sheet of small lenses.",
     settings: [
       { type: "number", key: "cells", label: "Lenses", min: 2, max: 24, step: 1, value: 3 },
@@ -974,6 +1022,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "prism",
     name: "Prism lens",
     category: "glass",
+    unbuilt: true,
     description: "Prism shards that split and scatter the picture.",
     settings: [
       { type: "number", key: "count", label: "Shards", min: 6, max: 64, step: 1, value: 26 },
@@ -995,6 +1044,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "shatter",
     name: "Shatter",
     category: "glass",
+    unbuilt: true,
     description: "Glass cracked from one blow, its shards shifted and tilted.",
     settings: [
       { type: "number", key: "cx", label: "Across", min: 0, max: 1, step: 0.01, value: 0.42, when: [{ key: "aim", is: ["point"] }] },
@@ -1017,6 +1067,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "water",
     name: "Water",
     category: "glass",
+    unbuilt: true,
     description: "The picture under rippling water, with light playing on it.",
     kind: "kind",
     settings: [
@@ -1037,6 +1088,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "distort",
     name: "Distort",
     category: "glass",
+    unbuilt: true,
     description: "Twirl, bulge, pinch, ripple, polar or fisheye.",
     kind: "mode",
     settings: [
@@ -1058,6 +1110,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "kaleido",
     name: "Kaleidoscope",
     category: "glass",
+    unbuilt: true,
     description: "Mirrored segments turning around a centre.",
     kind: "mode",
     settings: [
@@ -1098,6 +1151,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "motion",
     name: "Motion",
     category: "glass",
+    unbuilt: true,
     description: "Speed in a still: a streak, a zoom burst or a spin.",
     kind: "mode",
     settings: [
@@ -1119,6 +1173,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "depthscan",
     name: "Depth scan",
     category: "light",
+    unbuilt: true,
     description: "A band of light sweeping through the picture's depth.",
     settings: [
       { type: "number", key: "at", label: "Position", min: 0, max: 1, step: 0.01, value: 0.33 },
@@ -1139,6 +1194,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "heatglow",
     name: "Heat glow",
     category: "light",
+    unbuilt: true,
     description: "The subject outlined and glowing with heat on black.",
     kind: "fill",
     settings: [
@@ -1160,6 +1216,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "film",
     name: "Film",
     category: "light",
+    unbuilt: true,
     description: "A film look: its own tone curve, halation round the lights, and grain.",
     kind: "stock",
     settings: [
@@ -1179,6 +1236,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "plate",
     name: "Wet plate",
     category: "light",
+    unbuilt: true,
     description: "An old wet-plate photograph: poured, soft and aged.",
     kind: "kind",
     settings: [
@@ -1199,6 +1257,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "photogram",
     name: "Photogram",
     category: "light",
+    unbuilt: true,
     description: "A print made without a camera: layers darken where they overlap.",
     settings: [
       { type: "number", key: "cells", label: "Cells", min: 0, max: 1, step: 0.01, value: 0.75 },
@@ -1218,6 +1277,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "infrared",
     name: "Infrared",
     category: "light",
+    unbuilt: true,
     description: "False colours from light the eye can't see.",
     kind: "mode",
     settings: [
@@ -1236,6 +1296,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "thermal",
     name: "Thermal",
     category: "light",
+    unbuilt: true,
     description: "A heat camera's view: warm subjects run hot, the sky cold.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 24, max: 320, step: 1, value: 120 },
@@ -1252,6 +1313,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "light",
     name: "Light",
     category: "light",
+    unbuilt: true,
     description: "Rays, stars, streaks, bokeh or bloom from the brightest parts.",
     kind: "mode",
     settings: [
@@ -1275,6 +1337,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "wind",
     name: "Long exposure",
     category: "light",
+    unbuilt: true,
     description: "Light pulled into trails, as in a long exposure.",
     settings: [
       { type: "number", key: "amount", label: "Strength", min: 0, max: 1, step: 0.01, value: 0.6 },
@@ -1295,6 +1358,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "fog",
     name: "Luminous fog",
     category: "light",
+    unbuilt: true,
     description: "A glowing haze drifting through the picture.",
     settings: [
       { type: "number", key: "amount", label: "Fog", min: 0, max: 1, step: 0.01, value: 0.9 },
@@ -1315,6 +1379,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "veil",
     name: "Veil",
     category: "light",
+    unbuilt: true,
     description: "Soft and dreamy, with a fine dot screen fading in.",
     kind: "where",
     settings: [
@@ -1335,6 +1400,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "palette",
     name: "Palette",
     category: "light",
+    unbuilt: true,
     description: "The picture with its own colours laid out beside it.",
     kind: "layout",
     settings: [
@@ -1354,6 +1420,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "sequin",
     name: "Sequin",
     category: "material",
+    unbuilt: true,
     description: "Sewn in rows of shining sequins.",
     kind: "finish",
     settings: [
@@ -1375,6 +1442,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "chrome",
     name: "Chrome",
     category: "material",
+    unbuilt: true,
     description: "Melted into polished metal.",
     kind: "metal",
     settings: [
@@ -1393,6 +1461,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "perler",
     name: "Fuse beads",
     category: "material",
+    unbuilt: true,
     description: "Fuse beads on a pegboard, ironed together.",
     settings: [
       { type: "number", key: "detail", label: "Rows", min: 8, max: 120, step: 1, value: 54 },
@@ -1412,6 +1481,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "holo",
     name: "Holo",
     category: "material",
+    unbuilt: true,
     description: "A holographic foil that shifts with the tilt.",
     kind: "pattern",
     settings: [
@@ -1433,6 +1503,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "felt",
     name: "Felt",
     category: "material",
+    unbuilt: true,
     description: "Made of soft, matte wool felt.",
     settings: [
       { type: "number", key: "simplify", label: "Simplify", min: 0, max: 1, step: 0.01, value: 0.15 },
@@ -1453,6 +1524,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "knit",
     name: "Knit",
     category: "material",
+    unbuilt: true,
     description: "Knitted in rows of yarn.",
     kind: "kind",
     settings: [
@@ -1472,6 +1544,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "embroidery",
     name: "Embroidery",
     category: "material",
+    unbuilt: true,
     description: "Stitched in thread with a satin sheen.",
     settings: [
       { type: "number", key: "detail", label: "Stitch rows", min: 20, max: 200, step: 1, value: 60 },
@@ -1488,6 +1561,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "stitch",
     name: "Cross-stitch",
     category: "material",
+    unbuilt: true,
     description: "A cross in every cell, in threads matched to the picture.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 16, max: 160, step: 1, value: 64 },
@@ -1503,6 +1577,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "bricks",
     name: "Bricks",
     category: "material",
+    unbuilt: true,
     description: "Built from toy bricks, beads or domes.",
     kind: "mode",
     settings: [
@@ -1520,6 +1595,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "mosaic",
     name: "Mosaic",
     category: "material",
+    unbuilt: true,
     description: "Tiles set in grout, following the picture's forms.",
     kind: "shape",
     settings: [
@@ -1539,6 +1615,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "cutout",
     name: "Cutout",
     category: "material",
+    unbuilt: true,
     description: "Layers of cut or torn paper, stacked with shadows.",
     kind: "edge",
     settings: [
@@ -1559,6 +1636,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "paper",
     name: "Paper",
     category: "material",
+    unbuilt: true,
     description: "Printed on paper that was crumpled, folded or wrinkled.",
     kind: "fold",
     settings: [
@@ -1580,6 +1658,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "flow",
     name: "Flow",
     category: "material",
+    unbuilt: true,
     description: "Marbled, melted, combed or swirled like wet paint.",
     kind: "kind",
     settings: [

@@ -1,6 +1,7 @@
 import { CENTRED, DEFAULT_MASK, newLayer } from "../../design";
 import { effectById, type Tone } from "../../table";
 import { createEngine, deviceHints, type Engine } from "../client";
+import { paletteOf } from "../colour";
 import { RenderError } from "../errors";
 import { frameRect } from "../framing";
 import { compose, type Placement } from "../gpu/compose";
@@ -51,8 +52,8 @@ function flat(gpu: Gpu, grey: number): Surface {
   return surface;
 }
 
-/** An effect at a size, on the card or, with `grey`, on a flat picture of that grey. */
-type EffectCase = { id: string; values?: Record<string, number | string>; tone?: Partial<Tone>; width: number; height: number; draft?: boolean; post?: boolean; grey?: number };
+/** An effect at a size, on the card or, with `grey`, on a flat picture of that grey; `palette` as a layer's chosen palette ("#rrggbb,…"). */
+type EffectCase = { id: string; values?: Record<string, number | string>; tone?: Partial<Tone>; width: number; height: number; draft?: boolean; post?: boolean; grey?: number; palette?: string };
 
 // The real engine, in its worker, for the engine's tests: started once and kept for the page.
 let running: Engine | null = null;
@@ -89,7 +90,8 @@ const H = {
   async effect(c: EffectCase): Promise<string> {
     const { gpu, card } = await gpuWithCard();
     const entry = effectById(c.id)!, effect = (await loadEffect(c.id))!;
-    const look = settleLayer(entry, { values: c.values ?? {}, tone: { ...entry.tone, ...c.tone } });
+    let look = settleLayer(entry, { values: c.values ?? {}, tone: { ...entry.tone, ...c.tone } });
+    if (c.palette) look = { ...look, colours: { ...look.colours, palette: paletteOf(c.palette) } }; // designs don't carry a palette's colours yet (ticket 13)
     const full = { width: c.width, height: c.height }, size = c.draft ? draftSize(full) : full;
     const picture = c.grey === undefined ? card : flat(gpu, c.grey);
     const rect = frameRect({ w: picture.width, h: picture.height }, full.width, full.height, CENTRED);

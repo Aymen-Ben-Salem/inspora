@@ -13,7 +13,23 @@ export type Colours = {
   readonly paper: Rgb;
   /** The effect's Original setting is on: its marks take the picture's colours. */
   readonly original: boolean;
+  /**
+   * The palette chosen for an effect that takes one (Duotone's gradient, Screen print's inks), light to dark as
+   * given; empty for none. Read from the layer's `pal` when it is a list of colours: how a chosen palette reaches the
+   * values is ticket 13's to settle.
+   */
+  readonly palette: readonly Rgb[];
 };
+
+/** The most colours a palette brings. */
+export const PALETTE_MAX = 8;
+const PALETTE = /^#[0-9a-f]{6}(,#[0-9a-f]{6})*$/i;
+
+/** A layer's `pal` as colours, when it is a list of them ("#rrggbb,#rrggbb,…"); anything else is no palette. */
+export function paletteOf(pal: unknown): Rgb[] {
+  if (typeof pal !== "string" || !PALETTE.test(pal)) return [];
+  return pal.split(",").slice(0, PALETTE_MAX).map((hex) => rgbOf(hex));
+}
 
 /** The shade a Vignette deepens toward on an effect with no paper (Glass, Focus, Paint…): a near black, as in his build. */
 export const OWN_PAPER = "#141210";
@@ -41,6 +57,7 @@ export function layerColours(effect: EffectEntry, values: Readonly<Record<string
     ink3: role("ink3", "#000000"),
     paper: role("paper", effect.ownColours ? OWN_PAPER : "#ffffff"),
     original: Boolean(effect.colours.original) && values.colour === "image",
+    palette: effect.colours.palette ? paletteOf(values.pal) : [],
   };
 }
 

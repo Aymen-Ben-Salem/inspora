@@ -64,18 +64,26 @@ export function lightField(rgba: ArrayLike<number>, cols: number, rows: number):
 
 /** A sampled picture's light per cell, 0..1, stretched between its 1st and 99th percentiles: lightField before its local contrast. */
 export function stretchedLight(rgba: ArrayLike<number>, cols: number, rows: number): Float32Array {
-  const n = cols * rows, L = new Float32Array(n), hist = new Uint32Array(256);
-  for (let i = 0; i < n; i++) {
-    const l = (0.2126 * rgba[i * 4] + 0.7152 * rgba[i * 4 + 1] + 0.0722 * rgba[i * 4 + 2]) / 255;
-    L[i] = l;
-    hist[Math.min(255, (l * 255) | 0)]++;
-  }
+  const n = cols * rows, L = new Float32Array(n);
+  for (let i = 0; i < n; i++) L[i] = (0.2126 * rgba[i * 4] + 0.7152 * rgba[i * 4 + 1] + 0.0722 * rgba[i * 4 + 2]) / 255;
+  const { from, span } = stretchOf(rgba, n);
+  for (let i = 0; i < n; i++) L[i] = clamp01((L[i] - from) / span);
+  return L;
+}
+
+/**
+ * The stretch stretchedLight gives a grid of RGBA bytes (n cells): its light's 1st percentile goes to 0 and its 99th
+ * to 1, as (light - from) / span, never more than five times, so a flat picture isn't stretched into noise. The light
+ * is binned in full precision, as his `tone` bins it.
+ */
+export function stretchOf(rgba: ArrayLike<number>, n: number): { from: number; span: number } {
+  const hist = new Uint32Array(256);
+  for (let i = 0; i < n; i++) hist[Math.min(255, (((0.2126 * rgba[i * 4] + 0.7152 * rgba[i * 4 + 1] + 0.0722 * rgba[i * 4 + 2]) / 255) * 255) | 0)]++;
   let lo = 0, hi = 255;
   for (let c = 0; lo < 255 && (c += hist[lo]) < n * 0.01; ) lo++;
   for (let c = 0; hi > 0 && (c += hist[hi]) < n * 0.01; ) hi--;
-  const span = Math.max(0.2, (hi - lo) / 255), a = Math.min(lo / 255, 1 - span); // never stretch a flat picture into noise
-  for (let i = 0; i < n; i++) L[i] = clamp01((L[i] - a) / span);
-  return L;
+  const span = Math.max(0.2, (hi - lo) / 255);
+  return { from: Math.min(lo / 255, 1 - span), span };
 }
 
 /** Contrast and Light on a light field: a new field. */

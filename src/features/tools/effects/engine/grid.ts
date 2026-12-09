@@ -93,6 +93,20 @@ export function toned(field: ArrayLike<number>, contrast: number, light: number)
   return out;
 }
 
+/**
+ * A grid's colours after Contrast, Light and Invert (his `tuned`): sRGB 0..255, three a cell, from the grid's RGBA
+ * bytes. Effects that pick inks from the picture's own colours read it: Screen print, Comic, the mosaics.
+ */
+export function tunedColours(rgba: ArrayLike<number>, tone: { readonly contrast: number; readonly light: number; readonly invert: boolean }): Float32Array {
+  const n = rgba.length / 4, out = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++)
+    for (let j = 0; j < 3; j++) {
+      const v = clamp01((rgba[i * 4 + j] / 255 - 0.5) * tone.contrast + 0.5 + tone.light);
+      out[i * 3 + j] = (tone.invert ? 1 - v : v) * 255;
+    }
+  return out;
+}
+
 /** How much ink each cell needs, 0..1: the toned light, turned round unless the marks stand for light. */
 export function coverage(field: ArrayLike<number>, contrast: number, light: number, lightMarks: boolean): Float32Array {
   const out = toned(field, contrast, light);

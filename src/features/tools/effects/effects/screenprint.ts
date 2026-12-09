@@ -1,6 +1,6 @@
 import type { Rgb } from "../engine/colour";
 import { type Effect, type EffectInput, num } from "../engine/effect";
-import { blur, clamp01 } from "../engine/grid";
+import { blur, tunedColours } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL, softNoise } from "../engine/helpers/fields";
 import { oklabOfBytes, unlab } from "../engine/helpers/oklab";
@@ -20,17 +20,6 @@ type Lab3 = readonly [Float32Array, Float32Array, Float32Array];
 
 /** The most inks a print can take: six from Inks and a ground ink. */
 const MAX_INKS = 7;
-
-/** A picture's colours after Contrast, Light and Invert: sRGB 0..255, three a cell (his `tuned`). */
-function tunedColours(grid: ArrayLike<number>, tone: Tone): Float32Array {
-  const n = grid.length / 4, out = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++)
-    for (let j = 0; j < 3; j++) {
-      const v = clamp01((grid[i * 4 + j] / 255 - 0.5) * tone.contrast + 0.5 + tone.light);
-      out[i * 3 + j] = (tone.invert ? 1 - v : v) * 255;
-    }
-  return out;
-}
 
 /** Solves A x = b by Gaussian elimination with partial pivoting; A is m × m, its rows as arrays. */
 function solve(A: number[][], b: number[]): number[] {

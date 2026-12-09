@@ -243,7 +243,9 @@ function render(gpu: Gpu, input: EffectInput): Surface {
   for (let k = 0; k < cols * rows; k++) gridData.set(Q ? [...Q.cols[Q.lab[k]], 255] : [T[k * 3], T[k * 3 + 1], T[k * 3 + 2], 255], k * 4);
   const lead = num(values, "lead"), bars = num(values, "bars"), L = num(values, "light"), fs = W / input.size.width;
   const piecesTex = gpu.upload(nx, ny, "rgba32f", pieces), gridTex = gpu.upload(cols, rows, "rgba32f", gridData), maskTex = gpu.upload(S.cols, S.rows, "r32f", mask);
-  const glass = gpu.target(input.size.width, input.size.height, gpu.float);
+  // the glass's light stays within 0..1, so half floats hold it to well under a byte; 32-bit ones took 865 MB at
+  // 6600 × 8192 and held the page up to 0.7 s while they came and went
+  const glass = gpu.target(input.size.width, input.size.height, gpu.float === "rgba8" ? "rgba8" : "rgba16f");
   gpu.draw(GLASS, glass, {
     u_pieces: piecesTex,
     u_grid: gridTex,
@@ -267,7 +269,9 @@ function render(gpu: Gpu, input: EffectInput): Surface {
   // the bloom: the glass's light, its brightest parts most, blurred narrow and wide and screened over the lead
   let bloom: Surface | null = null;
   if (L > 0) {
-    const q = Math.max(2, Math.round(H / 360)), bw = Math.ceil(W / q), bh = Math.ceil(H / q);
+    // his blocks, laid out at the full size; a draft's are as many of its own pixels as his are full ones, so its
+    // glow (smooth, the same light made smaller) costs about an eighth: at his it held drafts under 30 a second
+    const q = Math.max(2, Math.round(H / 360)) * Math.max(1, W / input.size.width), bw = Math.ceil(W / q), bh = Math.ceil(H / q);
     const blocks = gpu.target(bw, bh, gpu.float), light = gpu.target(bw, bh, gpu.float), burnt = gpu.target(bw, bh, gpu.float);
     gpu.draw(BLOCKS, blocks, { u_glass: glass, u_full: [W, H], u_q: q });
     gpu.draw(SOURCES, light, { u_blocks: blocks, u_burnt: 0 });

@@ -53,29 +53,57 @@ function difference(a, b) {
 }
 const verdict = (d) => (d.mean < 1 && d.off < 0.005 ? "SAME" : d.mean < 3 && d.off < 0.03 ? "CLOSE" : "DIFFERENT");
 
+/** `promise`, or an error saying what never came: a stalled step then names itself in the report. */
+const within = (what, seconds, promise) => Promise.race([promise, sleep(seconds * 1000).then(() => { throw new Error(`${what}: no answer after ${seconds} s`); })]);
+
+/** Whether a module worker of the page's own starts here and gets a WebGL 2 context off the page: said in words. */
+async function probeWorker() {
+  const code = `let said = "it started";
+try { said = new OffscreenCanvas(1, 1).getContext("webgl2") ? "it started and got a WebGL 2 context" : "it started but got no WebGL 2 context"; }
+catch (error) { said = "it started but OffscreenCanvas failed: " + error; }
+postMessage(said);`;
+  const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" })), worker = new Worker(url, { type: "module" });
+  try {
+    return await within("a worker of the page's own", 30, new Promise((resolve) => {
+      worker.onmessage = (event) => resolve(`A worker of the page's own: ${event.data}.`);
+      worker.onerror = (event) => resolve(`A worker of the page's own: failed (${event.message ?? "no message"}).`);
+    }));
+  } catch (error) {
+    return `${error.message}.`;
+  } finally {
+    worker.terminate();
+    URL.revokeObjectURL(url);
+  }
+}
+
 async function main() {
   link = await connect();
   const report = () => void link.post("/results", lines.join("\n"));
   const step = (text) => { say(text); void link.post("/progress", text); };
   step(`page open: ${await countFrames(1000)} animation frames in 1 s, ${document.visibilityState}`);
 
+  step("starting the engine");
   const engine = createEngine(() => new Worker("./worker.js", { type: "module" }));
   const contextEvents = [];
   engine.onContext((lost) => contextEvents.push(lost));
   let ready;
   try {
-    ready = await engine.ready;
+    ready = await within("the engine's start", 60, engine.ready);
   } catch (error) {
-    lines.push(`Engine: UNSUPPORTED: ${error.message}`);
+    lines.push(`Engine: ${/no answer/.test(error.message) ? error.message : `UNSUPPORTED: ${error.message}`}`);
+    step("probing a worker of the page's own");
+    lines.push(await probeWorker());
     return;
   }
   const f = ready.facts;
   lines.push(`Engine: ready. GPU: ${f.renderer}; float targets ${f.floatTargets}; max texture ${f.maxTexture}; parallel compile ${f.parallelCompile}; largest side ${ready.limits.maxSide} px.`);
 
   // the picture's way in: this page's PNG of the card, decoded as the engine decodes a file, against Chromium's
-  const card = await pixelsOf("ref-card.png"), made = { ...CARD, data: cardPixels() };
+  step("reading the stored card");
+  const card = await within("reading the stored card", 60, pixelsOf("ref-card.png")), made = { ...CARD, data: cardPixels() };
   lines.push(`The stored card read back: ${verdict(difference(card, made))} (mean ${difference(card, made).mean.toFixed(2)}).`);
-  const picture = await engine.setPicture({ blob: await cardBlob() });
+  step("giving the engine the picture");
+  const picture = await within("the engine taking the picture", 60, cardBlob().then((blob) => engine.setPicture({ blob })));
   lines.push(`Picture: ${picture.ok ? `taken, ${picture.width}×${picture.height}` : `REFUSED: ${picture.message}`}`, "");
   report();
   if (!picture.ok) return;
@@ -83,7 +111,7 @@ async function main() {
   lines.push("Each design against Chromium's result:", "", "| Design | Mean difference | Pixels off | Verdict |", "|---|---|---|---|");
   for (const c of SAFARI_CASES) {
     step(`drawing ${c.name}`);
-    const r = await engine.render(jobOf({ layers: c.layers, ...SAFARI_SIZE, pixels: true }));
+    const r = await within(`drawing ${c.name}`, 120, engine.render(jobOf({ layers: c.layers, ...SAFARI_SIZE, pixels: true })));
     if (r.status !== "done") {
       lines.push(`| ${c.name} | – | – | ${r.status.toUpperCase()}${r.message ? `: ${r.message}` : ""} |`);
       r.still?.close();

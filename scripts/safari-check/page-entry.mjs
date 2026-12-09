@@ -238,10 +238,6 @@ async function main() {
   step("making a PNG with a canvas");
   const canvasPng = await within("making a PNG with a canvas", 30, cardBlob()).catch(() => null);
   lines.push(`A canvas made into a PNG (canvas.toBlob, as an export might be): ${canvasPng ? `${canvasPng.size} bytes` : "the browser gave nothing"}.`);
-  const probe = async (why) => {
-    step("probing the picture's way in");
-    lines.push("", `The engine's way in for a picture, step by step in a worker of the page's own${why}:`, "", ...(await probePicture(blob)).map((l) => `- ${l}`));
-  };
   step("giving the engine the picture");
   let picture;
   try {
@@ -249,7 +245,8 @@ async function main() {
   } catch (error) {
     lines.push(`Picture: ${error.message}.`);
     engine.dispose(); // its worker may be stuck: the probe works in one of its own
-    await probe("");
+    step("probing the picture's way in");
+    lines.push("", "The engine's way in for a picture, step by step in a worker of the page's own:", "", ...(await probePicture(blob)).map((l) => `- ${l}`));
     return;
   }
   lines.push(`Picture: ${picture.ok ? `taken, ${picture.width}×${picture.height}` : `REFUSED: ${picture.message}`}`, "");
@@ -299,7 +296,6 @@ async function main() {
     report();
   }
   engine.dispose();
-  await probe(", for comparison");
 }
 
 main()

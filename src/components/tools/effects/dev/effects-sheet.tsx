@@ -21,7 +21,7 @@ const ms = (v: number | undefined) => (v === undefined || !Number.isFinite(v) ? 
 const never = () => () => {};
 
 async function load(engine: Engine, media: string, picture: Picture) {
-  const result = await engine.setPicture(picture.id, { url: libraryUrl(media, picture.id, "full") });
+  const result = await engine.setPicture({ url: libraryUrl(media, picture.id, "full") });
   if (!result.ok) throw new Error(`${picture.title}: ${result.message}`);
 }
 
@@ -61,9 +61,11 @@ export function EffectsSheet({ media, only }: { media: string; only: string[] | 
           const t1 = performance.now(), full = await engine.render(jobFor([layerAt(effect.id)], stage, "full"));
           const t2 = performance.now();
           if (draft.status === "done") draft.bitmap.close();
+          else if (draft.status === "failed") draft.still?.close();
           const canvas = canvases.current.get(key(picture.id, effect.id));
-          if (full.status === "done" && canvas && !gone) showFrame(canvas, full.bitmap);
-          else if (full.status === "done") full.bitmap.close();
+          const frame = full.status === "done" ? full.bitmap : full.status === "failed" ? full.still : undefined; // a failed one shows the picture as it is
+          if (frame && canvas && !gone) showFrame(canvas, frame);
+          else frame?.close();
           const message = full.status === "failed" ? full.message : draft.status === "failed" ? draft.message : undefined;
           setTimed((t) => ({ ...t, [key(picture.id, effect.id)]: { draftMs: t1 - t0, fullMs: t2 - t1, message } }));
         }

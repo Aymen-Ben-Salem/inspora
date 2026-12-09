@@ -1,27 +1,37 @@
-import { allSettings, defaultValues } from "../design";
+import { allSettings, readValues } from "../design";
 import type { LayerValues } from "../presets/types";
-import type { EffectEntry } from "../table";
+import type { EffectEntry, Tone } from "../table";
+import { layerColours } from "./colour";
+import type { EffectInput } from "./effect";
+import type { PostTone } from "./gpu/tone";
 
-// A layer's values as the engine draws them: every setting of its effect present and valid, so an effect never checks
-// its input. A link, a saved design or an older preset can carry anything; what doesn't fit its setting takes the
-// default, as his `clean` did.
+// A layer as the engine draws it, so an effect never checks its input. Its values are read as every design's are
+// (each setting present and valid, design.ts), then each number put on its slider's steps, and a kind the engine
+// can't draw yet drawn as the default.
 
-const HEX = /^#[0-9a-f]{6}$/i;
+/** A layer whose effect has no seed setting draws with this one: every effect's seed starts at 7. */
+export const DEFAULT_SEED = 7;
 
 export function settleValues(effect: EffectEntry, values: LayerValues): Record<string, number | string> {
-  const out = defaultValues(effect);
+  const out = readValues(effect, values);
   for (const setting of allSettings(effect)) {
-    const v = values[setting.key];
-    if (v === undefined) continue;
-    if (setting.type === "number") {
-      const n = Number(v);
-      if (Number.isFinite(n)) out[setting.key] = +Math.min(setting.max, Math.max(setting.min, Math.round(n / setting.step) * setting.step)).toFixed(3);
-    } else if (setting.type === "choice") {
-      // a kind the engine can't draw yet draws as the default
-      if (setting.options.some((o) => o.value === v && !o.unbuilt)) out[setting.key] = v;
-    } else if (typeof v === "string") out[setting.key] = v.slice(0, setting.maxLength);
+    const v = out[setting.key];
+    if (setting.type === "number") out[setting.key] = +Math.min(setting.max, Math.max(setting.min, Math.round(Number(v) / setting.step) * setting.step)).toFixed(3);
+    else if (setting.type === "choice" && setting.options.some((o) => o.value === v && o.unbuilt)) out[setting.key] = setting.value;
   }
-  if (effect.colours.original && (values.colour === "image" || values.colour === effect.colours.original.custom.value)) out.colour = values.colour;
-  for (const role of effect.colours.roles) if (typeof values[role.key] === "string" && HEX.test(values[role.key] as string)) out[role.key] = (values[role.key] as string).toLowerCase();
   return out;
+}
+
+/** What a layer's effect is given (settled values, colours, the tone it takes itself, seed) and its tone pass after. */
+export type LayerLook = Pick<EffectInput, "values" | "colours" | "tone" | "seed"> & { readonly post: PostTone };
+
+export function settleLayer(effect: EffectEntry, layer: { readonly values: LayerValues; readonly tone: Tone }): LayerLook {
+  const values = settleValues(effect, layer.values), t = layer.tone;
+  return {
+    values,
+    colours: layerColours(effect, values),
+    tone: { contrast: t.contrast, light: t.light, invert: t.invert && effect.invert },
+    post: { glow: t.glow, chroma: t.chroma, vignette: t.vignette, grain: t.grain },
+    seed: typeof values.seed === "number" ? values.seed : DEFAULT_SEED,
+  };
 }

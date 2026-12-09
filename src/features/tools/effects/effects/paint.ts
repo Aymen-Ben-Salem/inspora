@@ -1,5 +1,6 @@
 import { choice, type Effect, num } from "../engine/effect";
-import { GpuError } from "../engine/gpu/gpu";
+import { RenderError } from "../engine/errors";
+import { lutUniform } from "../engine/gpu/glsl";
 import { blur3, sample } from "../engine/gpu/passes";
 
 // Paint: the picture laid in with a brush, as oil (strokes that catch the light), gouache (flat and matt) or
@@ -79,12 +80,12 @@ const MEDIUM: Readonly<Record<string, number>> = { oil: 0, gouache: 1, water: 2 
 const paint: Effect = {
   shaders: [FIELDS, WINDOWS, DRAW],
   render(gpu, input) {
-    if (gpu.float === "rgba8") throw new GpuError("This device can't draw Paint: it has no float targets.");
+    if (gpu.float === "rgba8") throw new RenderError("This device can’t draw Paint. Try another effect."); // it needs float targets
     const { width: W, height: H } = input.full, { values, tone } = input, brush = num(values, "brush");
     const rows = Math.max(160, Math.min(H, Math.round(H / (1 + brush * 1.3)))), cols = Math.max(4, Math.round((W * rows) / H));
     const R = Math.max(2, Math.round((3 + brush * 10) * Math.min(1, rows / 700) ** 0.3 * (rows / 600)));
     const grid = sample(gpu, input.source, cols, rows), fmt = gpu.float;
-    const lut = [tone.contrast, tone.light * 255, tone.invert ? 1 : 0];
+    const lut = lutUniform(tone);
     const fields = gpu.target(cols, rows, fmt), squares = gpu.target(cols, rows, fmt);
     gpu.draw(FIELDS, fields, { u_grid: grid, u_lut: lut, u_square: false });
     gpu.draw(FIELDS, squares, { u_grid: grid, u_lut: lut, u_square: true });

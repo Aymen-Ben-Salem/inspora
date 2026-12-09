@@ -9,6 +9,7 @@ import { layerAt, jobFor, median, watchThread } from "../../src/features/tools/e
 import { createEngine, showFrame } from "../../src/features/tools/effects/engine/client.ts";
 import { CARD, cardPixels } from "../../src/features/tools/effects/engine/testing/card.ts";
 import { jobOf, SAFARI_CASES, SAFARI_SIZE } from "../../src/features/tools/effects/engine/testing/jobs.ts";
+import { EFFECTS } from "../../src/features/tools/effects/table.ts";
 import { connect, countFrames, describe } from "./server-link.mjs";
 
 const statusLine = document.getElementById("status");
@@ -74,7 +75,7 @@ async function main() {
   // the picture's way in: this page's PNG of the card, decoded as the engine decodes a file, against Chromium's
   const card = await pixelsOf("ref-card.png"), made = { ...CARD, data: cardPixels() };
   lines.push(`The stored card read back: ${verdict(difference(card, made))} (mean ${difference(card, made).mean.toFixed(2)}).`);
-  const picture = await engine.setPicture("card", { blob: await cardBlob() });
+  const picture = await engine.setPicture({ blob: await cardBlob() });
   lines.push(`Picture: ${picture.ok ? `taken, ${picture.width}×${picture.height}` : `REFUSED: ${picture.message}`}`, "");
   report();
   if (!picture.ok) return;
@@ -85,6 +86,7 @@ async function main() {
     const r = await engine.render(jobOf({ layers: c.layers, ...SAFARI_SIZE, pixels: true }));
     if (r.status !== "done") {
       lines.push(`| ${c.name} | – | – | ${r.status.toUpperCase()}${r.message ? `: ${r.message}` : ""} |`);
+      r.still?.close();
       continue;
     }
     showFrame(canvas, r.bitmap);
@@ -109,12 +111,12 @@ async function main() {
 
   lines.push("", "Each effect at 1536 × 1024, this Mac's GPU (not a phone's): full render, request to frame, median of 3, and the longest frame gap meanwhile.", "", "| Effect | Full ms | Frame gap ms |", "|---|---|---|");
   const size = { width: 1536, height: 1024 };
-  for (const effect of ["halftone", "dither", "paint", "reeded", "focus"]) {
+  for (const effect of EFFECTS.filter((e) => !e.unbuilt).map((e) => e.id)) {
     step(`timing ${effect}`);
     const watch = watchThread(), times = [];
     for (const t of [0.2, 0.5, 0.8]) {
       const t0 = performance.now(), r = await engine.render(jobFor([layerAt(effect, t)], size, "full"));
-      if (r.status === "done") { times.push(performance.now() - t0); showFrame(canvas, r.bitmap); }
+      if (r.status === "done") { times.push(performance.now() - t0); showFrame(canvas, r.bitmap); } else r.still?.close();
     }
     const held = watch.stop();
     lines.push(`| ${effect} | ${Math.round(median(times))} | ${Math.round(held.frameGapMs)} |`);

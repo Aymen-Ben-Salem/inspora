@@ -58,6 +58,3 @@ export type Effect = {
 export const num = (values: LayerValues, key: string): number => Number(values[key]);
 /** A choice setting's value. */
 export const choice = (values: LayerValues, key: string): string => String(values[key]);
-
-/** Where an output pixel's centre falls in the full render, per axis: multiply gl_FragCoord.xy by this. */
-export const toFull = (input: Pick<EffectInput, "size" | "full">): [number, number] => [input.full.width / input.size.width, input.full.height / input.size.height];

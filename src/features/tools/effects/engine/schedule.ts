@@ -5,6 +5,9 @@
 
 export type Quality = "draft" | "full";
 
+/** A draft's size: about half the full render's (ADR 0001). */
+export const draftSize = (full: { readonly width: number; readonly height: number }) => ({ width: Math.max(1, Math.round(full.width / 2)), height: Math.max(1, Math.round(full.height / 2)) });
+
 export type Outcome<R> = { status: "done"; result: R } | { status: "superseded" } | { status: "cancelled" } | { status: "failed"; error: unknown };
 
 /** What a render is given to cooperate: it calls checkpoint between steps, which stops it once it is dropped. */

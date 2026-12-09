@@ -1,18 +1,18 @@
 import { effectById } from "../table";
-import { type Colours, layerColours } from "./colour";
-import type { Effect, EffectInput, Size } from "./effect";
+import type { Effect, Size } from "./effect";
 import { type Placement, compose, placementKey, SHADERS as COMPOSE_SHADERS } from "./gpu/compose";
-import { Gpu, GpuError, type Surface } from "./gpu/gpu";
+import { failureMessage, RenderError } from "./errors";
+import { Gpu, type Surface } from "./gpu/gpu";
 import { present, sample, SHADERS as PASS_SHADERS, type Source } from "./gpu/passes";
-import { post, type PostTone, SHADERS as TONE_SHADERS } from "./gpu/tone";
+import { post, SHADERS as TONE_SHADERS } from "./gpu/tone";
 import { frameRect, WHOLE } from "./framing";
 import { type CacheBackend, createLayerCache, type StackLayer } from "./layers";
 import { type DeviceHints, deviceClass, fitWithin, type Limits, limitsFor } from "./limits";
 import { BROKEN, checkPicture, fileTooLarge, readPictureHeader } from "./picture";
 import type { PictureResult, PictureSource, RenderJob, RenderResult, Timings } from "./protocol";
 import { loadEffect } from "./registry";
-import { type Control, createScheduler } from "./schedule";
-import { settleValues } from "./values";
+import { type Control, createScheduler, draftSize } from "./schedule";
+import { type LayerLook, settleLayer } from "./values";
 
 // The engine itself, as it runs in its worker (ADR 0001): one WebGL2 context on an OffscreenCanvas, the picture as a
 // texture, the layer cache, and one render at a time through the scheduler. The worker file only passes messages.
@@ -25,24 +25,16 @@ void main() {
 }`;
 
 /** A layer as the engine draws it: everything checked and worked out once a render. */
-type EngineLayer = StackLayer & {
-  readonly id: string;
-  readonly effect: Effect;
-  readonly values: Record<string, number | string>;
-  readonly colours: Colours;
-  readonly tone: EffectInput["tone"];
-  readonly post: PostTone;
-  readonly seed: number;
-  readonly placement: Placement;
-};
+type EngineLayer = StackLayer & LayerLook & { readonly id: string; readonly effect: Effect; readonly placement: Placement };
 
-/** The picture: its file (kept to upload it again after a lost context), its size in the file, and its texture. */
+/**
+ * The picture: its key in the caches (the engine's own, never given twice, so a new picture can't meet an old one's
+ * results), its file (kept to upload it again after a lost context), its size in the file, and its texture.
+ */
 type Picture = { readonly key: string; readonly blob: Blob; readonly file: { width: number; height: number }; surface: Surface | null };
 
-export type Frame = Exclude<RenderResult, { status: "superseded" | "cancelled" | "failed" }>;
-
-/** A render that couldn't finish, with words for the person. */
-export class RenderError extends Error {}
+/** How a render the scheduler ran came out: drawn, or failed with words for the person and, if it could, a still. */
+type Drawn = Extract<RenderResult, { status: "done" | "failed" }>;
 
 const RESET = "The graphics card was reset. Drawing again in a moment…";
 
@@ -53,9 +45,14 @@ export type Runtime = ReturnType<typeof createRuntime>;
 
 /**
  * Starts the engine on a canvas of its own. Throws a RenderError when the device can't run it (no WebGL2 here):
- * the page then shows the picture as it is, with that message.
+ * the page then shows the picture as it is, with that message. `load` fetches an effect's module: tests give their own.
  */
-export function createRuntime(canvas: OffscreenCanvas, hints: DeviceHints, events: { onContext(lost: boolean): void; onProgress(job: RenderJob, value: number): void }) {
+export function createRuntime(
+  canvas: OffscreenCanvas,
+  hints: DeviceHints,
+  events: { onContext(lost: boolean): void; onProgress(job: RenderJob, value: number): void },
+  load: (id: string) => Promise<Effect> | null = loadEffect,
+) {
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false }) as WebGL2RenderingContext | null;
   if (!gl) throw new RenderError("This browser can’t run Image Effects: WebGL 2 isn’t available here.");
   const device = deviceClass(hints);
@@ -65,6 +62,14 @@ export function createRuntime(canvas: OffscreenCanvas, hints: DeviceHints, event
   let lost = false;
   let picture: Picture | null = null;
   let pictureSeq = 0;
+  // Renders, picture changes and the return of a lost context take turns: a render keeps the picture it started with
+  // to its end, and a change waits for it, however many awaits the render has (effects loading, checkpoints).
+  let turn: Promise<unknown> = Promise.resolve();
+  const inTurn = <T,>(work: () => Promise<T> | T): Promise<T> => {
+    const next = turn.then(work);
+    turn = next.catch(() => undefined);
+    return next;
+  };
   const cache = createLayerCache<Surface, EngineLayer>(limits.cacheBytes);
   let compiled = new WeakSet<Effect>(); // effects whose shaders this Gpu has prepared
   void gpu.prepare(ENGINE_SHADERS);
@@ -100,7 +105,7 @@ export function createRuntime(canvas: OffscreenCanvas, hints: DeviceHints, event
 
   const releaseAll = () => cache.clear({ release: (s) => (lost ? undefined : gpu.release(s)) });
 
-  async function setPicture(key: string, source: PictureSource): Promise<PictureResult> {
+  async function setPicture(source: PictureSource): Promise<PictureResult> {
     const seq = ++pictureSeq;
     let blob: Blob;
     try {
@@ -120,21 +125,23 @@ export function createRuntime(canvas: OffscreenCanvas, hints: DeviceHints, event
     } catch {
       return { ok: false, ...BROKEN };
     }
-    if (seq !== pictureSeq) { // a newer picture came in meanwhile
-      gpu.release(surface);
-      return { ok: false, code: "unloadable", message: "Another picture was chosen." };
-    }
-    releaseAll();
-    if (picture?.surface) gpu.release(picture.surface);
-    picture = { key, blob, file: { width: header.width, height: header.height }, surface };
-    return { ok: true, width: surface.width, height: surface.height };
+    return inTurn((): PictureResult => {
+      if (seq !== pictureSeq) { // a newer picture came in meanwhile
+        gpu.release(surface);
+        return { ok: false, code: "unloadable", message: "Another picture was chosen." };
+      }
+      releaseAll();
+      if (picture?.surface) gpu.release(picture.surface);
+      picture = { key: `picture ${seq}`, blob, file: { width: header.width, height: header.height }, surface };
+      return { ok: true, width: surface.width, height: surface.height };
+    });
   }
 
   /** A layer of the design as the engine draws it; null for one it leaves out. */
   async function engineLayer(layer: RenderJob["layers"][number], skipped: string[]): Promise<EngineLayer | null> {
     if (layer.hidden || !(layer.opacity > 0)) return null;
     const entry = effectById(layer.effect);
-    const loading = entry ? loadEffect(entry.id) : null;
+    const loading = entry ? load(entry.id) : null;
     if (!entry || !loading) {
       skipped.push(layer.effect);
       return null;
@@ -144,35 +151,47 @@ export function createRuntime(canvas: OffscreenCanvas, hints: DeviceHints, event
       await gpu.prepare(effect.shaders);
       compiled.add(effect);
     }
-    const values = settleValues(entry, layer.values), colours = layerColours(entry, values), t = layer.tone;
-    const seed = Number.isFinite(Number(values.seed)) ? Number(values.seed) : 7;
-    const tone = { contrast: t.contrast, light: t.light, invert: t.invert && entry.invert };
-    const placement: Placement = { blend: layer.blend, opacity: layer.opacity, mask: layer.mask };
+    const settled = settleLayer(entry, layer), placement: Placement = { blend: layer.blend, opacity: layer.opacity, mask: layer.mask };
     return {
-      look: JSON.stringify([entry.id, values, tone, t.glow, t.chroma, t.vignette, t.grain, seed]),
+      ...settled,
+      look: JSON.stringify([entry.id, settled.values, settled.tone, settled.post, settled.seed]), // the colours follow from the values
       ownColours: entry.ownColours,
       blend: layer.blend,
       sits: placementKey(placement),
       id: entry.id,
       effect,
-      values,
-      colours,
-      tone,
-      post: { glow: t.glow, chroma: t.chroma, vignette: t.vignette, grain: t.grain },
-      seed,
       placement,
     };
   }
 
-  async function run(job: RenderJob, control: Control): Promise<Frame> {
-    const started = performance.now();
-    if (lost) throw new RenderError(RESET);
+  /** What a render draws from, and at what sizes: the framed part of the picture, the full size and the size drawn now. */
+  function frameFor(job: RenderJob): { source: Source; full: Size; size: Size } | null {
     const pic = picture;
-    if (!pic?.surface) throw new RenderError("There’s no picture to draw on yet.");
+    if (!pic?.surface) return null;
     const full: Size = fitWithin(Math.max(1, Math.round(job.width)), Math.max(1, Math.round(job.height)), limits.maxSide);
-    const size: Size = job.quality === "draft" ? { width: Math.max(1, Math.round(full.width / 2)), height: Math.max(1, Math.round(full.height / 2)) } : full;
     const rect = frameRect({ w: pic.surface.width, h: pic.surface.height }, full.width, full.height, job.framing);
     const source: Source = { surface: pic.surface, rect, key: `${pic.key}|${rect.x},${rect.y},${rect.w},${rect.h}` };
+    return { source, full, size: job.quality === "draft" ? draftSize(full) : full };
+  }
+
+  /** Puts a surface on the engine's canvas and hands it over as a bitmap for the page. */
+  function show(surface: Surface, size: Size, timed = false): ImageBitmap {
+    if (canvas.width !== size.width || canvas.height !== size.height) {
+      canvas.width = size.width;
+      canvas.height = size.height;
+    }
+    present(gpu, surface);
+    if (timed) gpu.sync();
+    if (gl!.isContextLost()) throw new RenderError(RESET);
+    return canvas.transferToImageBitmap();
+  }
+
+  async function run(job: RenderJob, control: Control): Promise<Drawn> {
+    const started = performance.now();
+    if (lost) throw new RenderError(RESET);
+    const frame = frameFor(job);
+    if (!frame) throw new RenderError("There’s no picture to draw on yet.");
+    const { source, full, size } = frame;
     const skipped: string[] = [], layers: EngineLayer[] = [];
     for (const layer of job.layers) {
       const engine = await engineLayer(layer, skipped);
@@ -197,18 +216,46 @@ export function createRuntime(canvas: OffscreenCanvas, hints: DeviceHints, event
     };
     const final = await cache.render(`${source.key}|${size.width}x${size.height}|${full.width}x${full.height}`, layers, backend, (p) => control.checkpoint(p));
     const pixels = job.pixels ? (gpu.read(final) as Uint8Array) : undefined;
-    if (canvas.width !== size.width || canvas.height !== size.height) {
-      canvas.width = size.width;
-      canvas.height = size.height;
-    }
-    present(gpu, final);
-    if (job.timed) gpu.sync();
-    if (gl!.isContextLost()) throw new RenderError(RESET);
-    const bitmap = canvas.transferToImageBitmap();
+    const bitmap = show(final, size, job.timed);
     return { status: "done", bitmap, width: size.width, height: size.height, timings: { total: performance.now() - started, effects }, skipped, pixels };
   }
 
-  const scheduler = createScheduler<RenderJob, Frame>(run, { onProgress: events.onProgress, discard: (frame) => frame.bitmap.close() });
+  /** The picture as it is, framed and sized as the render would have been; undefined when even that can't be drawn. */
+  function stillOf(job: RenderJob): ImageBitmap | undefined {
+    try {
+      const frame = frameFor(job);
+      if (!frame) return undefined;
+      const ground = sample(gpu, frame.source, frame.size.width, frame.size.height);
+      try {
+        return show(ground, frame.size);
+      } finally {
+        gpu.release(ground);
+      }
+    } catch (error) {
+      console.error("Image Effects couldn’t draw the picture either:", error);
+      return undefined;
+    }
+  }
+
+  /**
+   * A render as the scheduler runs it, in its turn. One that fails says why in words for the person, with the picture
+   * as it is to show in its place: never a blank stage.
+   */
+  async function draw(job: RenderJob, control: Control): Promise<Drawn> {
+    try {
+      return await run(job, control);
+    } catch (error) {
+      if (control.stopped) throw error; // dropped: the scheduler says so
+      if (lost || gl!.isContextLost()) return { status: "failed", message: RESET }; // whatever the GPU said on its way down
+      const message = failureMessage(error), still = stillOf(job);
+      return still ? { status: "failed", message, still } : { status: "failed", message };
+    }
+  }
+
+  const scheduler = createScheduler<RenderJob, Drawn>((job, control) => inTurn(() => draw(job, control)), {
+    onProgress: events.onProgress,
+    discard: (drawn) => (drawn.status === "done" ? drawn.bitmap : drawn.still)?.close(),
+  });
 
   canvas.addEventListener("webglcontextlost", (event) => {
     event.preventDefault(); // we want it back
@@ -218,19 +265,21 @@ export function createRuntime(canvas: OffscreenCanvas, hints: DeviceHints, event
     if (picture) picture.surface = null;
     events.onContext(true);
   });
-  canvas.addEventListener("webglcontextrestored", async () => {
+  canvas.addEventListener("webglcontextrestored", () => {
     gpu = new Gpu(gl, spare);
     compiled = new WeakSet();
-    await gpu.prepare(ENGINE_SHADERS);
-    if (picture) {
-      try {
-        picture.surface = await upload(picture.blob, picture.file.width, picture.file.height);
-      } catch {
-        picture = null;
+    void inTurn(async () => {
+      await gpu.prepare(ENGINE_SHADERS);
+      if (picture) {
+        try {
+          picture.surface = await upload(picture.blob, picture.file.width, picture.file.height);
+        } catch {
+          picture = null;
+        }
       }
-    }
-    lost = false;
-    events.onContext(false);
+      lost = false;
+      events.onContext(false);
+    });
   });
 
   return {
@@ -239,10 +288,9 @@ export function createRuntime(canvas: OffscreenCanvas, hints: DeviceHints, event
     setPicture,
     async render(job: RenderJob): Promise<RenderResult> {
       const outcome = await scheduler.request(job);
-      if (outcome.status !== "failed") return outcome.status === "done" ? outcome.result : { status: outcome.status };
-      const error = outcome.error;
-      if (lost || gl.isContextLost()) return { status: "failed", message: RESET }; // whatever the GPU said on its way down
-      return { status: "failed", message: error instanceof RenderError || error instanceof GpuError ? error.message : "Something went wrong drawing this design. Try again, or try another effect." };
+      if (outcome.status === "done") return outcome.result;
+      if (outcome.status === "failed") return { status: "failed", message: failureMessage(outcome.error) }; // draw() keeps its own: not expected
+      return { status: outcome.status };
     },
     cancel: () => scheduler.cancel(),
     /** Tests: lose the context as a hidden page can, and get it back after `after` ms. */

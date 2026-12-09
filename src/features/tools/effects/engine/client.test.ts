@@ -35,12 +35,12 @@ describe("the engine's client", () => {
     await expect(engine.ready).rejects.toThrow("No WebGL 2 here.");
     expect(await pending).toEqual({ status: "failed", message: "No WebGL 2 here." });
     expect(await engine.render(JOB)).toEqual({ status: "failed", message: "No WebGL 2 here." });
-    expect(await engine.setPicture("card", { url: "/card.png" })).toMatchObject({ ok: false, code: "unloadable", message: "No WebGL 2 here." });
+    expect(await engine.setPicture({ url: "/card.png" })).toMatchObject({ ok: false, code: "unloadable", message: "No WebGL 2 here." });
   });
 
   it("fails what was waiting when the worker dies", async () => {
     const w = fakeWorker(), engine = createEngine(() => w.worker, HINTS);
-    const render = engine.render(JOB), picture = engine.setPicture("card", { url: "/card.png" });
+    const render = engine.render(JOB), picture = engine.setPicture({ url: "/card.png" });
     w.crash();
     expect(await render).toMatchObject({ status: "failed", message: expect.stringContaining("Reload the page") });
     expect(await picture).toMatchObject({ ok: false, code: "unloadable" });

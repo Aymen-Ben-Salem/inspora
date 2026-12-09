@@ -11,8 +11,11 @@ export type EngineReady = { readonly facts: GpuFacts; readonly limits: Limits };
 export type Engine = {
   /** Resolves once the engine can draw; rejects with the message to show when this device can't run it. */
   readonly ready: Promise<EngineReady>;
-  /** The picture to draw on, named by `key` (a library id, or a file of yours). Checked and decoded off the page. */
-  setPicture(key: string, source: PictureSource): Promise<PictureResult>;
+  /**
+   * The picture to draw on (a library picture, or a file of yours), checked and decoded off the page. A render in
+   * progress finishes on the picture it started with; every render asked for after this draws on the new one.
+   */
+  setPicture(source: PictureSource): Promise<PictureResult>;
   /**
    * Draws a design. Ask again whenever it changes: a draft while a control is dragged, `full` when it is let go. A
    * newer request drops an older full render, so it resolves as superseded.
@@ -81,12 +84,12 @@ export function createEngine(spawn: () => Worker, hints: DeviceHints = deviceHin
 
   return {
     ready,
-    setPicture(key, source) {
+    setPicture(source) {
       if (stopped) return Promise.resolve({ ok: false, code: "unloadable", message: stopped });
       const id = next++;
       return new Promise((resolve) => {
         pictures.set(id, resolve);
-        post({ type: "picture", id, key, source });
+        post({ type: "picture", id, source });
       });
     },
     render(job, onProgress) {

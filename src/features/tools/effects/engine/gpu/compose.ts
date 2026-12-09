@@ -1,4 +1,4 @@
-import { type Blend, BLENDS, MASK_GRID, type Mask } from "../../design";
+import { type Blend, MASK_GRID, type Mask } from "../../design";
 import type { Gpu, Surface } from "./gpu";
 
 // The compositor: a layer put over what is under it with one of the 10 blend modes (the W3C compositing formulas,
@@ -28,16 +28,11 @@ vec3 clipColour(vec3 c) {
 vec3 setLum(vec3 c, float l) { return clipColour(c + (l - lum3(c))); }
 // multiply up to half, screen past it
 vec3 hardLight(vec3 b, vec3 s) { return mix(b * 2.0 * s, 1.0 - (1.0 - b) * (2.0 - 2.0 * s), 1.0 - step(s, vec3(0.5))); }
-float softLight1(float b, float s) {
-  if (s <= 0.5) return b - (1.0 - 2.0 * s) * b * (1.0 - b);
-  float d = b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b);
-  return b + (2.0 * s - 1.0) * (d - b);
-}
 vec3 blendOf(vec3 b, vec3 s) {
   if (u_blend == 1) return b * s;
   if (u_blend == 2) return b + s - b * s;
   if (u_blend == 3) return hardLight(s, b);
-  if (u_blend == 4) return vec3(softLight1(b.r, s.r), softLight1(b.g, s.g), softLight1(b.b, s.b));
+  if (u_blend == 4) return vec3(softLight(b.r, s.r), softLight(b.g, s.g), softLight(b.b, s.b));
   if (u_blend == 5) return min(b, s);
   if (u_blend == 6) return max(b, s);
   if (u_blend == 7) return abs(b - s);
@@ -92,6 +87,7 @@ void main() {
   o_col = vec4(mix(b.rgb, blendOf(b.rgb, s.rgb), m * u_opacity * s.a), 1.0);
 }`;
 
+const BLEND_CODES: Readonly<Record<Blend, number>> = { "source-over": 0, multiply: 1, screen: 2, overlay: 3, "soft-light": 4, darken: 5, lighten: 6, difference: 7, color: 8, luminosity: 9 };
 const MASK_CODES = { none: 0, fade: 1, spot: 2, paint: 3, tone: 4 } as const;
 const BANDS = { shadows: 0, mids: 1, highlights: 2 } as const;
 
@@ -116,7 +112,7 @@ export function compose(gpu: Gpu, below: Surface, top: Surface, ground: Surface,
     u_top: top,
     u_ground: ground,
     u_paint: paint ?? ground,
-    u_blend: Math.max(0, BLENDS.findIndex((b) => b.id === placement.blend)),
+    u_blend: BLEND_CODES[placement.blend] ?? 0,
     u_mask: MASK_CODES[mask.kind] ?? 0,
     u_invert: mask.invert,
     u_opacity: Math.min(1, Math.max(0, placement.opacity)),

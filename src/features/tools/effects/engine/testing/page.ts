@@ -1,13 +1,7 @@
 import { CENTRED, DEFAULT_MASK, newLayer } from "../../design";
-import dither from "../../effects/dither";
-import focus from "../../effects/focus";
-import glass from "../../effects/glass";
-import halftone from "../../effects/halftone";
-import paint from "../../effects/paint";
 import { effectById, type Tone } from "../../table";
-import { createEngine, type Engine } from "../client";
-import { layerColours } from "../colour";
-import type { Effect } from "../effect";
+import { createEngine, deviceHints, type Engine } from "../client";
+import { RenderError } from "../errors";
 import { frameRect } from "../framing";
 import { compose, type Placement } from "../gpu/compose";
 import { Gpu, type Surface } from "../gpu/gpu";
@@ -15,13 +9,14 @@ import { sample } from "../gpu/passes";
 import type { RenderResult } from "../protocol";
 import { post } from "../gpu/tone";
 import { drawRibbons, lines } from "../helpers/lines";
+import { loadEffect } from "../registry";
+import { createRuntime } from "../runtime";
+import { draftSize } from "../schedule";
 import { type JobSpec, jobOf } from "./jobs";
-import { settleValues } from "../values";
+import { settleLayer } from "../values";
 
 // The browser side of the GPU tests (testing/browser.ts serves it to headless Chromium): the engine's modules, run
 // on a WebGL2 canvas in the page or through the real worker. Tests drive it with page.evaluate.
-
-const EFFECTS: Record<string, Effect> = { halftone, dither, paint, reeded: glass, focus };
 
 const toBase64 = (bytes: Uint8Array) => {
   let s = "";
@@ -71,8 +66,19 @@ async function started(): Promise<Engine> {
   return running;
 }
 
-/** What a render came to, as plain data: its bitmap closed, its pixels in base64. */
+/** A bitmap's pixels, base64, rows top first. */
+function pixelsOfBitmap(bitmap: ImageBitmap): string {
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext("2d")!;
+  context.drawImage(bitmap, 0, 0);
+  return toBase64(new Uint8Array(context.getImageData(0, 0, bitmap.width, bitmap.height).data.buffer));
+}
+
+/** What a render came to, as plain data: its bitmap (or a failed one's still) closed, its pixels in base64. */
 function summary(r: RenderResult) {
+  if (r.status === "failed") {
+    r.still?.close();
+    return { status: r.status, message: r.message, still: Boolean(r.still) };
+  }
   if (r.status !== "done") return r;
   r.bitmap.close();
   return { status: r.status, width: r.width, height: r.height, skipped: r.skipped, effects: r.timings.effects.map((e) => e.id), pixels: r.pixels ? toBase64(r.pixels) : undefined };
@@ -82,17 +88,29 @@ const H = {
   /** An effect alone (and its tone pass, with `post`): the pixels, base64, rows top first. */
   async effect(c: EffectCase): Promise<string> {
     const { gpu, card } = await gpuWithCard();
-    const entry = effectById(c.id)!, effect = EFFECTS[c.id];
-    const values = settleValues(entry, c.values ?? {}), colours = layerColours(entry, values), t = { ...entry.tone, ...c.tone };
-    const full = { width: c.width, height: c.height }, size = c.draft ? { width: Math.round(c.width / 2), height: Math.round(c.height / 2) } : full;
+    const entry = effectById(c.id)!, effect = (await loadEffect(c.id))!;
+    const look = settleLayer(entry, { values: c.values ?? {}, tone: { ...entry.tone, ...c.tone } });
+    const full = { width: c.width, height: c.height }, size = c.draft ? draftSize(full) : full;
     const picture = c.grey === undefined ? card : flat(gpu, c.grey);
     const rect = frameRect({ w: picture.width, h: picture.height }, full.width, full.height, CENTRED);
     const source = { surface: picture, rect, key: `${c.grey ?? "card"}|${rect.x},${rect.y},${rect.w},${rect.h}` };
-    let out = await effect.render(gpu, { source, size, full, values, colours, tone: { contrast: t.contrast, light: t.light, invert: t.invert && entry.invert }, seed: 7 });
-    if (c.post) out = post(gpu, out, t, colours.paper, 7, !effect.ownGrain);
+    let out = await effect.render(gpu, { source, size, full, values: look.values, colours: look.colours, tone: look.tone, seed: look.seed });
+    if (c.post) out = post(gpu, out, look.post, look.colours.paper, look.seed, !effect.ownGrain);
     const bytes = gpu.read(out) as Uint8Array;
     gpu.release(out);
     return toBase64(bytes);
+  },
+
+  /**
+   * The surfaces an effect leaves behind: drawn once to fill its caches (grids it keeps for the next render), then
+   * again, counting what the second render didn't give back. Its output is given back as the engine would.
+   */
+  async leftBehind(c: EffectCase): Promise<number> {
+    const { gpu } = await gpuWithCard();
+    await H.effect(c);
+    const before = gpu.lent;
+    await H.effect(c);
+    return gpu.lent - before;
   },
 
   /** The card at a size, framed as the engine frames it (a stack's ground). */
@@ -130,7 +148,7 @@ const H = {
   async lines(look: { style: "straight" | "wave" | "hatch"; detail: number; angle: number }, width: number, height: number): Promise<string> {
     const { gpu, card } = await gpuWithCard();
     const full = { width, height }, rect = frameRect({ w: card.width, h: card.height }, width, height, CENTRED);
-    const entry = effectById("lines")!, colours = layerColours(entry, settleValues(entry, {}));
+    const entry = effectById("lines")!, { colours } = settleLayer(entry, { values: {}, tone: entry.tone });
     const ribbons = lines(gpu, { source: { surface: card, rect, key: "card-lines" }, full, tone: { contrast: 1.1, light: 0, invert: false }, colours }, look);
     const out = drawRibbons(gpu, colours.paper, ribbons, colours.ink, full, full);
     const bytes = gpu.read(out) as Uint8Array;
@@ -141,11 +159,11 @@ const H = {
   /** Starts the real engine (once) and says what it can do here. */
   engine: async () => (await (await started()).ready).limits,
   /** Gives the engine a picture: one served here, or one made of bytes (base64) and as many zero bytes after them. */
-  async picture(key: string, source: { url: string } | { head: string; zeros?: number; type?: string }) {
+  async picture(source: { url: string } | { head: string; zeros?: number; type?: string }) {
     const engine = await started();
-    if ("url" in source) return engine.setPicture(key, source);
+    if ("url" in source) return engine.setPicture(source);
     const head = Uint8Array.from(atob(source.head), (ch) => ch.charCodeAt(0));
-    return engine.setPicture(key, { blob: new Blob([head, new Uint8Array(source.zeros ?? 0)], { type: source.type ?? "" }) });
+    return engine.setPicture({ blob: new Blob([head, new Uint8Array(source.zeros ?? 0)], { type: source.type ?? "" }) });
   },
   /** Asks for renders one after another without waiting between them (then cancels, if asked): how each ended. */
   async render(specs: JobSpec[], options: { cancel?: boolean } = {}) {
@@ -154,6 +172,38 @@ const H = {
     const all = specs.map((spec, i) => engine.render(jobOf(spec), (v) => progress[i].push(v)));
     if (options.cancel) engine.cancel();
     return (await Promise.all(all)).map((r, i) => ({ ...summary(r), progress: progress[i] }));
+  },
+  /**
+   * Asks for a render and, while it draws, gives the engine another picture, as a file already in hand so it arrives
+   * mid-render: how the render ended and what the picture call said.
+   */
+  async renderWhilePicture(spec: JobSpec, url: string) {
+    const engine = await started(), blob = await (await fetch(url)).blob();
+    const drawing = engine.render(jobOf(spec));
+    const changed = await engine.setPicture({ blob });
+    return { ended: summary(await drawing), changed };
+  },
+  /**
+   * A render on an engine of its own, here on the page, whose effects throw when they draw: `words`, a RenderError
+   * meant for the person; `bug`, anything else. How it ended, its still's pixels (base64) and what reached the console.
+   */
+  async failing(spec: JobSpec, error: "words" | "bug") {
+    const logged: string[] = [], log = console.error;
+    console.error = (...args: unknown[]) => void logged.push(args.map(String).join(" "));
+    try {
+      const fail = () => {
+        throw error === "words" ? new RenderError("This device can’t draw that.") : new Error("a bug of ours");
+      };
+      const runtime = createRuntime(new OffscreenCanvas(1, 1), deviceHints(), { onContext() {}, onProgress() {} }, (id) => loadEffect(id)?.then((effect) => ({ ...effect, render: fail })) ?? null);
+      await runtime.setPicture({ url: "/card.png" });
+      const r = await runtime.render(jobOf(spec));
+      if (r.status !== "failed") return { status: r.status, logged };
+      const still = r.still ? { width: r.still.width, height: r.still.height, pixels: pixelsOfBitmap(r.still) } : undefined;
+      r.still?.close();
+      return { status: r.status, message: r.message, still, logged };
+    } finally {
+      console.error = log;
+    }
   },
   /** Loses the engine's GPU context and gets it back after `after` ms. */
   loseContext: async (after: number) => (await started()).loseContext(after),

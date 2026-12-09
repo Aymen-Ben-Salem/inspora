@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bytesOf, type Harness, openHarness } from "../engine/testing/browser";
+import { registeredIds } from "../engine/registry";
 import { difference, draftMatch, type Rgba, stored } from "../engine/testing/compare";
 
 // The five effects of ticket 04, each drawn on the test card at fixed settings and compared with its stored result
@@ -55,9 +56,16 @@ describe("the first five effects", () => {
     expect(harness.errors).toEqual([]);
   });
 
-  it.each(["halftone", "dither", "paint", "reeded", "focus"])("%s draws the same picture every time", async (id) => {
+  it.each([...registeredIds()])("%s draws the same picture every time", async (id) => {
     const a = await draw({ name: id, id }), b = await draw({ name: id, id });
     expect(difference(a, b).mean).toBe(0);
+  });
+
+  it.each(CASES)("$name gives back every surface it draws with, full and draft", async (c) => {
+    for (const draft of [false, true]) {
+      const left = await harness.page.evaluate((args) => window.H.leftBehind(args), { id: c.id, values: c.values, tone: c.tone, width: W, height: H, draft, post: true });
+      expect(left, draft ? "draft" : "full").toBe(0);
+    }
   });
 
   // A draft is the full render made smaller: its grid, strokes and blurs are laid out at the full size, so each of

@@ -117,11 +117,6 @@ uniform float u_grain;
 uniform int u_seed;
 uniform vec2 u_g1;
 uniform vec2 u_g2;
-float softLight(float b, float s) {
-  if (s <= 0.5) return b - (1.0 - 2.0 * s) * b * (1.0 - b);
-  float d = b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b);
-  return b + (2.0 * s - 1.0) * (d - b);
-}
 // a layer of grain: one value a cell of a lattice cells across the frame, read smooth between cells
 float grain(vec2 cells, int k, float spread) {
   vec2 q = clamp(gl_FragCoord.xy * cells / u_size - 0.5, vec2(0.0), cells - 1.0);

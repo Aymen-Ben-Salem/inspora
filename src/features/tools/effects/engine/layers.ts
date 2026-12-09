@@ -110,7 +110,5 @@ export function createLayerCache<S, L extends StackLayer>(budgetBytes: number) {
       for (const entry of entries.values()) backend.release(entry.surface);
       entries.clear();
     },
-    /** How many bytes it holds. */
-    bytes: () => [...entries.values()].reduce((sum, e) => sum + e.bytes, 0),
   };
 }

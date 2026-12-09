@@ -7,7 +7,6 @@ describe("the effect registry", () => {
   it("loads a module for every effect the table says is built, and for no other", () => {
     const built = EFFECTS.filter((e) => !e.unbuilt).map((e) => e.id);
     expect([...registeredIds()].sort()).toEqual([...built].sort());
-    expect(built).toEqual(["halftone", "dither", "paint", "reeded", "focus"]);
     expect(loadEffect("ascii")).toBeNull();
     expect(loadEffect("__proto__")).toBeNull();
   });
@@ -22,6 +21,11 @@ describe("the effect registry", () => {
 
   it("leaves to tickets 08 and 10 only the kinds they compare with their posts", () => {
     const unbuilt = EFFECTS.flatMap((e) => allSettings(e).flatMap((s) => (s.type === "choice" ? s.options.filter((o) => o.unbuilt).map((o) => `${e.id}.${s.key}.${o.value}`) : [])));
-    expect(unbuilt).toEqual(["dither.method.blue", "dither.shape.sized", "dither.retro.eink", "reeded.glass.blinds"]);
+    expect(unbuilt).toEqual([
+      "dither.method.blue", // ticket 08
+      "dither.shape.sized", // ticket 08
+      "dither.retro.eink", // ticket 08
+      "reeded.glass.blinds", // ticket 10
+    ]);
   });
 });

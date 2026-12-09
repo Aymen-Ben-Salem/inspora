@@ -1,4 +1,4 @@
-import { BLENDS, type Design, type Frame, FRAMES, type Layer, MASK_GRID, MASK_KINDS, type Mask, MAX_LAYERS, MAX_TEXTS, SPLITS, type TextBlock, type ToneBand, CENTRED, DEFAULT_MASK, allSettings, clampFraming, clampText, defaultValues } from "./design";
+import { BLENDS, type Design, type Frame, FRAMES, type Layer, MASK_GRID, MASK_KINDS, type Mask, MAX_LAYERS, MAX_TEXTS, SPLITS, type TextBlock, type ToneBand, CENTRED, DEFAULT_MASK, clampFraming, clampText, readValues } from "./design";
 import { libraryImage } from "./library";
 import { presetById } from "./presets";
 import { effectById } from "./table";
@@ -35,20 +35,7 @@ function readLayer(value: unknown, index: number): Layer | null {
   if (!isObject(value) || typeof value.effect !== "string") return null;
   const effect = effectById(value.effect);
   if (!effect) return null;
-  const given = isObject(value.values) ? value.values : {};
-  const values = defaultValues(effect);
-  for (const setting of allSettings(effect)) {
-    const v = given[setting.key];
-    if (setting.type === "number") values[setting.key] = num(v, setting.min, setting.max, setting.value);
-    else if (setting.type === "choice") values[setting.key] = typeof v === "string" && setting.options.some((o) => o.value === v) ? v : setting.value;
-    else values[setting.key] = typeof v === "string" ? [...v].slice(0, setting.maxLength).join("") : setting.value;
-  }
-  if (effect.colours.original && (given.colour === "image" || given.colour === effect.colours.original.custom.value)) values.colour = given.colour;
-  for (const role of effect.colours.roles) {
-    const v = given[role.key];
-    if (typeof v === "string" && (HEX.test(v) || (role.optional && v === ""))) values[role.key] = v.toLowerCase();
-  }
-  if (effect.colours.palette && typeof given.pal === "string" && /^[a-z0-9-]{0,40}$/.test(given.pal)) values.pal = given.pal;
+  const values = readValues(effect, isObject(value.values) ? value.values : {});
   const t = isObject(value.tone) ? value.tone : {};
   const tone = {
     contrast: num(t.contrast, 0.5, 2, effect.tone.contrast),

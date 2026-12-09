@@ -1,6 +1,7 @@
 import { type Blend, CENTRED, DEFAULT_MASK, type Mask, newLayer } from "../../design";
 import type { RenderJob } from "../protocol";
 import type { Quality } from "../schedule";
+import { CARD } from "./card";
 
 // Designs for the engine's tests, written short: a layer is its effect and what differs from its defaults. Shared by
 // the GPU tests' page and the Safari check's page, so both draw exactly the same jobs.
@@ -42,4 +43,4 @@ export const SAFARI_CASES: readonly { name: string; layers: LayerSpec[] }[] = [
 ];
 
 /** The size the Safari cases are drawn at: the test card's. */
-export const SAFARI_SIZE = { width: 192, height: 128 } as const;
+export const SAFARI_SIZE = { width: CARD.width, height: CARD.height } as const;

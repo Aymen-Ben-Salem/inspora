@@ -2,14 +2,21 @@ import type { Effect } from "./effect";
 
 // The registry: every built effect's module, each its own download (its own chunk), fetched the first time a layer
 // uses it. Worker code only: the page never imports an effect. An effect is built when its table row has no
-// `unbuilt` mark; registry.test.ts holds the two lists together.
+// `unbuilt` mark; registry.test.ts holds the two lists together, and every other list of built effects (the tests',
+// the Safari check's) is read from them. A ticket that builds an effect adds its line under its own category.
 
 const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
+  // Print (ticket 07)
   halftone: () => import("../effects/halftone"),
+  // Pixel and Glitch (ticket 08)
   dither: () => import("../effects/dither"),
+  // Drawn (ticket 09)
   paint: () => import("../effects/paint"),
+  // Glass and lens (ticket 10)
   reeded: () => import("../effects/glass"),
   focus: () => import("../effects/focus"),
+  // Light and colour (ticket 11)
+  // Material (ticket 12)
 };
 
 /** The ids the registry can load, in no particular order. */

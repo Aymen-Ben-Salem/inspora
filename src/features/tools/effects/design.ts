@@ -175,6 +175,32 @@ export function defaultValues(effect: EffectEntry): Record<string, number | stri
   return values;
 }
 
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/**
+ * A layer's values from anything (a link, a saved design, an older preset): every setting of its effect present and
+ * valid. A number is held to its range, a choice must be one of its options, text is cut to its length in characters
+ * and a colour must be #rrggbb ("" turns an optional one off). What doesn't fit takes the default.
+ */
+export function readValues(effect: EffectEntry, given: Readonly<Record<string, unknown>>): Record<string, number | string> {
+  const values = defaultValues(effect);
+  for (const setting of allSettings(effect)) {
+    const v = given[setting.key];
+    if (setting.type === "number") {
+      if (typeof v === "number" && Number.isFinite(v)) values[setting.key] = Math.min(setting.max, Math.max(setting.min, v));
+    } else if (setting.type === "choice") {
+      if (typeof v === "string" && setting.options.some((o) => o.value === v)) values[setting.key] = v;
+    } else if (typeof v === "string") values[setting.key] = [...v].slice(0, setting.maxLength).join("");
+  }
+  if (effect.colours.original && (given.colour === "image" || given.colour === effect.colours.original.custom.value)) values.colour = given.colour;
+  for (const role of effect.colours.roles) {
+    const v = given[role.key];
+    if (typeof v === "string" && (HEX.test(v) || (role.optional && v === ""))) values[role.key] = v.toLowerCase();
+  }
+  if (effect.colours.palette && typeof given.pal === "string" && /^[a-z0-9-]{0,40}$/.test(given.pal)) values.pal = given.pal;
+  return values;
+}
+
 /** Whether a setting or colour shows for the values a layer has now (its `when`, from the effect table). */
 export function isShown(when: ShowWhen | undefined, values: LayerValues): boolean {
   return (when ?? []).every((rule) => {

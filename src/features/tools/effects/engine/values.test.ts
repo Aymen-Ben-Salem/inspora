@@ -26,6 +26,11 @@ describe("a layer's values as the engine draws them", () => {
     expect(settleValues(dither, { retro: "eink" }).retro).toBe("inks");
   });
 
+  it("cuts text to its length in characters, never through one", () => {
+    const word = settleValues(effectById("ascii")!, { word: "🙂".repeat(30) }).word as string;
+    expect([...word]).toEqual(Array(24).fill("🙂"));
+  });
+
   it("checks colours and the Custom or Original switch", () => {
     expect(settleValues(halftone, { ink: "#FF0000", paper: "red" })).toMatchObject({ ink: "#ff0000", paper: "#efebe2" });
     expect(settleValues(halftone, { colour: "image" }).colour).toBe("image");

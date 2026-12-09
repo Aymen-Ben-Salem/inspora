@@ -59,6 +59,7 @@ export class Gpu {
   private readonly compiling = new Map<string, WebGLProgram>();
   private readonly spare = new Map<string, Surface[]>();
   private spareBytes = 0;
+  private lentCount = 0;
   private readonly vao: WebGLVertexArrayObject;
   private readonly parallel: { COMPLETION_STATUS_KHR: number } | null;
 
@@ -157,7 +158,9 @@ export class Gpu {
     for (const f of todo) this.compiling.set(f, this.start(f));
     if (this.parallel) {
       const status = this.parallel.COMPLETION_STATUS_KHR;
-      while (!todo.every((f) => !this.compiling.has(f) || this.gl.getProgramParameter(this.compiling.get(f)!, status))) await new Promise((r) => setTimeout(r, 4));
+      const built = (f: string) => !this.compiling.has(f) || this.gl.getProgramParameter(this.compiling.get(f)!, status);
+      // a lost context never finishes: stop waiting, so the render that asked fails and the engine goes on
+      while (!this.gl.isContextLost() && !todo.every(built)) await new Promise((r) => setTimeout(r, 4));
     }
     for (const f of todo) if (this.compiling.has(f)) this.program(f);
   }
@@ -211,16 +214,25 @@ export class Gpu {
     if (s) {
       this.spareBytes -= s.bytes;
       s.mipped = false;
+      this.lentCount++;
       return s;
     }
     if (this.gl.isContextLost()) throw new GpuError("The GPU context was lost.");
-    return this.create(width, height, format);
+    const made = this.create(width, height, format);
+    this.lentCount++;
+    return made;
+  }
+
+  /** Surfaces given out (target, upload) and not given back yet: the tests check an effect leaves none behind. */
+  get lent(): number {
+    return this.lentCount;
   }
 
   /** Gives targets back for reuse; past the spare budget the oldest are freed. */
   release(...surfaces: (Surface | null | undefined)[]) {
     for (const s of surfaces) {
       if (!s) continue;
+      this.lentCount--;
       const key = `${s.width}x${s.height}:${s.format}`;
       if (s.mipped) { // a reused target starts without levels: drop them now
         this.gl.bindTexture(this.gl.TEXTURE_2D, s.tex);

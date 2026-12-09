@@ -42,14 +42,20 @@ export type RenderResult =
     }
   | { readonly status: "superseded" }
   | { readonly status: "cancelled" }
-  | { readonly status: "failed"; readonly message: string };
+  | {
+      readonly status: "failed";
+      /** Words for the person. */
+      readonly message: string;
+      /** The picture as it is, framed and sized as the render would have been, to show in its place; absent when even that couldn't be drawn. */
+      readonly still?: ImageBitmap;
+    };
 
 export type PictureSource = { readonly url: string } | { readonly blob: Blob };
 export type PictureResult = { readonly ok: true; readonly width: number; readonly height: number } | { readonly ok: false; readonly code: PictureProblem["code"] | "unloadable"; readonly message: string };
 
 export type ToWorker =
   | { readonly type: "init"; readonly hints: DeviceHints }
-  | { readonly type: "picture"; readonly id: number; readonly key: string; readonly source: PictureSource }
+  | { readonly type: "picture"; readonly id: number; readonly source: PictureSource }
   | { readonly type: "render"; readonly id: number; readonly job: RenderJob }
   | { readonly type: "cancel" }
   /** Tests only: lose the GPU context and get it back, as a hidden page or a driver reset does. */

@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { bytesOf, type Harness, openHarness } from "./testing/browser";
+import { bytesOf, cardPng, type Harness, openHarness } from "./testing/browser";
 import { CARD, cardPixels } from "./testing/card";
 import { difference, type Rgba, stored } from "./testing/compare";
 import { SAFARI_CASES, SAFARI_SIZE } from "./testing/jobs";
@@ -16,6 +17,7 @@ type Ended = { status: string; width?: number; height?: number; skipped?: string
 let harness: Harness;
 beforeAll(async () => {
   harness = await openHarness();
+  harness.serve("/mirrored.png", await sharp(await cardPng()).flop().png().toBuffer(), "image/png"); // a second picture
 }, 120_000);
 afterAll(() => harness?.close());
 
@@ -24,7 +26,7 @@ async function render(specs: Spec[], options: { cancel?: boolean } = {}): Promis
   return (await harness.page.evaluate(([s, o]) => window.H.render(s as never, o), [full, options] as const)) as Ended[];
 }
 const pixelsOf = (e: Ended): Rgba => ({ width: e.width!, height: e.height!, data: bytesOf(e.pixels!) });
-const picture = (key: string, source: { url: string } | { head: string; zeros?: number }) => harness.page.evaluate(([k, s]) => window.H.picture(k, s), [key, source] as const);
+const picture = (source: { url: string } | { head: string; zeros?: number }) => harness.page.evaluate(([s]) => window.H.picture(s), [source] as const);
 
 /** A PNG's first bytes: its signature and a header chunk giving its size (the checksum isn't checked before decoding). */
 function pngHead(width: number, height: number): string {
@@ -45,15 +47,15 @@ describe("the engine", () => {
   });
 
   it("refuses a file that isn't a picture, a broken one, one too large and one with too many pixels", async () => {
-    expect(await picture("text", { head: Buffer.from("not a picture at all").toString("base64") })).toMatchObject({ ok: false, code: "unsupported" });
-    expect(await picture("broken", { head: pngHead(100, 100), zeros: 4000 })).toMatchObject({ ok: false, code: "broken" });
-    expect(await picture("large", { head: pngHead(100, 100), zeros: 41 * 2 ** 20 })).toMatchObject({ ok: false, code: "file-too-large" });
-    expect(await picture("huge", { head: pngHead(20000, 20000) })).toMatchObject({ ok: false, code: "too-many-pixels" });
-    expect(await picture("gone", { url: "/missing.png" })).toMatchObject({ ok: false, code: "unloadable" });
+    expect(await picture({ head: Buffer.from("not a picture at all").toString("base64") })).toMatchObject({ ok: false, code: "unsupported" });
+    expect(await picture({ head: pngHead(100, 100), zeros: 4000 })).toMatchObject({ ok: false, code: "broken" });
+    expect(await picture({ head: pngHead(100, 100), zeros: 41 * 2 ** 20 })).toMatchObject({ ok: false, code: "file-too-large" });
+    expect(await picture({ head: pngHead(20000, 20000) })).toMatchObject({ ok: false, code: "too-many-pixels" });
+    expect(await picture({ url: "/missing.png" })).toMatchObject({ ok: false, code: "unloadable" });
   });
 
   it("takes a picture", async () => {
-    expect(await picture("card", { url: "/card.png" })).toEqual({ ok: true, width: 192, height: 128 });
+    expect(await picture({ url: "/card.png" })).toEqual({ ok: true, width: 192, height: 128 });
   });
 
   it("draws a design at full size and as a draft at half, timing each effect", async () => {
@@ -86,6 +88,18 @@ describe("the engine", () => {
     expect(difference(pixelsOf(mixed), pixelsOf(plain)).mean).toBe(0);
   });
 
+  it("says why a render failed, in words for the person, with the picture as it is to show in its place", async () => {
+    type Failed = { status: string; message?: string; still?: { width: number; height: number; pixels: string }; logged: string[] };
+    const failing = (error: "words" | "bug") => harness.page.evaluate(([e, s]) => window.H.failing(s as never, e), [error, { layers: [{ effect: "halftone" }], width: W, height: H }] as const) as Promise<Failed>;
+    const [plain] = await render([{ layers: [], pixels: true }]); // no layers: the picture as it is
+    const words = await failing("words");
+    expect(words).toMatchObject({ status: "failed", message: "This device can’t draw that.", logged: [] });
+    expect(difference({ width: words.still!.width, height: words.still!.height, data: bytesOf(words.still!.pixels) }, pixelsOf(plain)).mean).toBe(0);
+    const bug = await failing("bug");
+    expect(bug).toMatchObject({ status: "failed", message: expect.stringContaining("Something went wrong"), still: { width: W, height: H } });
+    expect(bug.logged.join("\n")).toContain("a bug of ours"); // the details, for us
+  });
+
   it("drops a full render when a newer one comes in", async () => {
     const ended = await render([{ layers: [{ effect: "paint" }] }, { layers: [{ effect: "paint", values: { brush: 0.2 } }] }]);
     expect(ended.map((e) => e.status)).toEqual(["superseded", "done"]);
@@ -105,6 +119,32 @@ describe("the engine", () => {
     expect(done.status).toBe("done");
     expect(done.progress.length).toBeGreaterThan(0);
     expect(done.progress.every((v, i, all) => v > 0 && v <= 1 && (i === 0 || v >= all[i - 1]))).toBe(true);
+  });
+
+  // Chrome runs a picture's decode only after the render in progress yields for good, so this can't catch the swap
+  // mid-render here: it checks the handoff, that neither waits on the other for ever and the render keeps its picture.
+  it("finishes a render on its picture when a new one comes in meanwhile, then takes the new one", async () => {
+    const slow: Spec = { layers: [{ effect: "paint", values: { brush: 0.9 } }, { effect: "reeded", blend: "multiply" }, { effect: "focus", values: { amount: 0.9 } }], width: 1200, height: 800, pixels: true };
+    const quick: Spec = { layers: [{ effect: "dither" }], pixels: true };
+    const { ended, changed } = await harness.page.evaluate(([s]) => window.H.renderWhilePicture(s as never, "/mirrored.png"), [slow] as const);
+    expect(changed).toMatchObject({ ok: true });
+    expect(ended).toMatchObject({ status: "done" });
+    const [mirrored] = await render([quick]);
+    await picture({ url: "/card.png" });
+    const [card, cardQuick] = [...(await render([slow])), ...(await render([quick]))];
+    expect(difference(pixelsOf(ended as Ended), pixelsOf(card)).mean).toBe(0);
+    expect(difference(pixelsOf(mirrored), pixelsOf(cardQuick)).mean).toBeGreaterThan(5);
+  }, 20_000);
+
+  it("draws each new picture afresh, though it has the same size as the one before", async () => {
+    const dither: Spec = { layers: [{ effect: "dither" }], pixels: true };
+    const [card] = await render([dither]);
+    await picture({ url: "/mirrored.png" });
+    const [mirrored] = await render([dither]);
+    await picture({ url: "/card.png" }); // also the picture the tests after this one draw on
+    const [again] = await render([dither]);
+    expect(difference(pixelsOf(mirrored), pixelsOf(card)).mean).toBeGreaterThan(5);
+    expect(difference(pixelsOf(again), pixelsOf(card)).mean).toBe(0);
   });
 
   it("survives a lost GPU context: it says so while it's gone and draws the same picture once it's back", async () => {

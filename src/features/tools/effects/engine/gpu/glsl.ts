@@ -48,6 +48,12 @@ float vnoise(sampler2D lattice, vec2 p) {
   vec2 s = f * f * (3.0 - 2.0 * f);
   return a + (b - a) * s.x + (c - a) * s.y + (a - b - c + d) * s.x * s.y;
 }
+// Soft light of s over b, one channel in 0..1, as the W3C compositing spec defines it (the Soft light blend, Grain)
+float softLight(float b, float s) {
+  if (s <= 0.5) return b - (1.0 - 2.0 * s) * b * (1.0 - b);
+  float d = b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b);
+  return b + (2.0 * s - 1.0) * (d - b);
+}
 `;
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dragSetting, layerAt, type Measured, median, resultsText, sizeFor, verdicts } from "./sheet";
+import { dragSetting, layerAt, type Measured, median, resultsText, sizeFor, unseen, verdicts } from "./sheet";
 
 // The effects sheet's arithmetic: sizes, where a drag moves a slider, and the verdicts against the spec's minimums.
 
@@ -26,6 +26,13 @@ describe("the effects sheet", () => {
     expect(layerAt("paint", 1).values.brush).toBe(0.75);
     expect(layerAt("reeded", 0.5).values.ribs).toBe(62);
     expect(layerAt("paint").values.brush).toBe(0.5); // its default
+  });
+
+  it("never asks for the same design twice, so the layer cache can't answer for an effect", () => {
+    const layer = layerAt("paint", 0.5), a = unseen(layer), b = unseen(layer);
+    expect(a.tone.light).not.toBe(b.tone.light);
+    expect(Math.abs(b.tone.light - layer.tone.light)).toBeLessThan(1e-4); // no change anyone could see
+    expect(a.values).toEqual(layer.values);
   });
 
   it("takes the median", () => {

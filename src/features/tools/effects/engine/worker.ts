@@ -1,5 +1,6 @@
 import type { FromWorker, RenderJob, ToWorker } from "./protocol";
-import { createRuntime, RenderError, type Runtime } from "./runtime";
+import { RenderError } from "./errors";
+import { createRuntime, type Runtime } from "./runtime";
 
 // The engine's worker: messages in, the runtime, messages out. Started by client.ts.
 
@@ -31,14 +32,14 @@ async function handle(message: ToWorker) {
     case "init":
       return start(message);
     case "picture": {
-      const result = runtime ? await runtime.setPicture(message.key, message.source) : { ok: false as const, code: "unloadable" as const, message: unsupported };
+      const result = runtime ? await runtime.setPicture(message.source) : { ok: false as const, code: "unloadable" as const, message: unsupported };
       return send({ type: "picture", id: message.id, result });
     }
     case "render": {
       if (!runtime) return send({ type: "rendered", id: message.id, result: { status: "failed", message: unsupported } });
       ids.set(message.job, message.id);
       const result = await runtime.render(message.job);
-      const transfer: Transferable[] = result.status === "done" ? [result.bitmap, ...(result.pixels ? [result.pixels.buffer] : [])] : [];
+      const transfer: Transferable[] = result.status === "done" ? [result.bitmap, ...(result.pixels ? [result.pixels.buffer] : [])] : result.status === "failed" && result.still ? [result.still] : [];
       return send({ type: "rendered", id: message.id, result }, transfer);
     }
     case "cancel":

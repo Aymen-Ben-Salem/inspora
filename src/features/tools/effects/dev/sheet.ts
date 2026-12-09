@@ -1,5 +1,6 @@
 import { CENTRED, type Layer, newLayer } from "../design";
 import type { Engine } from "../engine";
+import type { Size } from "../engine/effect";
 import type { RenderJob, RenderResult } from "../engine/protocol";
 import { effectById } from "../table";
 
@@ -14,8 +15,6 @@ export const SHEET_PICTURES = ["mj-lighthouse-field", "profile-light"] as const;
 export const STAGE_SIDE = 1536;
 /** The spec's minimums. */
 export const MINIMUMS = { draftsComputer: 30, draftsPhone: 15, fullMs: 300, heldMs: 50 } as const;
-
-export type Size = { readonly width: number; readonly height: number };
 
 /** A picture's shape at a long side of `side` pixels. */
 export function sizeFor(picture: { readonly w: number; readonly h: number }, side: number): Size {
@@ -43,6 +42,13 @@ export function layerAt(effectId: string, t?: number): Layer {
 }
 
 export const jobFor = (layers: readonly Layer[], size: Size, quality: RenderJob["quality"]): RenderJob => ({ quality, width: size.width, height: size.height, framing: CENTRED, layers, timed: true });
+
+let drawn = 0;
+/**
+ * The layer with its Light a hair off from every layer measured before: a design the engine has never drawn, so its
+ * layer cache can't answer for the effect (a drag that comes back over a value would otherwise measure the cache).
+ */
+export const unseen = (layer: Layer): Layer => ({ ...layer, tone: { ...layer.tone, light: layer.tone.light + ++drawn * 1e-7 } });
 
 export const median = (values: readonly number[]) => {
   if (!values.length) return Number.NaN;
@@ -104,11 +110,14 @@ export async function measure(engine: Engine, effect: string, picture: { readonl
   const started = performance.now();
   for (let i = 0; performance.now() - started < 1500 && !stopped(); i++) {
     const t = (i % 60) / 59, back = Math.floor(i / 60) % 2 ? 1 - t : t;
-    drags.push(engine.render(jobFor([layerAt(effect, back)], stage, "draft")).then((r) => {
+    drags.push(engine.render(jobFor([unseen(layerAt(effect, back))], stage, "draft")).then((r) => {
       if (r.status === "done") {
         shown++;
         show(r);
-      } else if (r.status === "failed") failed = r.message;
+      } else if (r.status === "failed") {
+        failed = r.message;
+        r.still?.close();
+      }
     }));
     await frame();
   }
@@ -118,21 +127,25 @@ export async function measure(engine: Engine, effect: string, picture: { readonl
   const fulls: number[] = [];
   for (const t of [0.1, 0.3, 0.5, 0.7, 0.9]) {
     if (stopped()) break;
-    const t0 = performance.now(), r = await engine.render(jobFor([layerAt(effect, t)], stage, "full"));
+    const t0 = performance.now(), r = await engine.render(jobFor([unseen(layerAt(effect, t))], stage, "full"));
     if (r.status === "done") {
       show(r);
       fulls.push(performance.now() - t0);
-    } else if (r.status === "failed") failed = r.message;
+    } else if (r.status === "failed") {
+      failed = r.message;
+      r.still?.close();
+    }
     await frame();
   }
   const held = watch.stop();
   // the largest size: one render, watched on its own
   const size = sizeFor(picture, maxSide), big = watchThread(), t0 = performance.now();
-  const r = stopped() ? null : await engine.render(jobFor([layerAt(effect)], size, "full"));
+  const r = stopped() ? null : await engine.render(jobFor([unseen(layerAt(effect))], size, "full"));
   const ms = performance.now() - t0;
   await frame();
   const bigHeld = big.stop();
   if (r?.status === "done") r.bitmap.close();
+  else if (r?.status === "failed") r.still?.close();
   const largest = { size, ms: r?.status === "done" ? ms : Number.NaN, held: bigHeld, ...(r?.status === "failed" ? { failed: r.message } : {}) };
   return { ...base, draftsPerSecond, fullMs: median(fulls), held, largest, ...(failed ? { failed } : {}) };
 }

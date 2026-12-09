@@ -16,6 +16,10 @@ uniform vec2 u_size;
 out vec4 o_col;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 float smooth01(float a, float b, float v) { float t = clamp((v - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+// Where a disc of radius r puts its soft edge, clamp(edge - distance + 0.5), both measured in the edge's width, to ink
+// the disc's true area, pi r^2: an edge centred on the radius inks pi/12 of a unit more, which darkens dots a pixel or
+// two wide.
+float discEdge(float r) { float r2 = r * r; return r2 > 1.0 / 3.0 ? sqrt(r2 - 1.0 / 12.0) : pow(3.0 * r2, 1.0 / 3.0) - 0.5; }
 // engine/random.ts ghash, in 32-bit unsigned integers
 float ghash(int i, int j, int k) {
   uint h = uint(i) * 374761393u + uint(j) * 668265263u + uint(k) * 2147483647u;

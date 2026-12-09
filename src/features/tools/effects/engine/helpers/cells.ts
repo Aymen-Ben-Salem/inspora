@@ -1,0 +1,139 @@
+import type { Rgb } from "../colour";
+import type { Size } from "../effect";
+import type { Gpu, Surface } from "../gpu/gpu";
+
+// Cells: a grid of tone indices drawn as big pixels, edge to edge or as squares and dots with a gap. Shared by the
+// effects that work on cells (Dither, Pixel, Receipt…), ported from his `ditherTones` and `drawCells`, so no effect
+// keeps its own copy.
+
+/** Bayer's 8 × 8 ordered-dither thresholds, (v + 0.5) / 64. */
+export const BAYER: Float32Array = (() => {
+  let b = [[0]];
+  for (let n = 1; n < 8; n *= 2) b = [...b.map((r) => [...r.map((v) => 4 * v), ...r.map((v) => 4 * v + 2)]), ...b.map((r) => [...r.map((v) => 4 * v + 3), ...r.map((v) => 4 * v + 1)])];
+  return Float32Array.from(b.flat(), (v) => (v + 0.5) / 64);
+})();
+
+/** Error-diffusion kernels: [dx, dy, weight] for the cells after the one being set. */
+export const DIFFUSE: Readonly<Record<string, readonly (readonly [number, number, number])[]>> = Object.fromEntries(
+  Object.entries({
+    floyd: [16, [1, 0, 7], [-1, 1, 3], [0, 1, 5], [1, 1, 1]],
+    // Atkinson spreads only 6/8 of the error, which keeps highlights clean
+    atkinson: [8, [1, 0, 1], [2, 0, 1], [-1, 1, 1], [0, 1, 1], [1, 1, 1], [0, 2, 1]],
+    jarvis: [48, [1, 0, 7], [2, 0, 5], [-2, 1, 3], [-1, 1, 5], [0, 1, 7], [1, 1, 5], [2, 1, 3], [-2, 2, 1], [-1, 2, 3], [0, 2, 5], [1, 2, 3], [2, 2, 1]],
+    stucki: [42, [1, 0, 8], [2, 0, 4], [-2, 1, 2], [-1, 1, 4], [0, 1, 8], [1, 1, 4], [2, 1, 2], [-2, 2, 1], [-1, 2, 2], [0, 2, 4], [1, 2, 2], [2, 2, 1]],
+    // Sierra Lite: soft, little worming
+    sierra: [4, [1, 0, 2], [-1, 1, 1], [0, 1, 1]],
+    burkes: [32, [1, 0, 8], [2, 0, 4], [-2, 1, 2], [-1, 1, 4], [0, 1, 8], [1, 1, 4], [2, 1, 2]],
+  } as Record<string, [number, ...[number, number, number][]]>).map(([k, [d, ...r]]) => [k, r.map(([x, y, w]) => [x, y, w / d] as const)]),
+);
+
+/** Whether a method sets each cell on its own against a threshold (ordered), rather than diffusing error. */
+export const isOrdered = (method: string) => method === "bayer" || method === "noise";
+
+/** An ordered method's threshold for a cell, in [0, 1): Bayer's grid, or interleaved gradient noise (no grid, a fine even grain). */
+export function threshold(method: string): (x: number, y: number) => number {
+  if (method === "bayer") return (x, y) => BAYER[(y & 7) * 8 + (x & 7)];
+  return (x, y) => (52.9829189 * ((0.06711056 * x + 0.00583715 * y) % 1)) % 1;
+}
+
+/**
+ * A tone index per cell, from 0 (paper) to levels − 1 (full ink), for coverage 0..1 a cell: ordered against a
+ * threshold, or with the error diffused (floyd, atkinson, jarvis, stucki, sierra, burkes). His `ditherTones`.
+ */
+export function dither(cov: ArrayLike<number>, method: string, cols: number, rows: number, levels: number): Uint8Array {
+  const q = new Uint8Array(cols * rows), top = levels - 1;
+  if (isOrdered(method)) {
+    const th = threshold(method);
+    for (let y = 0, k = 0; y < rows; y++) for (let x = 0; x < cols; x++, k++) q[k] = Math.max(0, Math.min(top, Math.floor(cov[k] * top + th(x, y))));
+    return q;
+  }
+  const e = Float32Array.from(cov), K = DIFFUSE[method] ?? DIFFUSE.floyd;
+  for (let y = 0, k = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++, k++) {
+      const v = Math.min(top, Math.max(0, Math.round(e[k] * top))), err = e[k] - v / top;
+      q[k] = v;
+      for (const [dx, dy, w] of K) {
+        const xx = x + dx;
+        if (xx >= 0 && xx < cols && y + dy < rows) e[k + dy * cols + dx] += err * w;
+      }
+    }
+  }
+  return q;
+}
+
+/** A grid of cells: a tone index per cell, the tones' colours, and the index left as background (−1: none). */
+export type Cells = {
+  readonly cols: number;
+  readonly rows: number;
+  readonly idx: Uint8Array;
+  readonly tones: readonly Rgb[];
+  readonly skip: number;
+};
+
+export type CellLook = {
+  /** The share of each cell left empty, 0..1: 0 draws the cells edge to edge. */
+  readonly gap: number;
+  readonly shape: "square" | "round";
+  /** What shows in the gaps and in the background cells: the paper, or a palette's darkest colour. */
+  readonly background: Rgb;
+};
+
+const CELLS = `
+uniform sampler2D u_idx;
+uniform sampler2D u_tones;
+uniform int u_skip;
+uniform vec3 u_back;
+uniform vec2 u_full;
+uniform int u_mode;
+uniform float u_side;
+vec3 toneAt(ivec2 c) { return texelFetch(u_tones, ivec2(int(texelFetch(u_idx, c, 0).r * 255.0 + 0.5), 0), 0).rgb; }
+float overlap(float a0, float a1, float b0, float b1) { return max(0.0, min(a1, b1) - max(a0, b0)); }
+void main() {
+  ivec2 grid = textureSize(u_idx, 0);
+  vec2 k = u_full / u_size, P = gl_FragCoord.xy * k, cell = u_full / vec2(grid);
+  ivec2 here = clamp(ivec2(floor(P / cell)), ivec2(0), grid - 1);
+  if (u_mode == 0) { o_col = vec4(toneAt(here), 1.0); return; }
+  // a square or dot in each cell: the share of this pixel each one covers (the pixel's footprint is k full-size pixels)
+  vec3 acc = vec3(0.0);
+  float covered = 0.0;
+  vec2 half_ = cell * u_side * 0.5;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    ivec2 c = here + ivec2(i, j);
+    if (any(lessThan(c, ivec2(0))) || any(greaterThanEqual(c, grid))) continue;
+    int t = int(texelFetch(u_idx, c, 0).r * 255.0 + 0.5);
+    if (t == u_skip) continue;
+    vec2 centre = (vec2(c) + 0.5) * cell;
+    float a;
+    if (u_mode == 1) a = overlap(P.x - k.x / 2.0, P.x + k.x / 2.0, centre.x - half_.x, centre.x + half_.x) * overlap(P.y - k.y / 2.0, P.y + k.y / 2.0, centre.y - half_.y, centre.y + half_.y) / (k.x * k.y);
+    else {
+      float w = max(k.x, k.y); // a pixel's footprint: the dot's edge is a pixel soft, and inks the disc's own area
+      a = clamp(discEdge(min(half_.x, half_.y) / w) - distance(P, centre) / w + 0.5, 0.0, 1.0);
+    }
+    acc += a * texelFetch(u_tones, ivec2(t, 0), 0).rgb;
+    covered += a;
+  }
+  o_col = vec4(acc + (1.0 - min(1.0, covered)) * u_back, 1.0);
+}`;
+
+const byte = (v: number) => Math.round(Math.max(0, Math.min(255, v)));
+
+/** Cells drawn over the frame at `size`: edge to edge as big pixels (gap 0), else squares or dots on the background. */
+export function drawCells(gpu: Gpu, cells: Cells, look: CellLook, size: Size, full: Size): Surface {
+  const idx = gpu.upload(cells.cols, cells.rows, "r8", cells.idx);
+  const tones = gpu.upload(cells.tones.length, 1, "rgba8", Uint8Array.from(cells.tones.flatMap(([r, g, b]) => [byte(r), byte(g), byte(b), 255])));
+  const out = gpu.target(size.width, size.height);
+  const mode = !(look.gap > 0) ? 0 : look.shape === "round" ? 2 : 1;
+  gpu.draw(CELLS, out, {
+    u_idx: idx,
+    u_tones: tones,
+    u_skip: cells.skip,
+    u_back: look.background.map((v) => v / 255),
+    u_full: [full.width, full.height],
+    u_mode: mode,
+    u_side: 1 - look.gap,
+  });
+  gpu.release(idx, tones);
+  return out;
+}
+
+export const SHADERS = [CELLS];

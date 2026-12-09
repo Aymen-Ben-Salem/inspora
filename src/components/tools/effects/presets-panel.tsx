@@ -8,7 +8,7 @@ import type { Works } from "@/features/tools/backgrounds/presets/catalog-work";
 import { workHref } from "@/features/tools/backgrounds/presets/catalog-work";
 import { type Design, type Layer, presetLayer } from "@/features/tools/effects/design";
 import { OPENING_IMAGE } from "@/features/tools/effects/library";
-import { type PresetId, WORK_PRESETS, presetById } from "@/features/tools/effects/presets";
+import { type PresetId, WORK_PRESETS, presetById, presetName } from "@/features/tools/effects/presets";
 import { readDesign } from "@/features/tools/effects/stored";
 import { effectById } from "@/features/tools/effects/table";
 import styles from "../tools.module.css";
@@ -18,12 +18,15 @@ import fx from "./effects.module.css";
 
 // The presets after works on Inspora, each shown on a picture of its own; your saved designs; and the viewer that
 // shows a work beside your picture in its preset. The sidebar (sidebar.tsx) lists them. A preset is one of the
-// effects with the settings that give a work's look, so it goes by its effect's name; the work is its credit.
+// effects with the settings that give a work's look: it has a name of its own for that look (names.ts), Adjust lists
+// its layer by its effect with that name under it, and the work is its credit.
 
 export type PresetItem = {
   id: PresetId;
+  /** Its own name. */
+  name: string;
   /** Its effect's name. */
-  title: string;
+  effect: string;
   /** The title of the work it is after. */
   after: string;
   /** The work's creator. */
@@ -39,8 +42,10 @@ export type PresetItem = {
 export const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 export const searchWords = (query: string) => fold(query).split(/\s+/).filter(Boolean);
 
-/** A layer's name, as Adjust lists it: its effect's, for a preset's layer too (the stage credits the work). */
-export const layerName = (layer: { effect: string }) => effectById(layer.effect)?.name ?? layer.effect;
+/** A layer's effect's name: Adjust lists every layer by it, a preset's too (with the preset's name under it). */
+export const effectName = (layer: { effect: string }) => effectById(layer.effect)?.name ?? layer.effect;
+/** A layer as the messages and saved designs name it: its preset's name when it came from one, else its effect's. */
+export const layerName = (layer: { effect: string; preset?: PresetId | null }) => presetName(layer.preset ?? null) ?? effectName(layer);
 
 // One layer per preset for its tiles, made once: a new layer id would draw the tile again.
 const presetTiles = new Map<string, Layer[]>();
@@ -58,16 +63,18 @@ function tileOf(id: PresetId): Layer[] {
 export function presetItems(works: Works): PresetItem[] {
   return WORK_PRESETS.filter((p) => works[p.post]).map((p) => {
     const work = works[p.post];
-    const effect = layerName(p);
+    const effect = effectName(p);
+    const name = presetName(p.post) ?? effect;
     return {
       id: p.post,
-      title: effect,
+      name,
+      effect,
       after: work.title,
       by: { name: work.creator.name, username: work.creator.username, avatar: work.avatar },
       post: p.post,
       poster: work.media?.poster ?? (work.media?.type === "image" ? work.media.src : null),
       image: p.image,
-      find: fold(`${effect} ${work.title} ${work.creator.name} ${work.creator.username}`),
+      find: fold(`${name} ${effect} ${work.title} ${work.creator.name} ${work.creator.username}`),
       layers: tileOf(p.post),
     };
   });
@@ -143,7 +150,7 @@ export function designKey(design: Design) {
   return JSON.stringify([design.frame, design.layers.map((l) => [l.effect, l.values, l.tone, l.blend, l.opacity, l.mask, l.hidden]), design.texts.map((t) => ({ ...t, id: 0 }))]);
 }
 
-/** A saved design is named after its top layer's effect: "Halftone", "Halftone 2". */
+/** A saved design is named after its top layer, as layerName says: "Blueprint", "Halftone", "Halftone 2". */
 export function savedName(design: Design, saved: readonly SavedDesign[]) {
   const top = design.layers.at(-1);
   const base = top ? layerName(top) : "No effect";
@@ -210,8 +217,8 @@ export function PresetViewer({ items, at, onAt, onUse, onClose, api, backRef }: 
           // eslint-disable-next-line @next/next/no-img-element
           <img className={fx.avatar} src={item.by.avatar} alt="" />
         ) : null}
-        {/* the work, credited; under it, the effect the preset is and where it sits in the list */}
-        <span><b>{work.title}</b> by {work.creator.name}<small>{item.title} · {at + 1} of {items.length}</small></span>
+        {/* the work, credited; under it, the preset's name, its effect and where it sits in the list */}
+        <span><b>{work.title}</b> by {work.creator.name}<small>{item.name} · {item.effect} · {at + 1} of {items.length}</small></span>
         <Link href={workHref(work.post) as Route} target="_blank">View on Inspora</Link>
         {/* as a preset's tile: in the design, a click takes it out */}
         <button type="button" className={`${styles.creditButton} ${fx.useButton}`} aria-pressed={inUse} data-tip={inUse ? "In your design · click to remove" : undefined} data-tip-side="top-end" onClick={() => onUse(item.id)}>{inUse ? "In use" : "Use this preset"}</button>

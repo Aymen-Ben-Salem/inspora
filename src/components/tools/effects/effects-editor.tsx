@@ -73,7 +73,7 @@ import {
 } from "@/features/tools/effects/design";
 import { type HistoryAction, canRedo, canUndo, historyReducer, startHistory } from "@/features/tools/effects/history";
 import { OPENING_IMAGE, libraryUrl } from "@/features/tools/effects/library";
-import { presetById } from "@/features/tools/effects/presets";
+import { presetById, presetName } from "@/features/tools/effects/presets";
 import { readDesign } from "@/features/tools/effects/stored";
 import { effectById } from "@/features/tools/effects/table";
 import { Option, OptionGroup, OWN_DISABLED_STATE, Picker, usePhone, useWide } from "../picker";
@@ -514,11 +514,8 @@ export function EffectsEditor({ works, media }: Props) {
     const list = FAVOURITES.read();
     FAVOURITES.write(list.includes(id) ? list.filter((x) => x !== id) : [id, ...list]);
   }, []);
-  // a tile's name in the messages: its effect's, a preset's too, as Adjust names its layer
-  const sourceName = (source: LayerSource) => {
-    const effect = "preset" in source ? presetById(source.preset)?.effect : source.effect;
-    return effect ? layerName({ effect }) : "the preset";
-  };
+  // a tile's name in the messages, as on the tile: a preset's own, else its effect's
+  const sourceName = (source: LayerSource) => ("preset" in source ? (presetName(source.preset) ?? "the preset") : layerName({ effect: source.effect }));
   const trySource = (source: LayerSource) => {
     // with four layers there's no room for another, so there's nothing to try
     const { design: next, added, removed } = toggleSource(latest.current, source);

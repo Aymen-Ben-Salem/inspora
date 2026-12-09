@@ -3,18 +3,20 @@
 import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useRef, useState } from "react";
 import { Eye, EyeOff, GripVertical, Layers, Paintbrush, RotateCcw, Trash2 } from "lucide-react";
 import { BLENDS, type Layer, MASK_GRID, MASK_KINDS, MASK_LEVELS, MAX_LAYERS, EMPTY_PAINT, DEFAULT_MASK, isShown, moveLayer, removeLayer, resetLayer, setValue } from "@/features/tools/effects/design";
+import { presetName } from "@/features/tools/effects/presets";
 import { type EffectEntry, type EffectSetting, effectById } from "@/features/tools/effects/table";
 import { Group, chooseRadio } from "../picker";
 import styles from "../tools.module.css";
 import { Choice, Fold, Slider, Toggle } from "./controls";
 import type { EditorApi } from "./editor-api";
 import { Tile } from "./pictures";
-import { layerName } from "./presets-panel";
+import { effectName, layerName } from "./presets-panel";
 import fx from "./effects.module.css";
 
 // The Adjust tab: your layers (up to four, top first; an effect or preset picked in the sidebar comes in on top, a
-// preset's as its effect, with the work's settings), then the picked layer's effect settings, its tone, how it blends
-// and where it shows. One Reset puts the effect's settings and tone back to its defaults.
+// preset's as its effect, with the work's settings and the preset's name under it), then the picked layer's effect
+// settings, its tone, how it blends and where it shows. One Reset puts the effect's settings and tone back to its
+// defaults.
 
 /** Past this many settings, the rest fold under Advanced. */
 const SHOWN_SETTINGS = 5;
@@ -234,8 +236,9 @@ export function AdjustPanel({ api, fresh, painting, setPainting }: Props) {
         {design.layers.length ? (
           <ol ref={list} className={fx.layerList} data-single={design.layers.length === 1 || undefined} aria-label="Layers, top first. Alt and the arrow keys move the focused one.">
             {top.map((layer, i) => {
+              // the row says its effect, with its preset's name (if it came from one) before its blend, opacity and mask
               const name = layerName(layer);
-              const summary = layerSummary(layer);
+              const detail = [presetName(layer.preset), layerSummary(layer)].filter(Boolean).join(" · ");
               const isPicked = picked?.id === layer.id;
               return (
                 <li key={layer.id} data-layer={layer.id} data-picked={isPicked || undefined} data-fresh={fresh === layer.id || undefined} data-hidden={layer.hidden || undefined} data-drop={dragging && dragging.id !== layer.id && dragging.over === i ? "true" : undefined} data-lifted={dragging?.id === layer.id || undefined}>
@@ -252,8 +255,8 @@ export function AdjustPanel({ api, fresh, painting, setPainting }: Props) {
                   <button type="button" className={fx.layerPick} aria-pressed={isPicked} onClick={() => api.pickLayer(layer.id)} onKeyDown={(e) => onRowKey(e, layer)}>
                     <Tile picture={api.tilePicture} layers={[{ ...layer, hidden: false, mask: { ...layer.mask, kind: "none", invert: false }, blend: "source-over", opacity: 1 }]} className={fx.layerThumb} width={44} height={32} />
                     <span className={fx.layerText}>
-                      <b>{name}</b>
-                      {summary ? <span>{summary}</span> : null}
+                      <b>{effectName(layer)}</b>
+                      {detail ? <span>{detail}</span> : null}
                     </span>
                   </button>
                   <button type="button" className={styles.iconButton} aria-pressed={layer.hidden} aria-label={layer.hidden ? `Show ${name}` : `Hide ${name}`} data-tip={layer.hidden ? "Show" : "Hide"} data-tip-side="bottom-end" onClick={() => api.set({ ...design, layers: design.layers.map((l) => (l.id === layer.id ? { ...l, hidden: !l.hidden } : l)) })}>

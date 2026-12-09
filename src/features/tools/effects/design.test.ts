@@ -28,8 +28,8 @@ import {
 } from "./design";
 import { canRedo, canUndo, historyReducer, startHistory } from "./history";
 import { readDesign } from "./stored";
-import { HOUSE_PRESETS, WORK_PRESETS, presetById } from "./presets";
-import { effectById } from "./table";
+import { HOUSE_PRESETS, PRESET_NAMES, WORK_PRESETS, presetById, presetName } from "./presets";
+import { EFFECTS, effectById } from "./table";
 import { FONT_GROUPS, FONTS } from "./text/fonts";
 
 describe("a design's layers", () => {
@@ -108,6 +108,27 @@ describe("presets", () => {
       const keys = new Set(Object.keys(defaultValues(effect!)).concat(effect!.colours.palette ? ["pal"] : []));
       for (const key of Object.keys(preset.values)) expect(keys.has(key), `${preset.post}.${key}`).toBe(true);
     }
+  });
+
+  it("each have a short name of their own, never an effect's", () => {
+    expect(Object.keys(PRESET_NAMES).sort()).toEqual(WORK_PRESETS.map((p) => p.post).sort());
+    const names = WORK_PRESETS.map((p) => presetName(p.post)!);
+    expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(names.length);
+    // no effect's name in it, word for word: "Lines" would count in "Blue Lines", "Light" not in "Safelight"
+    const words = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const effects = EFFECTS.map((e) => words(e.name));
+    for (const name of names) {
+      const own = words(name);
+      expect(name, name).toBe(name.trim());
+      expect(name.length, name).toBeLessThanOrEqual(14);
+      expect(name.split(" ").length, name).toBeLessThanOrEqual(2);
+      const named = effects.filter((effect) => own.some((_, i) => effect.every((word, j) => own[i + j] === word)));
+      expect(named.map((effect) => effect.join(" ")), name).toEqual([]);
+    }
+    // a house preset goes by its effect's name, so it has none of its own; nor has an id that names nothing
+    expect(presetName("house:ascii")).toBeNull();
+    expect(presetName("constructor")).toBeNull();
+    expect(presetName(null)).toBeNull();
   });
 
   it("go on top of the layers there, each layer crediting its work", () => {

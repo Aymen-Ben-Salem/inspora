@@ -1,9 +1,11 @@
 import { effectById } from "../table";
 import { HOUSE_PRESETS } from "./house";
+import { PRESET_NAMES } from "./names";
 import type { EffectPreset } from "./types";
 import { WORK_PRESETS } from "./works";
 
 export { HOUSE_PRESETS } from "./house";
+export { PRESET_NAMES } from "./names";
 export type { EffectPreset, LayerValues } from "./types";
 export { WORK_PRESETS } from "./works";
 
@@ -21,6 +23,9 @@ export function presetById(id: PresetId | null): { kind: "house"; effect: string
   const preset = WORK_PRESETS.find((p) => p.post === id);
   return preset ? { kind: "work", ...preset } : null;
 }
+
+/** A preset's own name (names.ts): only a preset after a work has one; a house preset goes by its effect's. */
+export const presetName = (id: PresetId | null): string | null => (id && Object.hasOwn(PRESET_NAMES, id) ? PRESET_NAMES[id] : null);
 
 /** Every post the presets credit, for the page to load from the catalog. */
 export const PRESET_POSTS: readonly string[] = WORK_PRESETS.map((preset) => preset.post);

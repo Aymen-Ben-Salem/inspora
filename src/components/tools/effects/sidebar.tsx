@@ -19,7 +19,7 @@ import fx from "./effects.module.css";
 //   top, and the rail's Adjust tab shows it; it then shows as chosen, and picking it again takes it out. Hovering
 //   tries what a pick would do on the stage. The search brings out filters by category and Favourites.
 // - Presets: the looks after works on Inspora, each on its own picture. A preset is an effect with a work's settings,
-//   so it goes by its effect's name with the work's creator under it, and its layer counts for that effect's tile
+//   with a name of its own for its look and the work's creator under it; its layer counts for that effect's tile
 //   too. They go in and come out as the effects do.
 // - Saved: your saved designs.
 
@@ -315,7 +315,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
           {presets.map((item) => (
             <Option
               key={item.id}
-              label={`${item.title}, after ${item.after} by ${item.by.name}`}
+              label={`${item.name}, ${item.effect}, after ${item.after} by ${item.by.name}`}
               selected={chosenPresets.has(item.id)}
               focusable={item.id === presetStop}
               hidden={searching && !presetsShown.includes(item)}
@@ -342,7 +342,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
                   <Maximize2 size={11} strokeWidth={2} />
                 </span>
               </span>
-              <span className={styles.tileName}>{item.title}</span>
+              <span className={styles.tileName}>{item.name}</span>
               <span className={`${styles.tileMeta} ${fx.byline}`}>
                 {item.by.avatar ? (
                   // eslint-disable-next-line @next/next/no-img-element

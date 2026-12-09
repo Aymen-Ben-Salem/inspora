@@ -27,6 +27,8 @@ const CASES: Case[] = [
   { name: "water", id: "water" },
   { name: "water-deep-coarse", id: "water", values: { scale: 0.1, depth: 0.8, bend: 1, amount: 0.8, seed: 31 } },
   { name: "water-light", id: "water", values: { kind: "light", scale: 0.9 }, tone: { contrast: 0.8 } },
+  { name: "dome", id: "dome" },
+  { name: "dome-copy-tilt", id: "dome", values: { cells: 6, copy: 0.6, tilt: 0.9, gap: 0.6, shine: 1, disperse: 1, paper: "#f1efe7" } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -59,6 +61,24 @@ describe("the Glass and lens effects", () => {
     }
   });
 
+  // Compound eye opens with Copy at 0: each lens shows only what lies under it, so the card's red disc (at 0.3, 0.6 of
+  // the frame, 0.14 of its height across) is seen only round where it is; with Copy up, far lenses show it too.
+  it("Compound eye opens with no repeats of the picture", async () => {
+    const farthestRed = async (values: Record<string, number>) => {
+      const p = await draw({ name: "dome", id: "dome", values }, false, 2);
+      let far = 0;
+      for (let y = 0; y < p.height; y++) {
+        for (let x = 0; x < p.width; x++) {
+          const o = (y * p.width + x) * 4;
+          if (p.data[o] > 150 && p.data[o + 1] < 90 && p.data[o + 2] < 90) far = Math.max(far, Math.hypot(x - 0.3 * p.width, y - 0.6 * p.height) / p.height);
+        }
+      }
+      return far;
+    };
+    expect(await farthestRed({})).toBeLessThan(0.3);
+    expect(await farthestRed({ copy: 0.8 })).toBeGreaterThan(0.45);
+  });
+
   // a draft is the full render made smaller (see effects.test.ts)
   it.each([
     ["motion", {}, 2],
@@ -66,6 +86,7 @@ describe("the Glass and lens effects", () => {
     ["kaleido", {}, 2],
     ["distort", { mode: "fisheye", amount: 1, split: 0.3 }, 2],
     ["water", {}, 2],
+    ["dome", {}, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

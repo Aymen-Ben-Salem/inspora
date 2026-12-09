@@ -19,6 +19,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   kaleido: () => import("../effects/kaleido"),
   distort: () => import("../effects/distort"),
   water: () => import("../effects/water"),
+  dome: () => import("../effects/dome"),
   // Light and colour (ticket 11)
   // Material (ticket 12)
 };

@@ -18,6 +18,12 @@ const CASES: Case[] = [
   { name: "kaleido-point-turned", id: "kaleido", values: { aim: "point", cx: 0.3, cy: 0.6, segments: 5, turn: 40, zoom: 1.6 } },
   { name: "kaleido-mirror", id: "kaleido", values: { mode: "mirror" } },
   { name: "kaleido-droste", id: "kaleido", values: { mode: "droste", turn: 30, zoom: 0.7 }, tone: { light: 0.1 } },
+  { name: "distort", id: "distort" },
+  { name: "distort-bulge-split", id: "distort", values: { mode: "bulge", amount: 0.6, split: 0.5, hue: 0.3 } },
+  { name: "distort-pinch", id: "distort", values: { mode: "pinch", amount: 0.7, cx: 0.3, cy: 0.6 } },
+  { name: "distort-ripple", id: "distort", values: { mode: "ripple", amount: 0.9, radius: 0.4 } },
+  { name: "distort-polar", id: "distort", values: { mode: "polar", amount: 0.3 } },
+  { name: "distort-fisheye", id: "distort", values: { mode: "fisheye", amount: 1, radius: 0.9, split: 0.3, hue: 0.7 } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -55,6 +61,7 @@ describe("the Glass and lens effects", () => {
     ["motion", {}, 2],
     ["motion", { mode: "spin", amount: 0.7, split: 0.6 }, 2],
     ["kaleido", {}, 2],
+    ["distort", { mode: "fisheye", amount: 1, split: 0.3 }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

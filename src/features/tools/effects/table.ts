@@ -1088,11 +1088,10 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "distort",
     name: "Distort",
     category: "glass",
-    unbuilt: true,
     description: "Twirl, bulge, pinch, ripple, polar or fisheye.",
     kind: "mode",
     settings: [
-      { type: "choice", key: "mode", label: "Kind", options: [{ value: "twirl", label: "Twirl" }, { value: "bulge", label: "Bulge" }, { value: "pinch", label: "Pinch" }, { value: "ripple", label: "Ripple" }, { value: "polar", label: "Polar" }, { value: "fisheye", label: "Fisheye" }], value: "twirl" },
+      { type: "choice", key: "mode", label: "Kind", options: [{ value: "twirl", label: "Twirl" }, { value: "bulge", label: "Bulge" }, { value: "pinch", label: "Pinch" }, { value: "ripple", label: "Ripple" }, { value: "polar", label: "Polar" }, { value: "fisheye", label: "Fisheye" }], value: "twirl", brings: { fisheye: { amount: 0.8, radius: 0.95, split: 0.12, hue: 0.6 } } },
       { type: "number", key: "amount", label: "Amount", min: 0, max: 1, step: 0.01, value: 0.35 },
       { type: "number", key: "radius", label: "Radius", min: 0.1, max: 1, step: 0.01, value: 0.6, when: [{ key: "mode", not: ["polar"] }] },
       { type: "number", key: "cx", label: "Across", min: 0, max: 1, step: 0.01, value: 0.5 },

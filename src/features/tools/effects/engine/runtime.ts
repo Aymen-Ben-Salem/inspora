@@ -183,7 +183,12 @@ export function createRuntime(
     present(gpu, surface);
     if (timed) gpu.sync();
     if (gl!.isContextLost()) throw new RenderError(RESET);
-    return canvas.transferToImageBitmap();
+    const frame = canvas.transferToImageBitmap();
+    // The browser gives the canvas a new buffer of the frame's size and keeps the page's old ones to reuse, which
+    // saves the next frame of that size 4 ms. Past the spare budget the canvas lets them go: after an 8192 px frame,
+    // the next drag's first draft took 60–110 ms longer on Windows while the GPU made and freed buffers that size.
+    if (size.width * size.height * 4 > limits.spareBytes) canvas.width = canvas.height = 1;
+    return frame;
   }
 
   async function run(job: RenderJob, control: Control): Promise<Drawn> {
@@ -206,7 +211,7 @@ export function createRuntime(
         const from: Source = input ? { surface: input.surface, rect: WHOLE, key: input.key } : source;
         const drawn = await layer.effect.render(gpu, { source: from, size, full, values: layer.values, colours: layer.colours, tone: layer.tone, seed: layer.seed });
         const out = post(gpu, drawn, layer.post, layer.colours.paper, layer.seed, !layer.effect.ownGrain);
-        if (job.timed) gpu.sync();
+        if (job.timed) gpu.sync(out);
         effects.push({ id: layer.id, ms: performance.now() - t0 });
         return out;
       },

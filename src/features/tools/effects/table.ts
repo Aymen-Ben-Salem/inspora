@@ -322,7 +322,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "linocut",
     name: "Linocut",
     category: "print",
-    unbuilt: true,
     description: "A bold carve in one ink, gouged through the mid tones.",
     kind: "carve",
     settings: [

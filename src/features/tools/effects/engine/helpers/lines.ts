@@ -59,6 +59,18 @@ export function lines(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "to
   return paths;
 }
 
+/** A ribbon whose edges match point for point as a band for Gpu.coverage's strips (top, bottom, top, bottom…), scaled from the full render to the size drawn. */
+function band([top, bot]: Ribbon, kx: number, ky: number): Float32Array {
+  const out = new Float32Array(top.length * 4);
+  for (let i = 0, at = 0; i < top.length; i++) {
+    out[at++] = top[i][0] * kx;
+    out[at++] = top[i][1] * ky;
+    out[at++] = bot[i][0] * kx;
+    out[at++] = bot[i][1] * ky;
+  }
+  return out;
+}
+
 /** A ribbon as one closed polygon, scaled from the full render to the size drawn. */
 function outline([top, bot]: Ribbon, kx: number, ky: number): Float32Array {
   const out = new Float32Array((top.length + bot.length) * 2);
@@ -92,7 +104,8 @@ void main() {
  */
 export function drawRibbons(gpu: Gpu, under: Rgb | Surface, ribbons: readonly Ribbon[], fill: Rgb, size: Size, full: Size): Surface {
   const kx = size.width / full.width, ky = size.height / full.height;
-  const cov = gpu.coverage(size.width, size.height, ribbons.map((r) => outline(r, kx, ky)));
+  const strips = ribbons.every(([top, bot]) => top.length === bot.length); // as bands when every ribbon's edges match: the same fill, drawn faster
+  const cov = gpu.coverage(size.width, size.height, ribbons.map((r) => (strips ? band(r, kx, ky) : outline(r, kx, ky))), 300, strips);
   const out = gpu.target(size.width, size.height);
   const flat = Array.isArray(under);
   gpu.draw(OVER, out, { u_cov: cov, u_under: flat ? cov : (under as Surface), u_flat: flat, u_back: flat ? (under as Rgb).map((v) => v / 255) : [0, 0, 0], u_fill: fill.map((v) => v / 255) });

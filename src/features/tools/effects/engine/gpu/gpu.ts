@@ -377,9 +377,11 @@ export class Gpu {
    * Polygons filled with antialiasing, as a canvas fills a path: an r8 surface holding the share of each pixel they
    * cover. A polygon is a closed run of points (x, y, x, y…) in the surface's pixels, y down. Within a batch the
    * polygons fill as one path with the nonzero rule (his code fills many ribbons a path at a time); batches add up.
-   * Stencil, then cover, in a multisampled buffer that lives only for the call.
+   * Stencil, then cover, in a multisampled buffer that lives only for the call. With `strips`, each polygon is a band
+   * given as its two edges' points in turn (top, bottom, top, bottom…): the polygon of its top edge forward and its
+   * bottom edge back, cut into the quads between, which count the same windings without a fan's sweep across a curve.
    */
-  coverage(width: number, height: number, polygons: readonly ArrayLike<number>[], batch = 300): Surface {
+  coverage(width: number, height: number, polygons: readonly ArrayLike<number>[], batch = 300, strips = false): Surface {
     const gl = this.gl, p = this.polygonProgram(), samples = Math.min(8, gl.getParameter(gl.MAX_SAMPLES) as number);
     const colour = gl.createRenderbuffer(), stencil = gl.createRenderbuffer(), fb = gl.createFramebuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, colour);
@@ -408,7 +410,7 @@ export class Gpu {
       for (let start = 0; start < polygons.length; start += batch) {
         const group = polygons.slice(start, start + batch);
         let fans = 0;
-        for (const poly of group) fans += Math.max(0, poly.length / 2 - 2);
+        for (const poly of group) fans += Math.max(0, poly.length / 2 - 2); // a band's quads make as many triangles as its polygon's fan
         const data = new Float32Array(fans * 6 + 12);
         let at = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (const poly of group) {
@@ -416,11 +418,21 @@ export class Gpu {
             x0 = Math.min(x0, poly[i]); x1 = Math.max(x1, poly[i]);
             y0 = Math.min(y0, poly[i + 1]); y1 = Math.max(y1, poly[i + 1]);
           }
-          for (let i = 2; i + 3 < poly.length; i += 2) {
-            data[at++] = poly[0]; data[at++] = poly[1];
-            data[at++] = poly[i]; data[at++] = poly[i + 1];
-            data[at++] = poly[i + 2]; data[at++] = poly[i + 3];
-          }
+          if (strips)
+            for (let i = 0; i + 7 < poly.length; i += 4) { // the quad top i, top i+1, bottom i+1, bottom i, as two triangles turning its way
+              data[at++] = poly[i]; data[at++] = poly[i + 1];
+              data[at++] = poly[i + 4]; data[at++] = poly[i + 5];
+              data[at++] = poly[i + 6]; data[at++] = poly[i + 7];
+              data[at++] = poly[i]; data[at++] = poly[i + 1];
+              data[at++] = poly[i + 6]; data[at++] = poly[i + 7];
+              data[at++] = poly[i + 2]; data[at++] = poly[i + 3];
+            }
+          else
+            for (let i = 2; i + 3 < poly.length; i += 2) {
+              data[at++] = poly[0]; data[at++] = poly[1];
+              data[at++] = poly[i]; data[at++] = poly[i + 1];
+              data[at++] = poly[i + 2]; data[at++] = poly[i + 3];
+            }
         }
         if (!fans) continue;
         data.set([x0, y0, x1, y0, x0, y1, x0, y1, x1, y0, x1, y1], at); // the batch's box, for the cover

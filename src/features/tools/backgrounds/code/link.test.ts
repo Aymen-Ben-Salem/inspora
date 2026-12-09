@@ -265,6 +265,8 @@ describe("long-link code: hostile input", () => {
     expect(decodeDesign(base64(withByte(folioBytes(), AT.frame, CUSTOM_FRAME_CODE)))).toBeNull(); // no size after it
   });
 
+  // 20,000 codes take under a second alone, but several times that while other work shares the machine (a
+  // typecheck, other suites running), so the time limit leaves room for it.
   it("never throws on random bytes, and anything it reads is a design inside every bound", () => {
     const random = seeded(9);
     let read = 0;
@@ -293,7 +295,7 @@ describe("long-link code: hostile input", () => {
       expect(encodeDesign(design).length).toBeGreaterThan(0);
     }
     expect(read).toBeGreaterThan(100); // the changed real codes do get read
-  });
+  }, 30_000);
 });
 
 describe("codeFromHash", () => {

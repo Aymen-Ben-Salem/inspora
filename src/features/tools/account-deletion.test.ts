@@ -24,6 +24,8 @@ describe("deleting an account", () => {
     ]);
   });
 
+  // Starting a database of its own takes under a second alone, but several times that while other work shares the
+  // machine (a typecheck, other suites running), so the time limit leaves room for it.
   it("does nothing where the tools' tables don't exist (production until the tools launch)", async () => {
     const bare = new PGlite();
     try {
@@ -32,5 +34,5 @@ describe("deleting an account", () => {
     } finally {
       await bare.close();
     }
-  });
+  }, 30_000);
 });

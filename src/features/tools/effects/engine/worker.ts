@@ -1,5 +1,5 @@
 import type { FromWorker, RenderJob, ToWorker } from "./protocol";
-import { RenderError } from "./errors";
+import { failureMessage, RenderError } from "./errors";
 import { createRuntime, type Runtime } from "./runtime";
 
 // The engine's worker: messages in, the runtime, messages out. Started by client.ts.
@@ -49,13 +49,21 @@ async function handle(message: ToWorker) {
   }
 }
 
+/** A call that failed where nothing expected it still gets its answer, so the page never waits on it for ever. */
+function answerFailed(message: ToWorker, error: unknown) {
+  if (message.type === "render") return send({ type: "rendered", id: message.id, result: { status: "failed", message: failureMessage(error) } });
+  if (message.type !== "picture") return console.error("Image Effects:", error);
+  console.error("Image Effects couldn’t take a picture:", error);
+  send({ type: "picture", id: message.id, result: { ok: false, code: "unloadable", message: "This picture couldn’t be loaded. Try another file." } });
+}
+
 scope.onmessage = (event) => {
   const message = event.data;
   if (message.type === "init") {
     start(message);
-    for (const m of waiting.splice(0)) void handle(m);
+    for (const m of waiting.splice(0)) handle(m).catch((error: unknown) => answerFailed(m, error));
     return;
   }
   if (!runtime && !unsupported) waiting.push(message); // before init: kept for it
-  else void handle(message); // straight in, so the scheduler sees the newest request while one is drawing
+  else handle(message).catch((error: unknown) => answerFailed(message, error)); // straight in, so the scheduler sees the newest request while one is drawing
 };

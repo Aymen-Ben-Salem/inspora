@@ -54,6 +54,13 @@ describe("the engine", () => {
     expect(await picture({ url: "/missing.png" })).toMatchObject({ ok: false, code: "unloadable" });
   });
 
+  it("answers a call that fails where nothing expected it, never leaving the page waiting", async () => {
+    const logged = harness.errors.length;
+    expect(await harness.page.evaluate(() => window.H.pictureWithoutFile())).toMatchObject({ ok: false, code: "unloadable" });
+    await expect.poll(() => harness.errors.length).toBe(logged + 1); // the details go to the console, for us
+    expect(harness.errors.splice(logged)[0]).toContain("couldn’t take a picture");
+  });
+
   it("takes a picture", async () => {
     expect(await picture({ url: "/card.png" })).toEqual({ ok: true, width: 192, height: 128 });
   });

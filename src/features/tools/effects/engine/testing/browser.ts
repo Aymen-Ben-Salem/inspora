@@ -48,8 +48,7 @@ export async function openHarness(): Promise<Harness> {
   const page = await browser.newPage();
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  page.on("worker", (w) => w.on("console", (m) => m.type() === "error" && errors.push(m.text())));
-  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text())); // its workers' too: Playwright sends them both ways
   await page.goto(`${url}/`);
   await page.waitForFunction(() => "H" in window);
   return {

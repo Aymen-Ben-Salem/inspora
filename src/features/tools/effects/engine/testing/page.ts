@@ -165,6 +165,8 @@ const H = {
     const head = Uint8Array.from(atob(source.head), (ch) => ch.charCodeAt(0));
     return engine.setPicture({ blob: new Blob([head, new Uint8Array(source.zeros ?? 0)], { type: source.type ?? "" }) });
   },
+  /** A picture call with no file in it, as from a page whose file went missing (Safari's toBlob can give null). */
+  pictureWithoutFile: async () => (await started()).setPicture({ blob: null as unknown as Blob }),
   /** Asks for renders one after another without waiting between them (then cancels, if asked): how each ended. */
   async render(specs: JobSpec[], options: { cancel?: boolean } = {}) {
     const engine = await started();

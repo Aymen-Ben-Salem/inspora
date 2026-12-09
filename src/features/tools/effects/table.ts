@@ -211,7 +211,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "duotone",
     name: "Duotone",
     category: "print",
-    unbuilt: true,
     description: "Every tone mapped between two colours, or along a palette.",
     settings: [
       { type: "choice", key: "edge", label: "Edge", options: [{ value: "clean", label: "Clean" }, { value: "brushed", label: "Brushed" }], value: "clean" },
@@ -307,7 +306,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "banknote",
     name: "Banknote",
     category: "print",
-    unbuilt: true,
     description: "Fine engraved lines that swell in the shadows, with rosettes and a tint.",
     settings: [
       { type: "number", key: "detail", label: "Lines", min: 40, max: 400, step: 1, value: 150 },

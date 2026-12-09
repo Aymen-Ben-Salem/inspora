@@ -9,6 +9,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   // Print (ticket 07)
   banknote: () => import("../effects/banknote"),
   duotone: () => import("../effects/duotone"),
+  gooey: () => import("../effects/gooey"),
   halftone: () => import("../effects/halftone"),
   mezzotint: () => import("../effects/mezzotint"),
   newsprint: () => import("../effects/newsprint"),

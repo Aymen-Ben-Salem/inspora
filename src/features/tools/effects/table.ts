@@ -125,7 +125,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "gooey",
     name: "Gooey halftone",
     category: "print",
-    unbuilt: true,
     description: "Halftone dots that run together into soft, inky blobs.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 24, max: 240, step: 1, value: 76 },

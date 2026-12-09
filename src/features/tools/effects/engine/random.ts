@@ -11,6 +11,20 @@ export function ghash(i: number, j: number, k: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
+/**
+ * A seeded stream of values in [0, 1): mulberry32 (Tommy Ettinger, public domain), the generator his effects draw
+ * their layouts from (bubbles, shards, prism cuts, k-means seeds), so a layout from a seed matches his.
+ */
+export function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /** The side of the value-noise lattice: noise repeats every 128 cells. */
 export const NOISE_SIDE = 128;
 

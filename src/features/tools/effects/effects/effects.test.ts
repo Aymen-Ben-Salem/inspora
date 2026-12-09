@@ -70,15 +70,19 @@ describe("the first five effects", () => {
 
   // A draft is the full render made smaller: its grid, strokes and blurs are laid out at the full size, so each of
   // its pixels lies between the darkest and lightest of the four it stands for. Paint and Focus lay out by pixels, so
-  // a draft laid out at its own size fails this (98% and 79% of pixels); the others lay out by proportion. Paint's
-  // draft lays its grid out no finer than its own pixels, which passes and saves a third of its work at most.
+  // a draft laid out at its own size fails this (98% of Paint's pixels at 640 × 400, 79% of Focus's); the others lay
+  // out by proportion. Paint's draft lays its grid out no finer than its own pixels, which still passes at 1280 × 800:
+  // at the default Brush and at Brush 0, where its grid is coarsest against the full render's (half as fine). On a
+  // small picture at Brush 0 its blur is a single cell, which a coarser grid can't follow, so the grid stays.
   it.each([
     ["halftone", { detail: 40 }, 2],
     ["dither", { detail: 40 }, 2],
-    ["paint", {}, 4],
+    ["paint", {}, 8],
+    ["paint", { brush: 0 }, 8],
+    ["paint", { brush: 0 }, 4],
     ["reeded", { ribs: 16 }, 2],
     ["focus", {}, 2],
-  ] as const)("%s's draft is its full render made smaller", async (id, values, scale) => {
+  ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);
   });

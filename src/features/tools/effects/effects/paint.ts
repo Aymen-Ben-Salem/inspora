@@ -85,20 +85,24 @@ const paint: Effect = {
     const { width: W, height: H } = input.full, { values, tone } = input, brush = num(values, "brush");
     const rows = Math.max(160, Math.min(H, Math.round(H / (1 + brush * 1.3)))), cols = Math.max(4, Math.round((W * rows) / H));
     const R = Math.max(2, Math.round((3 + brush * 10) * Math.min(1, rows / 700) ** 0.3 * (rows / 600)));
-    // a draft's grid is no finer than its pixels (and no coarser than the full render's, scaled), its reaches shrunk
-    // to match: the full render's look at the draft's size, for a third to half the work; a full render keeps his grid
-    const k = Math.max(input.size.height / H, Math.min(1, input.size.height / rows));
-    const gr = Math.max(1, Math.round(rows * k)), gc = Math.max(1, Math.round(cols * k));
-    const grid = sample(gpu, input.source, gc, gr), fmt = gpu.float;
+    const rb = Math.max(1, Math.round(R * 0.45)); // the windows' blur, in the full render's grid cells
+    // A draft's grid is no finer than its own pixels, nor coarser than the full render's grid made smaller or than its
+    // blur can follow (a radius of a cell at least), with its reaches scaled to match: the full render's look at the
+    // draft's size. On a big picture a half-size draft's grid passes then cost gridScale² of the full render's: a
+    // quarter at Brush 0, about two thirds at the default, all of it from Brush 0.77 up. A full render keeps his grid.
+    const gridScale = Math.max(input.size.height / H, Math.min(1, input.size.height / rows), 1 / rb);
+    const gridRows = Math.max(1, Math.round(rows * gridScale)), gridCols = Math.max(1, Math.round(cols * gridScale));
+    const grid = sample(gpu, input.source, gridCols, gridRows), fmt = gpu.float;
     const lut = lutUniform(tone);
-    const fields = gpu.target(gc, gr, fmt), squares = gpu.target(gc, gr, gpu.floatOne); // squares: one channel
+    const fields = gpu.target(gridCols, gridRows, fmt);
+    const squares = gpu.target(gridCols, gridRows, gpu.floatOne); // one channel is all it needs
     gpu.draw(FIELDS, fields, { u_grid: grid, u_lut: lut, u_square: false });
     gpu.draw(FIELDS, squares, { u_grid: grid, u_lut: lut, u_square: true });
     gpu.release(grid);
-    const rb = Math.max(1, Math.round(R * 0.45 * k)), mean = blur3(gpu, fields, rb), meanSquare = blur3(gpu, squares, rb);
+    const radius = Math.max(1, Math.round(rb * gridScale)), mean = blur3(gpu, fields, radius), meanSquare = blur3(gpu, squares, radius);
     gpu.release(fields, squares);
-    const settled = gpu.target(gc, gr, fmt);
-    gpu.draw(WINDOWS, settled, { u_mean: mean, u_square: meanSquare, u_reach: R * 0.75 * k });
+    const settled = gpu.target(gridCols, gridRows, fmt);
+    gpu.draw(WINDOWS, settled, { u_mean: mean, u_square: meanSquare, u_reach: R * 0.75 * gridScale });
     gpu.release(mean, meanSquare);
     const out = gpu.target(input.size.width, input.size.height);
     gpu.draw(DRAW, out, {
@@ -108,7 +112,7 @@ const paint: Effect = {
       u_medium: MEDIUM[choice(values, "medium")] ?? 0,
       u_strokes: num(values, "strokes"),
       u_wet: num(values, "wet"),
-      u_step: k,
+      u_step: gridScale,
     });
     gpu.release(settled);
     return out;

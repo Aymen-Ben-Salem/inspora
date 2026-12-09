@@ -27,7 +27,9 @@ export type EffectInput = {
   readonly size: Size;
   /**
    * The full render's size. Lay everything out at this size (grids, line widths, noise scales), then draw at `size`:
-   * a draft is then the full render made smaller, not a different picture.
+   * a draft is then the full render made smaller, not a different picture. A grid finer than a draft's own pixels may
+   * be laid out at those pixels instead, as Paint's is, if the draft still passes the made-smaller test
+   * (effects/effects.test.ts).
    */
   readonly full: Size;
   /** The layer's settings: every key of the effect's table row, each a number in its range or one of its options. */

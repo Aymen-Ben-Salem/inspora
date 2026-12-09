@@ -70,7 +70,8 @@ describe("the first five effects", () => {
 
   // A draft is the full render made smaller: its grid, strokes and blurs are laid out at the full size, so each of
   // its pixels lies between the darkest and lightest of the four it stands for. Paint and Focus lay out by pixels, so
-  // a draft laid out at its own size fails this (98% and 79% of pixels); the others lay out by proportion.
+  // a draft laid out at its own size fails this (98% and 79% of pixels); the others lay out by proportion. Paint's
+  // draft lays its grid out no finer than its own pixels, which passes and saves a third of its work at most.
   it.each([
     ["halftone", { detail: 40 }, 2],
     ["dither", { detail: 40 }, 2],

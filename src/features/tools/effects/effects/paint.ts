@@ -50,13 +50,14 @@ uniform vec2 u_full;
 uniform int u_medium;
 uniform float u_strokes;
 uniform float u_wet;
+uniform float u_step; // a cell of the full render's grid, in this grid's cells
 void main() {
   vec2 k = u_full / u_size, P = gl_FragCoord.xy * k, at = P - 0.5; // at: the pixel's corner in the full render, as his loops count
   vec2 cells = vec2(textureSize(u_paint, 0)), p = P * cells / u_full;
   float H = u_full.y;
   float l0 = bilin(u_paint, p).a;
-  float gx = bilin(u_paint, p + vec2(1.0, 0.0)).a - bilin(u_paint, p - vec2(1.0, 0.0)).a;
-  float gy = bilin(u_paint, p + vec2(0.0, 1.0)).a - bilin(u_paint, p - vec2(0.0, 1.0)).a;
+  float gx = bilin(u_paint, p + vec2(u_step, 0.0)).a - bilin(u_paint, p - vec2(u_step, 0.0)).a;
+  float gy = bilin(u_paint, p + vec2(0.0, u_step)).a - bilin(u_paint, p - vec2(0.0, u_step)).a;
   float f = 1.0, add = 0.0;
   if (u_medium == 0) { // oil: strokes along the form, lit from the upper left
     float ang = atan(gy, gx) + 1.5707963267948966, ca = cos(ang), sa = sin(ang);
@@ -84,16 +85,20 @@ const paint: Effect = {
     const { width: W, height: H } = input.full, { values, tone } = input, brush = num(values, "brush");
     const rows = Math.max(160, Math.min(H, Math.round(H / (1 + brush * 1.3)))), cols = Math.max(4, Math.round((W * rows) / H));
     const R = Math.max(2, Math.round((3 + brush * 10) * Math.min(1, rows / 700) ** 0.3 * (rows / 600)));
-    const grid = sample(gpu, input.source, cols, rows), fmt = gpu.float;
+    // a draft's grid is no finer than its pixels (and no coarser than the full render's, scaled), its reaches shrunk
+    // to match: the full render's look at the draft's size, for a third to half the work; a full render keeps his grid
+    const k = Math.max(input.size.height / H, Math.min(1, input.size.height / rows));
+    const gr = Math.max(1, Math.round(rows * k)), gc = Math.max(1, Math.round(cols * k));
+    const grid = sample(gpu, input.source, gc, gr), fmt = gpu.float;
     const lut = lutUniform(tone);
-    const fields = gpu.target(cols, rows, fmt), squares = gpu.target(cols, rows, fmt);
+    const fields = gpu.target(gc, gr, fmt), squares = gpu.target(gc, gr, gpu.floatOne); // squares: one channel
     gpu.draw(FIELDS, fields, { u_grid: grid, u_lut: lut, u_square: false });
     gpu.draw(FIELDS, squares, { u_grid: grid, u_lut: lut, u_square: true });
     gpu.release(grid);
-    const rb = Math.max(1, Math.round(R * 0.45)), mean = blur3(gpu, fields, rb), meanSquare = blur3(gpu, squares, rb);
+    const rb = Math.max(1, Math.round(R * 0.45 * k)), mean = blur3(gpu, fields, rb), meanSquare = blur3(gpu, squares, rb);
     gpu.release(fields, squares);
-    const settled = gpu.target(cols, rows, fmt);
-    gpu.draw(WINDOWS, settled, { u_mean: mean, u_square: meanSquare, u_reach: R * 0.75 });
+    const settled = gpu.target(gc, gr, fmt);
+    gpu.draw(WINDOWS, settled, { u_mean: mean, u_square: meanSquare, u_reach: R * 0.75 * k });
     gpu.release(mean, meanSquare);
     const out = gpu.target(input.size.width, input.size.height);
     gpu.draw(DRAW, out, {
@@ -103,6 +108,7 @@ const paint: Effect = {
       u_medium: MEDIUM[choice(values, "medium")] ?? 0,
       u_strokes: num(values, "strokes"),
       u_wet: num(values, "wet"),
+      u_step: k,
     });
     gpu.release(settled);
     return out;

@@ -1110,7 +1110,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "kaleido",
     name: "Kaleidoscope",
     category: "glass",
-    unbuilt: true,
     description: "Mirrored segments turning around a centre.",
     kind: "mode",
     settings: [

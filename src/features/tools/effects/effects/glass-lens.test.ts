@@ -14,6 +14,10 @@ const CASES: Case[] = [
   { name: "motion-line-long", id: "motion", values: { amount: 1, angle: 30, split: 0 } },
   { name: "motion-zoom-keep", id: "motion", values: { mode: "zoom", amount: 0.6, keep: 0.4, cx: 0.3, cy: 0.6 } },
   { name: "motion-spin-split", id: "motion", values: { mode: "spin", amount: 0.7, split: 0.6 }, tone: { contrast: 1.2, invert: true } },
+  { name: "kaleido", id: "kaleido" },
+  { name: "kaleido-point-turned", id: "kaleido", values: { aim: "point", cx: 0.3, cy: 0.6, segments: 5, turn: 40, zoom: 1.6 } },
+  { name: "kaleido-mirror", id: "kaleido", values: { mode: "mirror" } },
+  { name: "kaleido-droste", id: "kaleido", values: { mode: "droste", turn: 30, zoom: 0.7 }, tone: { light: 0.1 } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -50,6 +54,7 @@ describe("the Glass and lens effects", () => {
   it.each([
     ["motion", {}, 2],
     ["motion", { mode: "spin", amount: 0.7, split: 0.6 }, 2],
+    ["kaleido", {}, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

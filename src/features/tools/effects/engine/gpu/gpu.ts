@@ -53,6 +53,8 @@ export class Gpu {
   readonly facts: GpuFacts;
   /** The best float format this device can draw into: 32-bit, else 16-bit, else bytes. */
   readonly float: "rgba32f" | "rgba16f" | "rgba8";
+  /** `float` in one channel, for a field that needs no more: a quarter of the memory and of the reading. */
+  readonly floatOne: Format;
   readonly noise: Surface;
   private readonly formats: Record<Format, FormatInfo>;
   private readonly programs = new Map<string, Program>();
@@ -87,6 +89,8 @@ export class Gpu {
     let float: Gpu["float"] = f32 ? "rgba32f" : f16 ? "rgba16f" : "rgba8";
     while (float !== "rgba8" && !this.renderable(float)) float = float === "rgba32f" ? "rgba16f" : "rgba8";
     this.float = float;
+    const one = ({ rgba32f: "r32f", rgba16f: "r16f", rgba8: "r8" } as const)[float];
+    this.floatOne = this.renderable(one) ? one : float;
     const viewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array;
     const info = gl.getExtension("WEBGL_debug_renderer_info");
     this.facts = {
@@ -452,11 +456,16 @@ export class Gpu {
     }
   }
 
-  /** Waits for the GPU to finish what it was given: a one-pixel read (gl.finish can return early). For timings. */
-  sync() {
-    const px = new Uint8Array(4);
-    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
-    this.gl.readPixels(0, 0, 1, 1, this.gl.RGBA, this.gl.UNSIGNED_BYTE, px);
+  /**
+   * Waits for the GPU to finish what it was given, reading a pixel (gl.finish can return early) of `on`, the surface
+   * just drawn, or else of the canvas. For timings. Not the canvas before a frame has sized it: a read there would
+   * have the browser give it a buffer of the last frame's size, to be thrown away.
+   */
+  sync(on: Surface | null = null) {
+    const gl = this.gl;
+    this.bind(on);
+    if (on && this.formats[on.format].float) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, new Float32Array(4));
+    else gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
   }
 
   /** Frees everything: the context is being given up or was lost. */

@@ -31,7 +31,7 @@ async function pixelsOf(url) {
   return { width: c.width, height: c.height, data: context.getImageData(0, 0, c.width, c.height).data };
 }
 
-/** The test card as a PNG made here, as a person's own file would come in. */
+/** The test card made into a PNG by a canvas, as an export might be: null where the browser gives nothing. */
 function cardBlob() {
   const c = document.createElement("canvas");
   c.width = CARD.width;
@@ -232,8 +232,12 @@ async function main() {
   step("reading the stored card");
   const card = await within("reading the stored card", 60, pixelsOf("ref-card.png")), made = { ...CARD, data: cardPixels() };
   lines.push(`The stored card read back: ${verdict(difference(card, made))} (mean ${difference(card, made).mean.toFixed(2)}).`);
-  step("making the card's PNG");
-  const blob = await within("making the card's PNG", 30, cardBlob());
+  // the picture: the card's PNG as served, a file as a person's would come in
+  step("fetching the card's PNG");
+  const blob = await within("fetching the card's PNG", 30, fetch("ref-card.png").then((r) => r.blob()));
+  step("making a PNG with a canvas");
+  const canvasPng = await within("making a PNG with a canvas", 30, cardBlob()).catch(() => null);
+  lines.push(`A canvas made into a PNG (canvas.toBlob, as an export might be): ${canvasPng ? `${canvasPng.size} bytes` : "the browser gave nothing"}.`);
   const probe = async (why) => {
     step("probing the picture's way in");
     lines.push("", `The engine's way in for a picture, step by step in a worker of the page's own${why}:`, "", ...(await probePicture(blob)).map((l) => `- ${l}`));

@@ -8,7 +8,8 @@ import { difference, draftMatch, type Rgba, stored } from "../engine/testing/com
 // cases are in effects.test.ts with the other effects of ticket 04.
 
 const W = 160, H = 100;
-type Case = { name: string; id: string; values?: Record<string, number | string>; tone?: Record<string, number | boolean>; palette?: string };
+// scale: the card drawn this many times larger, for marks too fine to read on the card itself (Typewriter's letters)
+type Case = { name: string; id: string; values?: Record<string, number | string>; tone?: Record<string, number | boolean>; palette?: string; scale?: number };
 const CASES: Case[] = [
   { name: "mezzotint", id: "mezzotint", values: { detail: 160 } },
   { name: "mezzotint-grain", id: "mezzotint", values: { detail: 120, style: "grain" } },
@@ -45,6 +46,9 @@ const CASES: Case[] = [
   { name: "linocut-flat", id: "linocut", values: { detail: 40, carve: "flat" } },
   { name: "linocut-fine-inverted", id: "linocut", values: { detail: 64 }, tone: { invert: true } },
   { name: "linocut-light-ink", id: "linocut", values: { detail: 30, ink: "#f2ece1", paper: "#161413" } },
+  { name: "typewriter", id: "typewriter", values: { detail: 40 }, scale: 3 },
+  { name: "typewriter-two-fewer-marks", id: "typewriter", values: { detail: 50, ribbon: "two", tones: 5, field: 0.6 }, scale: 3 },
+  { name: "typewriter-red-even-inverted", id: "typewriter", values: { detail: 40, ribbon: "red", strike: 0 }, tone: { invert: true }, scale: 3 },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -63,7 +67,7 @@ afterAll(() => harness?.close());
 
 describe("the Print effects", () => {
   it.each(CASES)("$name draws as stored", async (c) => {
-    const actual = await draw(c);
+    const actual = await draw(c, false, c.scale);
     const diff = difference(actual, await stored(result(c.name), actual));
     expect(diff.mean, c.name).toBeLessThan(1);
     expect(diff.off, c.name).toBeLessThan(0.005);
@@ -90,6 +94,7 @@ describe("the Print effects", () => {
     ["screenprint", { detail: 60, shift: 1 }, 2],
     ["comic", { detail: 30 }, 2],
     ["linocut", { detail: 24 }, 2],
+    ["typewriter", { detail: 40 }, 3],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

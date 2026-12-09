@@ -18,6 +18,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   newsprint: () => import("../effects/newsprint"),
   riso: () => import("../effects/riso"),
   screenprint: () => import("../effects/screenprint"),
+  typewriter: () => import("../effects/typewriter"),
   // Pixel and Glitch (ticket 08)
   dither: () => import("../effects/dither"),
   // Drawn (ticket 09)

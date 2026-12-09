@@ -159,7 +159,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "typewriter",
     name: "Typewriter",
     category: "print",
-    unbuilt: true,
     description: "The picture typed out in letters and marks, struck over one another.",
     settings: [
       { type: "number", key: "detail", label: "Rows", min: 40, max: 200, step: 1, value: 90 },

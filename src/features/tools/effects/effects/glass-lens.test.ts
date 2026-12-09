@@ -1,0 +1,57 @@
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bytesOf, type Harness, openHarness } from "../engine/testing/browser";
+import { difference, draftMatch, type Rgba, stored } from "../engine/testing/compare";
+
+// The Glass and lens effects of ticket 10, each drawn on the test card at fixed settings and compared with its stored
+// result (results/<case>.png; UPDATE_RESULTS=1 writes them again). Runs on SwiftShader in headless Chromium. Glass's
+// first kinds and Focus are in effects.test.ts with ticket 04's.
+
+const W = 160, H = 100;
+type Case = { name: string; id: string; values?: Record<string, number | string>; tone?: Record<string, number | boolean> };
+const CASES: Case[] = [
+  { name: "motion", id: "motion" },
+  { name: "motion-line-long", id: "motion", values: { amount: 1, angle: 30, split: 0 } },
+  { name: "motion-zoom-keep", id: "motion", values: { mode: "zoom", amount: 0.6, keep: 0.4, cx: 0.3, cy: 0.6 } },
+  { name: "motion-spin-split", id: "motion", values: { mode: "spin", amount: 0.7, split: 0.6 }, tone: { contrast: 1.2, invert: true } },
+];
+
+const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
+let harness: Harness;
+
+async function draw(c: Case, draft = false, scale = 1): Promise<Rgba> {
+  const width = W * scale, height = H * scale;
+  const b64 = await harness.page.evaluate((args) => window.H.effect(args), { id: c.id, values: c.values, tone: c.tone, width, height, draft });
+  return { width: draft ? width / 2 : width, height: draft ? height / 2 : height, data: bytesOf(b64) };
+}
+
+beforeAll(async () => {
+  harness = await openHarness();
+}, 120_000);
+afterAll(() => harness?.close());
+
+describe("the Glass and lens effects", () => {
+  it.each(CASES)("$name draws as stored", async (c) => {
+    const actual = await draw(c);
+    const diff = difference(actual, await stored(result(c.name), actual));
+    expect(diff.mean, c.name).toBeLessThan(1);
+    expect(diff.off, c.name).toBeLessThan(0.005);
+    expect(harness.errors).toEqual([]);
+  });
+
+  it.each(CASES)("$name gives back every surface it draws with, full and draft", async (c) => {
+    for (const draft of [false, true]) {
+      const left = await harness.page.evaluate((args) => window.H.leftBehind(args), { id: c.id, values: c.values, tone: c.tone, width: W, height: H, draft, post: true });
+      expect(left, draft ? "draft" : "full").toBe(0);
+    }
+  });
+
+  // a draft is the full render made smaller (see effects.test.ts)
+  it.each([
+    ["motion", {}, 2],
+    ["motion", { mode: "spin", amount: 0.7, split: 0.6 }, 2],
+  ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
+    const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
+    expect(draftMatch(draft, full)).toBeGreaterThan(0.99);
+  });
+});

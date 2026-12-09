@@ -1151,7 +1151,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "motion",
     name: "Motion",
     category: "glass",
-    unbuilt: true,
     description: "Speed in a still: a streak, a zoom burst or a spin.",
     kind: "mode",
     settings: [

@@ -15,6 +15,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   // Glass and lens (ticket 10)
   reeded: () => import("../effects/glass"),
   focus: () => import("../effects/focus"),
+  motion: () => import("../effects/motion"),
   // Light and colour (ticket 11)
   // Material (ticket 12)
 };

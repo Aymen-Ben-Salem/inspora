@@ -1,7 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { allSettings } from "../design";
 import { bytesOf, type Harness, openHarness } from "../engine/testing/browser";
 import { difference, draftMatch, type Rgba, stored } from "../engine/testing/compare";
+import { EFFECTS } from "../table";
 
 // The Glass and lens effects of ticket 10, each drawn on the test card at fixed settings and compared with its stored
 // result (results/<case>.png; UPDATE_RESULTS=1 writes them again). Runs on SwiftShader in headless Chromium. Glass's
@@ -45,6 +47,10 @@ const CASES: Case[] = [
   { name: "blinds", id: "reeded", values: { glass: "blinds", depth: 0.3, frost: 0.2, split: 0.15, highlight: 0.3 } }, // the kind's own defaults
   { name: "blinds-deep-split", id: "reeded", values: { glass: "blinds", ribs: 18, angle: 120, depth: 0.9, frost: 0.6, split: 1, highlight: 1 }, tone: { contrast: 1.3 } },
   { name: "blinds-shallow", id: "reeded", values: { glass: "blinds", ribs: 90, depth: 0.05, split: 0 }, tone: { invert: true } },
+  { name: "stained", id: "stained" },
+  { name: "stained-coarse-dark", id: "stained", values: { cells: 12, lead: 1, bars: 1, light: 0, seed: 40 }, tone: { contrast: 1.3 } },
+  { name: "stained-fine-no-bars", id: "stained", values: { cells: 70, lead: 0, bars: 0, light: 1 }, tone: { invert: true } },
+  { name: "stained-six-colours", id: "stained", values: { colours: 6, cells: 30 } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -95,6 +101,15 @@ describe("the Glass and lens effects", () => {
     expect(await farthestRed({ copy: 0.8 })).toBeGreaterThan(0.45);
   });
 
+  // Stained glass has only the Full window: no window choice in its settings, and an Arch asked for draws the full window
+  it("Stained glass has no Arch window", async () => {
+    const settings = allSettings(EFFECTS.find((e) => e.id === "stained")!);
+    expect(settings.map((s) => s.key)).not.toContain("frame");
+    expect(settings.flatMap((s) => (s.type === "choice" ? s.options.map((o) => o.value) : []))).not.toContain("arch");
+    const full = await draw({ name: "stained", id: "stained" }), arch = await draw({ name: "stained", id: "stained", values: { frame: "arch" } });
+    expect(difference(arch, full).mean).toBe(0);
+  });
+
   // a draft is the full render made smaller (see effects.test.ts)
   it.each([
     ["motion", {}, 2],
@@ -108,6 +123,7 @@ describe("the Glass and lens effects", () => {
     ["lens", { back: "blur", frost: 0.4 }, 4],
     ["fogpane", {}, 4],
     ["reeded", { glass: "blinds", depth: 0.3, frost: 0.2, split: 0.15, highlight: 0.3 }, 4],
+    ["stained", {}, 4],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

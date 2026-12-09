@@ -13,6 +13,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   // Drawn (ticket 09)
   paint: () => import("../effects/paint"),
   // Glass and lens (ticket 10)
+  stained: () => import("../effects/stained"),
   reeded: () => import("../effects/glass"),
   focus: () => import("../effects/focus"),
   motion: () => import("../effects/motion"),

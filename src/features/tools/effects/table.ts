@@ -910,7 +910,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "stained",
     name: "Stained glass",
     category: "glass",
-    unbuilt: true,
     description: "Pieces of coloured glass held together by lead.",
     settings: [
       { type: "number", key: "cells", label: "Pieces", min: 12, max: 70, step: 1, value: 55 },

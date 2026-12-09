@@ -13,6 +13,13 @@ const CASES: Case[] = [
   { name: "mezzotint", id: "mezzotint", values: { detail: 160 } },
   { name: "mezzotint-grain", id: "mezzotint", values: { detail: 120, style: "grain" } },
   { name: "mezzotint-stroke-inverted", id: "mezzotint", values: { detail: 140, style: "stroke" }, tone: { invert: true } },
+  { name: "riso", id: "riso", values: { detail: 40 } },
+  { name: "riso-inks-shift", id: "riso", values: { detail: 30, shift: 1, ink: "#ffe800", ink2: "#3255a4" }, tone: { contrast: 1.3 } },
+  { name: "riso-inverted", id: "riso", values: { detail: 40 }, tone: { invert: true } },
+  { name: "newsprint", id: "newsprint", values: { detail: 40 } },
+  { name: "newsprint-square-shift", id: "newsprint", values: { detail: 30, shape: "square", shift: 0.8 } },
+  { name: "newsprint-dark-paper", id: "newsprint", values: { detail: 40, paper: "#101418", ink: "#f2efe6" } },
+  { name: "newsprint-inverted", id: "newsprint", values: { detail: 40 }, tone: { invert: true } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -47,7 +54,11 @@ describe("the Print effects", () => {
 
   // A draft is the full render made smaller (effects.test.ts says why): each of its pixels lies between the darkest
   // and lightest of the four it stands for.
-  it.each([["mezzotint", { detail: 160 }, 2]] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
+  it.each([
+    ["mezzotint", { detail: 160 }, 2],
+    ["riso", { detail: 40 }, 2],
+    ["newsprint", { detail: 40 }, 2],
+  ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);
   });

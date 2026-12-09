@@ -144,7 +144,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "newsprint",
     name: "Newsprint",
     category: "print",
-    unbuilt: true,
     description: "Four process inks on their own screens, as a newspaper prints colour.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 30, max: 220, step: 1, value: 110 },
@@ -180,7 +179,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "riso",
     name: "Riso",
     category: "print",
-    unbuilt: true,
     description: "Two inks on separate screens, a little off register.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 30, max: 260, step: 1, value: 120 },

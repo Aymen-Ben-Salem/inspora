@@ -9,6 +9,8 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   // Print (ticket 07)
   halftone: () => import("../effects/halftone"),
   mezzotint: () => import("../effects/mezzotint"),
+  newsprint: () => import("../effects/newsprint"),
+  riso: () => import("../effects/riso"),
   // Pixel and Glitch (ticket 08)
   dither: () => import("../effects/dither"),
   // Drawn (ticket 09)

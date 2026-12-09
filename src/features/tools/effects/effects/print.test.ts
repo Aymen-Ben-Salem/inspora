@@ -33,6 +33,10 @@ const CASES: Case[] = [
   { name: "letterpress-blind", id: "letterpress", values: { detail: 50, mode: "blind", levels: 2, depth: 1, angle: 45 } },
   { name: "letterpress-ink-inverted", id: "letterpress", values: { detail: 40, mode: "ink", ink: "#b0302a", levels: 1, soft: 0 }, tone: { invert: true } },
   { name: "letterpress-holo", id: "letterpress", values: { detail: 60, mode: "holo", soft: 1, angle: 200 } },
+  { name: "screenprint", id: "screenprint", values: { detail: 60 } },
+  { name: "screenprint-two-inks-shift", id: "screenprint", values: { detail: 50, levels: 2, shift: 1 } },
+  { name: "screenprint-palette", id: "screenprint", values: { detail: 60 }, palette: "#e63946,#1d3557,#f1c453" },
+  { name: "screenprint-inverted", id: "screenprint", values: { detail: 60, levels: 5 }, tone: { invert: true } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -75,6 +79,7 @@ describe("the Print effects", () => {
     ["banknote", { detail: 60 }, 2],
     ["gooey", { detail: 30 }, 2],
     ["letterpress", { detail: 50 }, 2],
+    ["screenprint", { detail: 60, shift: 1 }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

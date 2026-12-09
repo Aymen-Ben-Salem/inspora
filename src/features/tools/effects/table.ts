@@ -193,7 +193,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "screenprint",
     name: "Screen print",
     category: "print",
-    unbuilt: true,
     description: "Flat inks pulled through a screen, one at a time.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 40, max: 400, step: 1, value: 150 },

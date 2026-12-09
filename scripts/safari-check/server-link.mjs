@@ -1,15 +1,13 @@
 /*
- * THROWAWAY, with Image Effects ticket 03's engine test: a page's link to run.mjs's server. It says hello (which
- * makes this copy of the page the current one), beats every 2 s so the server knows the page is alive, and posts
- * what the page has to report. A 409 answer means a newer copy of the page has taken over, so this one stops.
+ * The Safari check: a page's link to run.mjs's server. It says hello (which makes this copy of the page the current
+ * one), beats every 2 s so the server knows the page is alive, and posts what the page has to report. A 409 answer
+ * means a newer copy of the page has taken over, so this one stops.
  */
 export async function connect() {
   const device = new URLSearchParams(location.search).get("device") ?? "unknown";
   const hello = await (await fetch(`/hello?device=${encodeURIComponent(device)}`, { method: "POST" })).json();
   const address = (path) => `${path}?device=${encodeURIComponent(device)}&token=${hello.token}`;
   const link = {
-    /** The state the server kept from an earlier copy of this page, or null. */
-    state: hello.state,
     superseded: false,
     /** Posts without waiting. */
     post(path, body = "") {

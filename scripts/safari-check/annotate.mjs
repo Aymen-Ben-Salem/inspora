@@ -1,6 +1,6 @@
 /*
- * THROWAWAY, with Image Effects ticket 03's engine test: prints what run.mjs wrote as GitHub notices (gzip, then
- * base64, in pieces), which anyone can read back from the public API without signing in or downloading artifacts.
+ * The Safari check: prints what run.mjs wrote as GitHub notices (gzip, then base64, in pieces), which anyone can
+ * read back from the public API without signing in or downloading artifacts.
  * GitHub keeps at most 10 notices a step, so page 0 prints a summary and pieces 1 to 9, and page 1 the next 9.
  *
  *   node scripts/safari-check/annotate.mjs <out folder> <page>

@@ -1,8 +1,8 @@
 /*
- * THROWAWAY, with Image Effects ticket 03's engine test. Run by .github/workflows/safari-check.yml on a GitHub Mac:
- * serves the pages build.mjs made, opens them in this Mac's Safari and in iPhone simulators, one browser after the
- * other, and writes what each page reports to the out folder. The page hands its state to this server before every step, so when
- * a step crashes the tab, Safari's reload (or this script opening the page again) carries on from the next step.
+ * The Safari check for Image Effects' engine, run by .github/workflows/safari-check.yml on a GitHub Mac: serves the
+ * page build.mjs made, opens it in this Mac's Safari and in iPhone simulators, one browser after the other, and
+ * writes what each page reports to the out folder. The page reports as it goes, so a tab that crashes still leaves
+ * what it found; this script opens it again if it goes silent.
  *
  *   node scripts/safari-check/run.mjs <site folder> <out folder> <target> [<target> …]
  *   targets: macos-safari, ios-<major version> (the newest iOS of that version installed here), or manual (prints
@@ -18,12 +18,11 @@ if (!siteDir || !outDir || !targets.length) throw new Error("usage: run.mjs <sit
 mkdirSync(outDir, { recursive: true });
 
 const PORT = 8123;
-const PART = process.env.SAFARI_CHECK_PART || "all";
-const DEVICE_MINUTES = Number(process.env.SAFARI_CHECK_MINUTES || 55); // the most one device may take
+const DEVICE_MINUTES = Number(process.env.SAFARI_CHECK_MINUTES || 20); // the most one device may take
 const SILENT_S = 150; // no word from the page for this long: it crashed or hung, so open it again
 const STALLED_S = 20 * 60; // no new step for this long: give up on the device
 const MAX_OPENS = 10;
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".png": "image/png" };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const stamp = () => new Date().toISOString();
@@ -41,9 +40,9 @@ const versionOrder = (a, b) => { const x = a.split(".").map(Number), y = b.split
 
 // ------------------------------------------------------------ the server the page talks to
 
-/** What the server knows of each device's page: which copy of the page is current, its saved state, when it last spoke. */
+/** What the server knows of each device's page: which copy of the page is current, and when it last spoke. */
 const pages = new Map();
-const pageOf = (id) => { if (!pages.has(id)) pages.set(id, { copy: 0, state: null, heardAt: 0, stepAt: 0, done: false }); return pages.get(id); };
+const pageOf = (id) => { if (!pages.has(id)) pages.set(id, { copy: 0, heardAt: 0, stepAt: 0, done: false }); return pages.get(id); };
 
 const server = createServer(async (req, res) => {
   if (!/^(::1|::ffff:127\.|127\.)/.test(req.socket.remoteAddress ?? "")) { res.writeHead(403).end(); return; }
@@ -60,15 +59,14 @@ const server = createServer(async (req, res) => {
   if (url.pathname === "/hello") { // a copy of the page has opened: it becomes the current one
     page.copy++;
     page.heardAt = page.stepAt = Date.now();
-    say(`${id}: the page opened (copy ${page.copy})${page.state ? ", carrying on" : ""}`);
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ token: String(page.copy), state: page.state }));
+    say(`${id}: the page opened (copy ${page.copy})`);
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ token: String(page.copy) }));
     return;
   }
   if (url.searchParams.get("token") !== String(page.copy)) { res.writeHead(409).end(); return; } // an older copy: it stops
   page.heardAt = Date.now();
   switch (url.pathname) {
     case "/beat": break;
-    case "/state": page.state = text; break;
     case "/progress": page.stepAt = Date.now(); appendFileSync(fileFor(id, ".log"), `${stamp()} ${text}\n`); say(`${id}: ${text}`); break;
     case "/results": writeFileSync(fileFor(id, ".md"), text); break;
     case "/error": appendFileSync(fileFor(id, ".errors"), `${stamp()} ${text}\n`); say(`${id}: error: ${text.slice(0, 300)}`); break;
@@ -135,12 +133,9 @@ function iphone(major) {
   };
 }
 
-/** The pages each browser opens, in order: the presentation test (a minute or two), then the engine test. */
-const PAGES = {
-  present: { file: "present.html", suffix: "-present", label: " (presentation test)", minutes: 8 },
-  engine: { file: "page.html", suffix: "", label: "", minutes: DEVICE_MINUTES },
-};
-const PAGE_ORDER = (process.env.SAFARI_CHECK_PAGES || "present,engine").split(",").filter((name) => PAGES[name]);
+/** The pages each browser opens, in order. */
+const PAGES = { engine: { file: "page.html", suffix: "", label: "", minutes: DEVICE_MINUTES } };
+const PAGE_ORDER = (process.env.SAFARI_CHECK_PAGES || "engine").split(",").filter((name) => PAGES[name]);
 
 /** Starts one browser, runs each page in it, then takes a picture of the screen and stops it. */
 async function check(browser) {
@@ -159,7 +154,7 @@ async function check(browser) {
 /** Opens one page and keeps it going until it is done, it stalls, or its time is up. */
 async function watch(browser, which) {
   const id = `${browser.id}${which.suffix}`, page = pageOf(id), began = Date.now();
-  const url = `http://localhost:${PORT}/${which.file}?device=${encodeURIComponent(id)}&part=${PART}`;
+  const url = `http://localhost:${PORT}/${which.file}?device=${encodeURIComponent(id)}`;
   writeFileSync(fileFor(id, ".label"), `${browser.label}${which.label}`);
   const note = (line) => { appendFileSync(fileFor(id, ".log"), `${stamp()} ${line}\n`); say(`${id}: ${line}`); };
   note(`${browser.label}${which.label}`);

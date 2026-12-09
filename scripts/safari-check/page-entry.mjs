@@ -1,55 +1,134 @@
 /*
- * THROWAWAY, with Image Effects ticket 03's engine test: the page a GitHub Mac opens in Safari and in iPhone
- * simulators (run.mjs serves it; build.mjs bundles it). It runs the same bench as /tools/effects/dev/engine-test and
- * hands everything to the server on that Mac: the bench's saved state before every step, so a run that crashes the
- * tab carries on when the page is opened again, and the report as it grows.
+ * The Safari check's page for Image Effects' engine: a GitHub Mac opens it in Safari and in iPhone simulators
+ * (run.mjs serves it; build.mjs bundles it). It starts the real engine in its worker, draws the designs the GPU tests
+ * draw (engine/testing/jobs.ts) on the test card, and compares each with Chromium's result (engine/results/safari/):
+ * what works in Safari, and whether it draws the same. It also loses the GPU context on purpose, and times each
+ * effect at 1536 px: the Mac's speed, not a phone's, so never read phone speed from it.
  */
-import { Bench, loadStored, resultsText } from "../../src/features/tools/effects/engine-test/harness.ts";
+import { layerAt, jobFor, median, watchThread } from "../../src/features/tools/effects/dev/sheet.ts";
+import { createEngine, showFrame } from "../../src/features/tools/effects/engine/client.ts";
+import { CARD, cardPixels } from "../../src/features/tools/effects/engine/testing/card.ts";
+import { jobOf, SAFARI_CASES, SAFARI_SIZE } from "../../src/features/tools/effects/engine/testing/jobs.ts";
 import { connect, countFrames, describe } from "./server-link.mjs";
 
-const STORE = "inspora-engine-test-03"; // the bench's localStorage key (harness.ts)
-const part = new URLSearchParams(location.search).get("part") ?? "all";
 const statusLine = document.getElementById("status");
+const canvas = document.getElementById("frame");
 const say = (text) => { statusLine.textContent = text; };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const lines = [`Safari check: ${navigator.userAgent}`, ""];
 let link = null;
 
-// the bench saves its state in localStorage before and after every step: the server keeps a copy, since a crashed
-// tab can lose its own storage, and a page opened again after a crash starts from the server's copy
-const setItem = Storage.prototype.setItem;
-Storage.prototype.setItem = function (key, value) {
-  setItem.call(this, key, value);
-  if (key === STORE) link?.postNow("/state", value);
-};
+/** An image's pixels, rows top first, as a canvas reads them. */
+async function pixelsOf(url) {
+  const bitmap = await createImageBitmap(await (await fetch(url)).blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+  const c = document.createElement("canvas");
+  c.width = bitmap.width;
+  c.height = bitmap.height;
+  const context = c.getContext("2d", { willReadFrequently: true });
+  context.drawImage(bitmap, 0, 0);
+  return { width: c.width, height: c.height, data: context.getImageData(0, 0, c.width, c.height).data };
+}
+
+/** The test card as a PNG made here, as a person's own file would come in. */
+function cardBlob() {
+  const c = document.createElement("canvas");
+  c.width = CARD.width;
+  c.height = CARD.height;
+  c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(cardPixels()), CARD.width, CARD.height), 0, 0);
+  return new Promise((resolve) => c.toBlob(resolve, "image/png"));
+}
+
+/** As the GPU tests measure it (engine/testing/compare.ts): the mean difference a channel, and the share off by more than 24. */
+function difference(a, b) {
+  if (a.width !== b.width || a.height !== b.height) return { mean: 255, off: 1 };
+  let sum = 0, off = 0;
+  for (let i = 0; i < a.data.length; i += 4) {
+    let worst = 0;
+    for (let c = 0; c < 3; c++) { const d = Math.abs(a.data[i + c] - b.data[i + c]); sum += d; worst = Math.max(worst, d); }
+    if (worst > 24) off++;
+  }
+  const n = a.data.length / 4;
+  return { mean: sum / (n * 3), off: off / n };
+}
+const verdict = (d) => (d.mean < 1 && d.off < 0.005 ? "SAME" : d.mean < 3 && d.off < 0.03 ? "CLOSE" : "DIFFERENT");
 
 async function main() {
   link = await connect();
-  if (link.state) setItem.call(localStorage, STORE, link.state);
-  else localStorage.removeItem(STORE);
+  const report = () => void link.post("/results", lines.join("\n"));
+  const step = (text) => { say(text); void link.post("/progress", text); };
+  step(`page open: ${await countFrames(1000)} animation frames in 1 s, ${document.visibilityState}`);
 
-  await document.fonts.load("16px Inter"); // the worker's font test looks for a web font this page has used
-  const frames = await countFrames(1000);
-  void link.post("/progress", `page open: ${frames} animation frames in 1 s, ${document.visibilityState}${link.state ? ", carrying on" : ""}`);
+  const engine = createEngine(() => new Worker("./worker.js", { type: "module" }));
+  const contextEvents = [];
+  engine.onContext((lost) => contextEvents.push(lost));
+  let ready;
+  try {
+    ready = await engine.ready;
+  } catch (error) {
+    lines.push(`Engine: UNSUPPORTED: ${error.message}`);
+    return;
+  }
+  const f = ready.facts;
+  lines.push(`Engine: ready. GPU: ${f.renderer}; float targets ${f.floatTargets}; max texture ${f.maxTexture}; parallel compile ${f.parallelCompile}; largest side ${ready.limits.maxSide} px.`);
 
-  const stored = loadStored();
-  let sent = 0;
-  const bench = new Bench({
-    bitmapCanvas: document.getElementById("bitmap"),
-    putCanvas: document.getElementById("put"),
-    gpuCanvas: document.getElementById("gpu"),
-    photo: () => null,
-    onProgress: (p) => { say(`${p.done}/${p.total}: ${p.step}`); void link.post("/progress", `${p.done}/${p.total} ${p.step}`); },
-    onResults: (r) => { if (Date.now() - sent > 3000) { sent = Date.now(); void link.post("/results", resultsText(r)); } },
-    cancelled: () => link.superseded,
-  }, stored);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) bench.mark("the page was hidden, so these numbers are unfair"); });
+  // the picture's way in: this page's PNG of the card, decoded as the engine decodes a file, against Chromium's
+  const card = await pixelsOf("ref-card.png"), made = { ...CARD, data: cardPixels() };
+  lines.push(`The stored card read back: ${verdict(difference(card, made))} (mean ${difference(card, made).mean.toFixed(2)}).`);
+  const picture = await engine.setPicture("card", { blob: await cardBlob() });
+  lines.push(`Picture: ${picture.ok ? `taken, ${picture.width}×${picture.height}` : `REFUSED: ${picture.message}`}`, "");
+  report();
+  if (!picture.ok) return;
 
-  if (!stored) await bench.run(part);
-  else if (bench.left > 0) await bench.run();
-  if (link.superseded) { link.stop(); say("A newer copy of this page has taken over."); return; }
-  link.postNow("/results", resultsText(bench.current));
-  link.postNow("/done", "");
-  link.stop();
-  say("Done.");
+  lines.push("Each design against Chromium's result:", "", "| Design | Mean difference | Pixels off | Verdict |", "|---|---|---|---|");
+  for (const c of SAFARI_CASES) {
+    step(`drawing ${c.name}`);
+    const r = await engine.render(jobOf({ layers: c.layers, ...SAFARI_SIZE, pixels: true }));
+    if (r.status !== "done") {
+      lines.push(`| ${c.name} | – | – | ${r.status.toUpperCase()}${r.message ? `: ${r.message}` : ""} |`);
+      continue;
+    }
+    showFrame(canvas, r.bitmap);
+    const d = difference({ width: r.width, height: r.height, data: r.pixels }, await pixelsOf(`ref-${c.name}.png`));
+    lines.push(`| ${c.name} | ${d.mean.toFixed(2)} | ${(d.off * 100).toFixed(2)}% | ${verdict(d)} |`);
+    report();
+  }
+
+  step("losing the GPU context");
+  const first = SAFARI_CASES[0].layers;
+  const before = await engine.render(jobOf({ layers: first, ...SAFARI_SIZE, pixels: true }));
+  engine.loseContext(300);
+  const during = await engine.render(jobOf({ layers: [{ effect: "focus" }], ...SAFARI_SIZE }));
+  if (during.status === "done") during.bitmap.close();
+  for (let waited = 0; contextEvents.length < 2 && waited < 15_000; waited += 100) await sleep(100);
+  const after = await engine.render(jobOf({ layers: first, ...SAFARI_SIZE, pixels: true }));
+  const same = before.status === "done" && after.status === "done" ? ` (mean difference from before: ${difference({ ...before, data: before.pixels }, { ...after, data: after.pixels }).mean.toFixed(2)})` : "";
+  if (before.status === "done") before.bitmap.close();
+  if (after.status === "done") showFrame(canvas, after.bitmap);
+  lines.push("", `Lost context: events ${JSON.stringify(contextEvents)} (true lost, false back); a render meanwhile: ${during.status}${during.message ? ` ("${during.message}")` : ""}; the render after: ${after.status}${same}.`);
+  report();
+
+  lines.push("", "Each effect at 1536 × 1024, this Mac's GPU (not a phone's): full render, request to frame, median of 3, and the longest frame gap meanwhile.", "", "| Effect | Full ms | Frame gap ms |", "|---|---|---|");
+  const size = { width: 1536, height: 1024 };
+  for (const effect of ["halftone", "dither", "paint", "reeded", "focus"]) {
+    step(`timing ${effect}`);
+    const watch = watchThread(), times = [];
+    for (const t of [0.2, 0.5, 0.8]) {
+      const t0 = performance.now(), r = await engine.render(jobFor([layerAt(effect, t)], size, "full"));
+      if (r.status === "done") { times.push(performance.now() - t0); showFrame(canvas, r.bitmap); }
+    }
+    const held = watch.stop();
+    lines.push(`| ${effect} | ${Math.round(median(times))} | ${Math.round(held.frameGapMs)} |`);
+    report();
+  }
+  engine.dispose();
 }
 
-main().catch((error) => { say(String(error)); void link?.post("/error", describe(error)); });
+main()
+  .catch((error) => { say(String(error)); lines.push("", `Stopped by an error: ${describe(error)}`); void link?.post("/error", describe(error)); })
+  .finally(() => {
+    if (!link) return;
+    link.postNow("/results", lines.join("\n"));
+    link.postNow("/done", "");
+    link.stop();
+    say("Done.");
+  });

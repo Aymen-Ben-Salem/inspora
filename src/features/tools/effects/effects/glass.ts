@@ -3,12 +3,16 @@ import { LUT8, lutUniform } from "../engine/gpu/glsl";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { resize, sample } from "../engine/gpu/passes";
 import { smooth } from "../engine/grid";
+import { softened } from "../engine/helpers/soft";
 
 // Glass: the picture behind a pane of patterned glass. Reeded has its own lens across each rib; the others (Glass
 // brick, Rain, Ripple, Flemish, Hammered, Frosted) are height maps of the pane's surface whose slope bends the
 // picture. Frost blurs what is behind, Split pulls red and blue apart, Highlight is light from the upper left.
-// Ported from his `drawPane`, `drawReeded` and `drawGlass` at their final versions (effects.js at dd71277). Blinds
-// comes with ticket 10, which compares it with its post.
+// Blinds are clear slats all bent along one slow wave, the picture carried along it: across a slat the picture is
+// squeezed (Depth), so an edge comes back in the slats beside it as tapering teeth while a flat colour shows nothing;
+// Frost rounds off the drop at each seam, Split parts red and blue with the shift, Highlight is a thin light line
+// after each seam. Ported from his `drawPane`, `drawReeded`, `drawGlass` and `drawBlinds` at their final versions
+// (effects.js at dd71277).
 
 /** Per glass: its cell's scale against Ribs, how far the slope bends the picture, how much it shades, how much light it catches. */
 const TYPES: Readonly<Record<string, readonly [number, number, number, number]>> = {
@@ -183,6 +187,67 @@ function reeded(gpu: Gpu, input: EffectInput): Surface {
   return out;
 }
 
+const BLINDS = `
+${LUT8}
+uniform sampler2D u_base;
+uniform vec2 u_full;
+uniform vec2 u_n;
+uniform float u_p;
+uniform float u_amp;
+uniform float u_kw;
+uniform float u_c;
+uniform float u_z;
+uniform float u_split;
+uniform float u_depth;
+uniform float u_hl;
+vec3 behind(vec2 X) { return bilin(u_base, (X + 0.5) * vec2(textureSize(u_base, 0)) / u_full).rgb * 255.0; }
+// step i of 1024 across a slat: how far it reads along the bent normal (a sawtooth whose drop Frost rounds off), how
+// far red and blue part, how it shades and how much light it catches
+vec4 slat(float i) {
+  float f = (i + 0.5) / 1024.0, z = u_z;
+  float q = f < z ? smooth01(0.0, 1.0, f / z) * (z - 0.5) : f > 1.0 - z ? smooth01(0.0, 1.0, (1.0 - f) / z) * (0.5 - z) : f - 0.5;
+  float off = u_c * u_p * q, light = u_hl * (0.22 * exp(-pow((f - 0.08) / 0.05, 2.0)) + 0.08 * exp(-pow((f - 0.3) / 0.2, 2.0)));
+  return vec4(off, off * u_split * 0.45, 1.0 + (0.4 + 0.6 * u_depth) * 0.008 * (1.0 - 2.0 * f), light);
+}
+vec3 look(float i, vec2 w, vec2 m) {
+  vec4 s = slat(i);
+  vec2 S = w + s.x * m;
+  vec3 c = vec3(lut8(behind(S + s.y * m).r), lut8(behind(S).g), lut8(behind(S - s.y * m).b)) * s.z;
+  return c + (255.0 - c) * s.w * (0.45 + 0.00064 * (c.r + c.g + c.g + c.b));
+}
+void main() {
+  vec2 X = gl_FragCoord.xy * u_full / u_size - 0.5, d = X - u_full * 0.5, t = vec2(-u_n.y, u_n.x);
+  float ph = u_kw * dot(d, t) + 1.3, sl = u_amp * u_kw * cos(ph), len = sqrt(1.0 + sl * sl);
+  vec2 m = (u_n + sl * t) / len, w = X + u_amp * sin(ph) * u_n; // the bent normal; the picture rides the wave with the slats
+  float u = (dot(d, u_n) + u_amp * sin(ph)) / u_p + 0.5, f = u - floor(u), hp = 0.5 * len / u_p;
+  vec3 c = look(floor(f * 1024.0), w, m);
+  if (f < hp || f > 1.0 - hp) c = mix(c, look(f < hp ? 1023.0 : 0.0, w, m), 0.5 - min(f, 1.0 - f) / (len / u_p)); // half a pixel from a seam
+  o_col = vec4(clamp(c, 0.0, 255.0) / 255.0, 1.0);
+}`;
+
+function blinds(gpu: Gpu, input: EffectInput): Surface {
+  const { width: W, height: H } = input.full, { values } = input, a = (num(values, "angle") * Math.PI) / 180, depth = num(values, "depth");
+  // each slat squeezes 1 + 8 × Depth slats of picture: softened by about half the squeeze, so fine detail doesn't alias
+  const base = depth > 0.1 ? softened(gpu, input, (0.4 * 8 * depth) / 0.82, false) : sample(gpu, input.source, input.size.width, input.size.height);
+  const out = gpu.target(input.size.width, input.size.height);
+  gpu.draw(BLINDS, out, {
+    u_lut: lutUniform(input.tone),
+    u_base: base,
+    u_full: [W, H],
+    u_n: [Math.cos(a), Math.sin(a)],
+    u_p: (1.3 * H) / num(values, "ribs"),
+    u_amp: 0.045 * H,
+    u_kw: (2 * Math.PI) / (0.5 * H),
+    u_c: 8 * depth,
+    u_z: 0.02 + 0.3 * num(values, "frost"),
+    u_split: num(values, "split"),
+    u_depth: depth,
+    u_hl: num(values, "highlight"),
+  });
+  gpu.release(base);
+  return out;
+}
+
 function pane(gpu: Gpu, input: EffectInput, type: string): Surface {
   const { width: W, height: H } = input.full, { values } = input, [scale, bendK, shadeK, lightK] = TYPES[type];
   const a = (num(values, "angle") * Math.PI) / 180, p = (scale * Math.max(W, H)) / num(values, "ribs"), depth = num(values, "depth");
@@ -213,9 +278,10 @@ function pane(gpu: Gpu, input: EffectInput, type: string): Surface {
 }
 
 const glass: Effect = {
-  shaders: [FROST, REEDED, PANE],
+  shaders: [FROST, REEDED, PANE, BLINDS],
   render(gpu, input) {
     const type = choice(input.values, "glass");
+    if (type === "blinds") return blinds(gpu, input);
     return type in TYPES ? pane(gpu, input, type) : reeded(gpu, input);
   },
 };

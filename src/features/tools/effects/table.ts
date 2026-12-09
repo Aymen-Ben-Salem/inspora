@@ -933,7 +933,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     description: "The picture behind patterned glass: reeded, rippled, frosted and more.",
     kind: "glass",
     settings: [
-      { type: "choice", key: "glass", label: "Glass", options: [{ value: "reeded", label: "Reeded" }, { value: "blinds", label: "Blinds", unbuilt: true }, { value: "brick", label: "Glass brick" }, { value: "rain", label: "Rain" }, { value: "ripple", label: "Ripple" }, { value: "flemish", label: "Flemish" }, { value: "hammered", label: "Hammered" }, { value: "frosted", label: "Frosted" }], value: "reeded" },
+      { type: "choice", key: "glass", label: "Glass", options: [{ value: "reeded", label: "Reeded" }, { value: "blinds", label: "Blinds" }, { value: "brick", label: "Glass brick" }, { value: "rain", label: "Rain" }, { value: "ripple", label: "Ripple" }, { value: "flemish", label: "Flemish" }, { value: "hammered", label: "Hammered" }, { value: "frosted", label: "Frosted" }], value: "reeded", brings: { blinds: { depth: 0.3, frost: 0.2, split: 0.15, highlight: 0.3 } } },
       { type: "number", key: "ribs", label: "Ribs", min: 4, max: 120, step: 1, value: 40 },
       { type: "number", key: "angle", label: "Angle", min: 0, max: 180, step: 1, value: 0, when: [{ key: "glass", not: ["ripple", "frosted"] }] },
       { type: "choice", key: "profile", label: "Profile", options: [{ value: "round", label: "Round" }, { value: "fluted", label: "Fluted" }, { value: "prism", label: "Prism" }], value: "round", when: [{ key: "glass", is: ["reeded"] }] },

@@ -973,7 +973,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "lens",
     name: "Lens",
     category: "glass",
-    description: "A glass object resting on the picture and bending it.",
+    description: "A glass orb, pill, ring or bubbles laid on the picture, bending what lies under it.",
     kind: "shape",
     settings: [
       { type: "choice", key: "shape", label: "Shape", options: [{ value: "orb", label: "Orb" }, { value: "pill", label: "Pill" }, { value: "ring", label: "Ring" }, { value: "bubbles", label: "Bubbles" }], value: "orb" },
@@ -1039,7 +1039,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "shatter",
     name: "Shatter",
     category: "glass",
-    description: "Glass cracked from one blow, its shards shifted and tilted.",
+    description: "The picture behind a pane broken by a single blow, its pieces knocked out of line.",
     settings: [
       { type: "number", key: "cx", label: "Across", min: 0, max: 1, step: 0.01, value: 0.42, when: [{ key: "aim", is: ["point"] }] },
       { type: "number", key: "cy", label: "Down", min: 0, max: 1, step: 0.01, value: 0.46, when: [{ key: "aim", is: ["point"] }] },
@@ -1123,7 +1123,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "focus",
     name: "Focus",
     category: "glass",
-    description: "Blur that grows across the frame, or a sharp band for a miniature.",
+    description: "Sharp in one part of the frame and softening away from it, or a sharp band for a miniature look.",
     kind: "shape",
     settings: [
       { type: "choice", key: "shape", label: "Shape", options: [{ value: "bottom", label: "Bottom" }, { value: "top", label: "Top" }, { value: "band", label: "Tilt-shift" }, { value: "radial", label: "Round" }], value: "bottom" },
@@ -1142,7 +1142,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "motion",
     name: "Motion",
     category: "glass",
-    description: "Speed in a still: a streak, a zoom burst or a spin.",
+    description: "The picture blurred by movement: a streak, a zoom or a spin.",
     kind: "mode",
     settings: [
       { type: "choice", key: "mode", label: "Kind", options: [{ value: "line", label: "Line" }, { value: "zoom", label: "Zoom" }, { value: "spin", label: "Spin" }], value: "line" },

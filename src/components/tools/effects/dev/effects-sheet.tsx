@@ -144,8 +144,8 @@ export function EffectsSheet({ media, only }: { media: string; only: string[] | 
         <h1>Effects sheet</h1>
         <p>
           Every effect the engine has, at its defaults on two library pictures. Under each: its draft (half size) and its
-          full picture at {STAGE_SIDE} px, from asking to on screen. <em>Measure</em> checks each against the spec&apos;s
-          minimums. For the team, on Preview.
+          full picture at {STAGE_SIDE} px, from asking to on screen. <em>Measure</em>{" "}checks each against the
+          spec&apos;s minimums. For the team, on Preview.
         </p>
         {ready ? (
           <p className={s.facts}>

@@ -2,6 +2,7 @@ import type { Size } from "../effect";
 import type { Gpu } from "../gpu/gpu";
 import type { Source } from "../gpu/passes";
 import { blur, smooth } from "../grid";
+import { oklabOfBytes } from "./oklab";
 import { readGrid } from "./read";
 
 // Where a picture's subject sits, from a small grid of it: for effects that place something by the subject, or keep
@@ -76,22 +77,6 @@ export function subjectIn(subject: Subject, fx: number, fy: number, r: number, a
   return all > 0 ? inside / all : 0;
 }
 
-// sRGB byte → linear light, and linear light → OKLab (Björn Ottosson's matrices), where colour distances look even
-const LINEAR = Float32Array.from({ length: 256 }, (_, i) => {
-  const v = i / 255;
-  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-});
-function oklab(r: number, g: number, b: number): [number, number, number] {
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  return [
-    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
-  ];
-}
-
 const NEIGHBOURS_4 = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 
 /** The estimate itself, from a grid of RGBA bytes (cols × rows, rows top first). */
@@ -99,7 +84,7 @@ export function estimateSubject(grid: ArrayLike<number>, cols: number, rows: num
   const n = cols * rows;
   const lab = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
   for (let k = 0; k < n; k++) {
-    const o = oklab(LINEAR[grid[k * 4]], LINEAR[grid[k * 4 + 1]], LINEAR[grid[k * 4 + 2]]);
+    const o = oklabOfBytes(grid[k * 4], grid[k * 4 + 1], grid[k * 4 + 2]);
     lab[0][k] = o[0];
     lab[1][k] = o[1];
     lab[2][k] = o[2];

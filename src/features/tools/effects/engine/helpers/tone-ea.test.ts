@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { lightField, stretchedLight } from "../grid";
-import { fieldEAOf, lightFieldEA } from "./tone-ea";
+import { mulberry32 } from "../random";
+import { fieldEAOf, guided, lightFieldEA } from "./tone-ea";
 
 // The edge-aware light field: a dark subject on a grey ground keeps its ground (no pale halo round it), and a weak
 // edge is still pushed apart, as the plain light field does.
@@ -74,5 +75,37 @@ describe("lightFieldEA", () => {
     const grid = disc(150, 20);
     expect(fieldEAOf(grid, COLS, ROWS, 0.35)).toBe(fieldEAOf(grid, COLS, ROWS, 0.35));
     expect(fieldEAOf(grid, COLS, ROWS, 0.35)).not.toBe(fieldEAOf(grid, COLS, ROWS, 1.2));
+  });
+});
+
+describe("the guided filter", () => {
+  // a step from 0.2 to 0.8 halfway across, and the same step with noise of ±0.05 on it
+  const step = Float32Array.from({ length: COLS * ROWS }, (_, i) => (i % COLS < COLS / 2 ? 0.2 : 0.8));
+  const random = mulberry32(3), noisy = step.map((v) => v + (random() - 0.5) * 0.1);
+  const spread = (f: Float32Array, x0: number, x1: number) => {
+    let lo = Infinity, hi = -Infinity;
+    for (let y = 0; y < ROWS; y++)
+      for (let x = x0; x < x1; x++) {
+        lo = Math.min(lo, f[y * COLS + x]);
+        hi = Math.max(hi, f[y * COLS + x]);
+      }
+    return [lo, hi];
+  };
+
+  it("smooths noise on either side of a strong edge and keeps the edge", () => {
+    const out = guided(noisy, noisy, COLS, ROWS, 3, 0.01);
+    // away from the edge the noise is averaged out (beside it the filter follows the guide, noise and all)
+    const [l0, l1] = spread(out, 0, COLS / 2 - 7), [r0, r1] = spread(out, COLS / 2 + 7, COLS);
+    expect(l1 - l0).toBeLessThan(0.05); // from 0.1
+    expect(r1 - r0).toBeLessThan(0.05);
+    // and the cells beside the edge stay on their own side of it
+    expect(spread(out, 0, COLS / 2)[1]).toBeLessThan(0.3);
+    expect(spread(out, COLS / 2, COLS)[0]).toBeGreaterThan(0.7);
+  });
+
+  it("follows the guide's edges when smoothing another field", () => {
+    const out = guided(step, noisy, COLS, ROWS, 3, 0.002);
+    expect(Math.abs(out[COLS * 20 + COLS / 2 - 1] - 0.2)).toBeLessThan(0.05);
+    expect(Math.abs(out[COLS * 20 + COLS / 2] - 0.8)).toBeLessThan(0.05);
   });
 });

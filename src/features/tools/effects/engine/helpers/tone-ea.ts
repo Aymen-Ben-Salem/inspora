@@ -40,3 +40,26 @@ export function fieldEAOf(grid: Uint8Array, cols: number, rows: number, amount =
   if (!field) byKey.set(key, (field = lightFieldEA(grid, cols, rows, amount, eps)));
   return field;
 }
+
+/**
+ * The guided filter itself (He, Sun and Tang): `P` smoothed over boxes of radius r, following the edges of the guide
+ * `I`. Where I varies by much more than √eps, the result keeps I's edges; where it is flat, it is P's mean. With I = P
+ * it smooths texture and noise but keeps strong edges (Contour and Line art use it so); Screen print smooths each OKLab
+ * channel guided by lightness.
+ */
+export function guided(I: ArrayLike<number>, P: ArrayLike<number>, cols: number, rows: number, r: number, eps: number): Float32Array {
+  const n = cols * rows, IP = new Float32Array(n), II = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    IP[i] = I[i] * P[i];
+    II[i] = I[i] * I[i];
+  }
+  const mI = blur(I, cols, rows, r), mP = blur(P, cols, rows, r), mIP = blur(IP, cols, rows, r), mII = blur(II, cols, rows, r), A = new Float32Array(n), B = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = (mIP[i] - mI[i] * mP[i]) / (mII[i] - mI[i] * mI[i] + eps);
+    A[i] = a;
+    B[i] = mP[i] - a * mI[i];
+  }
+  const mA = blur(A, cols, rows, r), mB = blur(B, cols, rows, r), out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = mA[i] * I[i] + mB[i];
+  return out;
+}

@@ -1,0 +1,45 @@
+import { type Blend, CENTRED, DEFAULT_MASK, type Mask, newLayer } from "../../design";
+import type { RenderJob } from "../protocol";
+import type { Quality } from "../schedule";
+
+// Designs for the engine's tests, written short: a layer is its effect and what differs from its defaults. Shared by
+// the GPU tests' page and the Safari check's page, so both draw exactly the same jobs.
+
+export type LayerSpec = { effect: string; values?: Record<string, number | string>; blend?: Blend; opacity?: number; hidden?: boolean; mask?: Partial<Mask> };
+export type JobSpec = { layers: LayerSpec[]; width: number; height: number; quality?: Quality; pixels?: boolean; timed?: boolean };
+
+export const jobOf = (spec: JobSpec): RenderJob => ({
+  quality: spec.quality ?? "full",
+  width: spec.width,
+  height: spec.height,
+  framing: CENTRED,
+  pixels: spec.pixels,
+  timed: spec.timed,
+  layers: spec.layers.map((l) => {
+    const layer = newLayer(l.effect);
+    return { ...layer, effect: l.effect, values: { ...layer.values, ...l.values }, blend: l.blend ?? "source-over", opacity: l.opacity ?? 1, hidden: l.hidden ?? false, mask: { ...DEFAULT_MASK, ...l.mask } };
+  }),
+});
+
+/**
+ * What the Safari check draws on the test card and compares with Chromium's results (engine.test.ts stores them in
+ * results/safari/): each effect at its defaults (Halftone and Dither coarser, so their cells are pixels wide on the
+ * card), kinds that take other paths, and a stack with a blend and a mask.
+ */
+export const SAFARI_CASES: readonly { name: string; layers: LayerSpec[] }[] = [
+  { name: "halftone", layers: [{ effect: "halftone", values: { detail: 40 } }] },
+  { name: "halftone-square-original", layers: [{ effect: "halftone", values: { shape: "square", colour: "image", angle: 15, detail: 40 } }] },
+  { name: "dither", layers: [{ effect: "dither", values: { detail: 50 } }] },
+  { name: "dither-gameboy-atkinson", layers: [{ effect: "dither", values: { retro: "gameboy", method: "atkinson", detail: 80 } }] },
+  { name: "paint", layers: [{ effect: "paint" }] },
+  { name: "paint-water", layers: [{ effect: "paint", values: { medium: "water", wet: 0.9 } }] },
+  { name: "glass", layers: [{ effect: "reeded" }] },
+  { name: "glass-brick", layers: [{ effect: "reeded", values: { glass: "brick", ribs: 12, depth: 0.6 } }] },
+  { name: "glass-frosted", layers: [{ effect: "reeded", values: { glass: "frosted", ribs: 12, depth: 0.6 } }] },
+  { name: "focus", layers: [{ effect: "focus" }] },
+  { name: "focus-radial", layers: [{ effect: "focus", values: { shape: "radial", amount: 1 } }] },
+  { name: "stack", layers: [{ effect: "dither", values: { detail: 50 } }, { effect: "reeded", values: { ribs: 12 }, blend: "multiply", opacity: 0.8 }, { effect: "halftone", blend: "screen", mask: { kind: "spot" } }] },
+];
+
+/** The size the Safari cases are drawn at: the test card's. */
+export const SAFARI_SIZE = { width: 192, height: 128 } as const;

@@ -1067,7 +1067,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "water",
     name: "Water",
     category: "glass",
-    unbuilt: true,
     description: "The picture under rippling water, with light playing on it.",
     kind: "kind",
     settings: [

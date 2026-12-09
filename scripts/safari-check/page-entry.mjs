@@ -3,7 +3,8 @@
  * (run.mjs serves it; build.mjs bundles it). It starts the real engine in its worker, draws the designs the GPU tests
  * draw (engine/testing/jobs.ts) on the test card, and compares each with Chromium's result (engine/results/safari/):
  * what works in Safari, and whether it draws the same. It also loses the GPU context on purpose, and times each
- * effect at 1536 px: the Mac's speed, not a phone's, so never read phone speed from it.
+ * effect at 1536 px: the Mac's speed, not a phone's, so never read phone speed from it. Last, or when the engine
+ * doesn't take the picture, it walks the engine's way in for a picture step by step in a worker of its own.
  */
 import { layerAt, jobFor, median, watchThread } from "../../src/features/tools/effects/dev/sheet.ts";
 import { createEngine, showFrame } from "../../src/features/tools/effects/engine/client.ts";
@@ -76,6 +77,135 @@ postMessage(said);`;
   }
 }
 
+/**
+ * Runs in a worker of the page's own (see probePicture), so it can use nothing from outside itself: the engine's way
+ * in for a picture, one step at a time, each said before and after it runs, then "end". It starts building programs
+ * first, as the engine does when it starts, and waits on them only after the picture is on a texture.
+ */
+function pictureProbe() {
+  const NL = String.fromCharCode(10), say = (text) => postMessage(text);
+  const timed = async (what, work) => {
+    say(`${what}…`);
+    const t0 = performance.now(), result = await work();
+    say(`${what}: ${result ?? "done"} (${Math.round(performance.now() - t0)} ms)`);
+  };
+  const shader = (gl, type, lines) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, ["#version 300 es", "precision highp float;", ...lines].join(NL));
+    gl.compileShader(s);
+    return s;
+  };
+  onmessage = async ({ data: blob }) => {
+    try {
+      const gl = new OffscreenCanvas(1, 1).getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false });
+      const parallel = gl.getExtension("KHR_parallel_shader_compile"), programs = [];
+      await timed("starting 12 program builds", () => {
+        for (let i = 0; i < 12; i++) {
+          const p = gl.createProgram();
+          gl.attachShader(p, shader(gl, gl.VERTEX_SHADER, ["void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0); }"]));
+          gl.attachShader(p, shader(gl, gl.FRAGMENT_SHADER, ["uniform sampler2D u_src;", "out vec4 o_col;", `void main() { vec4 c = texelFetch(u_src, ivec2(gl_FragCoord.xy), 0); o_col = vec4(c.rgb * c.a + (1.0 - c.a) * ${i + 1}.0 / 12.0, 1.0); }`]));
+          gl.linkProgram(p);
+          programs.push(p);
+        }
+        return parallel ? "with KHR_parallel_shader_compile" : "without KHR_parallel_shader_compile";
+      });
+      await timed("reading the file", async () => `${(await blob.arrayBuffer()).byteLength} bytes`);
+      const engine = { premultiplyAlpha: "none", imageOrientation: "from-image", colorSpaceConversion: "default" };
+      const kinds = [["no options", {}], ["premultiplyAlpha none", { premultiplyAlpha: "none" }], ["imageOrientation from-image", { imageOrientation: "from-image" }], ["colorSpaceConversion default", { colorSpaceConversion: "default" }], ["the engine's options", engine]];
+      for (const [name, options] of kinds) {
+        await timed(`decoding with ${name}`, async () => {
+          const b = await createImageBitmap(blob, options), size = `${b.width}×${b.height}`;
+          b.close();
+          return size;
+        });
+      }
+      const bitmap = await createImageBitmap(blob, engine), w = bitmap.width, h = bitmap.height;
+      const texture = (width, height) => {
+        const t = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        return t;
+      };
+      const pixel = (t) => {
+        const fb = gl.createFramebuffer(), px = new Uint8Array(4);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        return [...px].join(",");
+      };
+      const raw = texture(w, h), flat = texture(w, h);
+      await timed("putting it on a texture", () => {
+        gl.bindTexture(gl.TEXTURE_2D, raw);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+        return `a pixel reads ${pixel(raw)}`;
+      });
+      bitmap.close();
+      if (parallel) {
+        await timed("waiting for the builds, as the extension says", async () => {
+          const done = () => programs.every((p) => gl.getProgramParameter(p, parallel.COMPLETION_STATUS_KHR));
+          for (const t0 = performance.now(); performance.now() - t0 < 10_000 && !done(); ) await new Promise((r) => setTimeout(r, 4));
+          return done() ? "all built" : "not all built after 10 s";
+        });
+      }
+      await timed("asking whether one linked", () => (gl.getProgramParameter(programs[0], gl.LINK_STATUS) ? "linked" : `failed: ${gl.getProgramInfoLog(programs[0])}`));
+      await timed("drawing with it", () => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, flat, 0);
+        gl.viewport(0, 0, w, h);
+        gl.useProgram(programs[0]);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, raw);
+        gl.uniform1i(gl.getUniformLocation(programs[0], "u_src"), 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        return `a pixel reads ${pixel(flat)}`;
+      });
+      await timed("building its mip levels", () => {
+        gl.bindTexture(gl.TEXTURE_2D, flat);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        return `GL error ${gl.getError()}`;
+      });
+    } catch (error) {
+      say(`failed: ${error}`);
+    }
+    say("end");
+  };
+}
+
+/**
+ * The engine's way in for a picture, step by step in a worker of the page's own (pictureProbe), with the card's PNG:
+ * each step it got through, and the one it stalled on, in words.
+ */
+async function probePicture(blob) {
+  const url = URL.createObjectURL(new Blob([`(${pictureProbe})();`], { type: "text/javascript" })), worker = new Worker(url, { type: "module" });
+  const said = [];
+  try {
+    await new Promise((resolve) => {
+      let timer = 0;
+      const wait = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => (said.push("no answer after 20 s"), resolve()), 20_000);
+      };
+      worker.onmessage = (event) => {
+        if (event.data === "end") return (clearTimeout(timer), resolve());
+        said.push(event.data);
+        wait();
+      };
+      worker.onerror = (event) => (clearTimeout(timer), said.push(`the worker failed: ${event.message ?? "no message"}`), resolve());
+      wait();
+      worker.postMessage(blob);
+    });
+  } finally {
+    worker.terminate();
+    URL.revokeObjectURL(url);
+  }
+  // a step that finished says so on a line of its own: keep only the steps that never did
+  return said.filter((line, i) => !(line.endsWith("…") && said[i + 1]?.startsWith(line.slice(0, -1))));
+}
+
 async function main() {
   link = await connect();
   const report = () => void link.post("/results", lines.join("\n"));
@@ -102,8 +232,22 @@ async function main() {
   step("reading the stored card");
   const card = await within("reading the stored card", 60, pixelsOf("ref-card.png")), made = { ...CARD, data: cardPixels() };
   lines.push(`The stored card read back: ${verdict(difference(card, made))} (mean ${difference(card, made).mean.toFixed(2)}).`);
+  step("making the card's PNG");
+  const blob = await within("making the card's PNG", 30, cardBlob());
+  const probe = async (why) => {
+    step("probing the picture's way in");
+    lines.push("", `The engine's way in for a picture, step by step in a worker of the page's own${why}:`, "", ...(await probePicture(blob)).map((l) => `- ${l}`));
+  };
   step("giving the engine the picture");
-  const picture = await within("the engine taking the picture", 60, cardBlob().then((blob) => engine.setPicture({ blob })));
+  let picture;
+  try {
+    picture = await within("the engine taking the picture", 60, engine.setPicture({ blob }));
+  } catch (error) {
+    lines.push(`Picture: ${error.message}.`);
+    engine.dispose(); // its worker may be stuck: the probe works in one of its own
+    await probe("");
+    return;
+  }
   lines.push(`Picture: ${picture.ok ? `taken, ${picture.width}×${picture.height}` : `REFUSED: ${picture.message}`}`, "");
   report();
   if (!picture.ok) return;
@@ -151,6 +295,7 @@ async function main() {
     report();
   }
   engine.dispose();
+  await probe(", for comparison");
 }
 
 main()

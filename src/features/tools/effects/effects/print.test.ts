@@ -1,0 +1,54 @@
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bytesOf, type Harness, openHarness } from "../engine/testing/browser";
+import { difference, draftMatch, type Rgba, stored } from "../engine/testing/compare";
+
+// The Print effects of ticket 07, each drawn on the test card at fixed settings and compared with its stored result
+// (results/<case>.png; UPDATE_RESULTS=1 writes them again). Runs on SwiftShader in headless Chromium. Halftone's own
+// cases are in effects.test.ts with the other effects of ticket 04.
+
+const W = 160, H = 100;
+type Case = { name: string; id: string; values?: Record<string, number | string>; tone?: Record<string, number | boolean> };
+const CASES: Case[] = [
+  { name: "mezzotint", id: "mezzotint", values: { detail: 160 } },
+  { name: "mezzotint-grain", id: "mezzotint", values: { detail: 120, style: "grain" } },
+  { name: "mezzotint-stroke-inverted", id: "mezzotint", values: { detail: 140, style: "stroke" }, tone: { invert: true } },
+];
+
+const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
+let harness: Harness;
+
+async function draw(c: Case, draft = false, scale = 1): Promise<Rgba> {
+  const width = W * scale, height = H * scale;
+  const b64 = await harness.page.evaluate((args) => window.H.effect(args), { id: c.id, values: c.values, tone: c.tone, width, height, draft });
+  return { width: draft ? width / 2 : width, height: draft ? height / 2 : height, data: bytesOf(b64) };
+}
+
+beforeAll(async () => {
+  harness = await openHarness();
+}, 120_000);
+afterAll(() => harness?.close());
+
+describe("the Print effects", () => {
+  it.each(CASES)("$name draws as stored", async (c) => {
+    const actual = await draw(c);
+    const diff = difference(actual, await stored(result(c.name), actual));
+    expect(diff.mean, c.name).toBeLessThan(1);
+    expect(diff.off, c.name).toBeLessThan(0.005);
+    expect(harness.errors).toEqual([]);
+  });
+
+  it.each(CASES)("$name gives back every surface it draws with, full and draft", async (c) => {
+    for (const draft of [false, true]) {
+      const left = await harness.page.evaluate((args) => window.H.leftBehind(args), { id: c.id, values: c.values, tone: c.tone, width: W, height: H, draft, post: true });
+      expect(left, draft ? "draft" : "full").toBe(0);
+    }
+  });
+
+  // A draft is the full render made smaller (effects.test.ts says why): each of its pixels lies between the darkest
+  // and lightest of the four it stands for.
+  it.each([["mezzotint", { detail: 160 }, 2]] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
+    const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
+    expect(draftMatch(draft, full)).toBeGreaterThan(0.99);
+  });
+});

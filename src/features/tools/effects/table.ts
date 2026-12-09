@@ -347,7 +347,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "mezzotint",
     name: "Mezzotint",
     category: "print",
-    unbuilt: true,
     description: "A dense grain, burnished back where the picture is light.",
     kind: "style",
     settings: [

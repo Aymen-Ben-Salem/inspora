@@ -1,6 +1,6 @@
 dm-mono-400.woff2, dm-mono-500.woff2: DM Mono at weights 400 and 500, the Latin subset (U+0000-00FF and
-common punctuation) as Google Fonts serves it (version 16), unmodified, for the Typewriter and Receipt
-effects of Image Effects. Its copyright statement declares no Reserved Font Name.
+common punctuation) as Google Fonts serves it (version 16), unmodified, for the Typewriter, Receipt and
+Stamp effects of Image Effects. Its copyright statement declares no Reserved Font Name.
 
 Copyright 2020 The DM Mono Project Authors (https://www.github.com/googlefonts/dm-mono)
 

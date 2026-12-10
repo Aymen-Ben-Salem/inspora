@@ -119,7 +119,7 @@ const two = (v: number) => String(v).padStart(2, "0");
 /** The postmark's words: a place and the seed's own day of 2026, so each design's stamp is posted on its own day. */
 export function postmarkOf(seed: number): { place: string; date: string } {
   const day = 1 + Math.floor(ghash(seed, 1, 7907) * 28), month = Math.floor(ghash(seed, 2, 7907) * 12);
-  return { place: "IMAGE EFFECTS", date: `${two(day)} ${MONTHS[month]} 26` };
+  return { place: "POST OFFICE", date: `${two(day)} ${MONTHS[month]} 26` };
 }
 
 const DENOMINATIONS = ["10", "25", "40", "55", "70", "85", "1.00", "1.20", "1.50", "2.00"];
@@ -127,8 +127,8 @@ const DENOMINATIONS = ["10", "25", "40", "55", "70", "85", "1.00", "1.20", "1.50
 /** The stamp's value for Price: one of our denominations, the seed's own. */
 export const denominationOf = (seed: number) => DENOMINATIONS[Math.floor(ghash(seed, 3, 7907) * DENOMINATIONS.length)];
 
-/** The name a stamp carries: the issuer's, under the picture. */
-const ISSUER = "INSPORA";
+/** The word a stamp carries under the picture, where a real one names its issuer. */
+const ISSUER = "POSTAGE";
 
 /** A canvas's drawing and where it lies: its top left in the frame it is laid out in, and its size. */
 type Drawn = { readonly bitmap: ImageBitmap; readonly x: number; readonly y: number; readonly w: number; readonly h: number };

@@ -179,7 +179,7 @@ function drawType(roll: Roll, cols: number, barcode: readonly number[], seed: nu
   };
   const footer = () => g.translate(0, head - (hh + ph)); // from here on, footer lines at their place on the roll
   if (matrix) {
-    line("INSPORA IMAGE EFFECTS", fs * 2.2, "left", 500);
+    line("PICTURE LISTING", fs * 2.2, "left", 500);
     line("SHEET 001", fs * 2.2, "right");
     line(`RUN ${date.replaceAll("/", ".")}  ${time}   JOB ${no}`, fs * 2.2 + lh);
     rule(fs * 2.2 + lh * 2);
@@ -188,8 +188,8 @@ function drawType(roll: Roll, cols: number, barcode: readonly number[], seed: nu
     line(`1 PICTURE   ${cols} DOTS   9 PINS`, hh + ph + lh * 2);
     line("END OF JOB", hh + ph + lh * 3, "left", 500);
   } else {
-    line("INSPORA", lh * 2.3, "center", 500, 1.9);
-    line("IMAGE EFFECTS", lh * 3.4, "center");
+    line("PRINTS", lh * 2.3, "center", 500, 1.9);
+    line("WHILE YOU WAIT", lh * 3.4, "center");
     line(`${date} ${time}`, lh * 5.1);
     line(`No ${no}`, lh * 5.1, "right");
     rule(lh * 6.1);

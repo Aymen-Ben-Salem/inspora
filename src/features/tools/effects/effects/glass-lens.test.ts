@@ -12,6 +12,9 @@ import { EFFECTS } from "../table";
 
 const W = 160, H = 100;
 type Case = { name: string; id: string; values?: Record<string, number | string>; tone?: Record<string, number | boolean> };
+/** Glass's Blinds with the settings the kind brings, as its row in the effects table gives them. */
+const glassKind = EFFECTS.find((e) => e.id === "reeded")!.settings.find((s) => s.key === "glass");
+const BLINDS = { glass: "blinds", ...(glassKind?.type === "choice" ? glassKind.brings?.blinds : {}) };
 const CASES: Case[] = [
   { name: "motion", id: "motion" },
   { name: "motion-line-long", id: "motion", values: { amount: 1, angle: 30, split: 0 } },
@@ -45,7 +48,7 @@ const CASES: Case[] = [
   { name: "fogpane", id: "fogpane" },
   { name: "fogpane-stroke-placed", id: "fogpane", values: { wipe: "stroke", aim: "point", cx: 0.3, cy: 0.6, size: 0.5, fog: 1, drops: 1, drips: 1, seed: 40 } },
   { name: "fogpane-no-wipe", id: "fogpane", values: { wipe: "none", fog: 0.2, drops: 0.2, drips: 0 }, tone: { invert: true } },
-  { name: "blinds", id: "reeded", values: { glass: "blinds", ribs: 26, depth: 0.3, frost: 0.2, split: 0.15, highlight: 0.3 } }, // the kind's own defaults
+  { name: "blinds", id: "reeded", values: BLINDS },
   { name: "blinds-deep-split", id: "reeded", values: { glass: "blinds", ribs: 18, angle: 120, depth: 0.9, frost: 0.6, split: 1, highlight: 1 }, tone: { contrast: 1.3 } },
   { name: "blinds-shallow", id: "reeded", values: { glass: "blinds", ribs: 90, depth: 0.05, split: 0 }, tone: { invert: true } },
   { name: "stained", id: "stained" },
@@ -67,6 +70,20 @@ beforeAll(async () => {
   harness = await openHarness();
 }, 120_000);
 afterAll(() => harness?.close());
+
+/** The harness in a context of its own, on a device without the WebGL extensions `hidden` (a pattern) names. */
+async function openDevice(hidden: string): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await harness.page.context().browser()!.newContext(), page = await context.newPage();
+  await page.addInitScript((pattern: string) => {
+    const named = new RegExp(pattern), get = WebGL2RenderingContext.prototype.getExtension as (this: WebGL2RenderingContext, name: string) => unknown;
+    WebGL2RenderingContext.prototype.getExtension = function (this: WebGL2RenderingContext, name: string) {
+      return named.test(name) ? null : get.call(this, name);
+    } as WebGL2RenderingContext["getExtension"];
+  }, hidden);
+  await page.goto(`${harness.url}/`);
+  await page.waitForFunction(() => "H" in window);
+  return { context, page };
+}
 
 describe("the Glass and lens effects", () => {
   it.each(CASES)("$name draws as stored", async (c) => {
@@ -129,24 +146,24 @@ describe("the Glass and lens effects", () => {
     expect(difference(await at(0.1), await at(0.14)).mean).toBeGreaterThan(0.1);
   });
 
-  // A device that can't draw into floats takes the 8-bit path (Inspora Tools spec, Robustness), and each effect draws
-  // much the same there: Stained glass keeps its glass in bytes (0.7 off), and Water takes its ripples' slopes before
-  // they are kept in bytes (4.3 off when it took them from domes kept in bytes)
-  describe("on a device that can't draw into floats", () => {
-    let context: BrowserContext, bytesPage: Page;
+  // A device that draws into 16-bit floats, or can't draw into floats at all, takes the 16-bit or the 8-bit path
+  // (Inspora Tools spec, Robustness), and each effect draws much the same there: Stained glass keeps its glass in
+  // bytes (0.7 off), Water takes its ripples' slopes before they are kept in bytes (4.3 off when it took them from
+  // domes kept in bytes) and reads 16-bit floats back as 32-bit ones, and Prism's texture, kept in bytes, moves the
+  // picture by a hundredth of a level even at full Spread
+  describe.each([
+    { device: "can't draw into floats", hidden: "^EXT_color_buffer_(half_)?float$", floatTargets: "none" },
+    { device: "draws into 16-bit floats only", hidden: "^EXT_color_buffer_float$", floatTargets: "16f" },
+  ])("on a device that $device", ({ hidden, floatTargets }) => {
+    let context: BrowserContext, page: Page;
     beforeAll(async () => {
-      context = await harness.page.context().browser()!.newContext();
-      bytesPage = await context.newPage();
-      await bytesPage.addInitScript(() => {
-        const get = WebGL2RenderingContext.prototype.getExtension as (this: WebGL2RenderingContext, name: string) => unknown;
-        WebGL2RenderingContext.prototype.getExtension = function (this: WebGL2RenderingContext, name: string) {
-          return /^EXT_color_buffer_(half_)?float$/.test(name) ? null : get.call(this, name);
-        } as WebGL2RenderingContext["getExtension"];
-      });
-      await bytesPage.goto(`${harness.url}/`);
-      await bytesPage.waitForFunction(() => "H" in window);
+      ({ context, page } = await openDevice(hidden));
     }, 120_000);
     afterAll(() => context?.close());
+
+    it("takes that path", async () => {
+      expect((await page.evaluate(() => window.H.facts())).floatTargets).toBe(floatTargets);
+    });
 
     it.each([
       ["stained", {}],
@@ -157,6 +174,7 @@ describe("the Glass and lens effects", () => {
       ["lens", { back: "blur", frost: 0.5 }],
       ["dome", {}],
       ["prism", {}],
+      ["prism", { count: 7, spread: 1, focus: 0, disperse: 1 }],
       ["shatter", {}],
       ["water", {}],
       ["water", { scale: 0.1, depth: 0.8, bend: 1, amount: 0.8, seed: 31 }],
@@ -165,8 +183,8 @@ describe("the Glass and lens effects", () => {
       ["focus", {}],
       ["motion", {}],
     ] as const)("%s (%j) draws much the same", async (id, values) => {
-      const floats = await draw({ name: id, id, values }, false, 2), bytes = await draw({ name: id, id, values }, false, 2, bytesPage);
-      expect(difference(bytes, floats).mean).toBeLessThan(1);
+      const floats = await draw({ name: id, id, values }, false, 2), there = await draw({ name: id, id, values }, false, 2, page);
+      expect(difference(there, floats).mean).toBeLessThan(1);
     });
   });
 
@@ -191,7 +209,7 @@ describe("the Glass and lens effects", () => {
     ["shatter", {}, 4],
     ["lens", { back: "blur", frost: 0.4 }, 4],
     ["fogpane", {}, 4],
-    ["reeded", { glass: "blinds", ribs: 26, depth: 0.3, frost: 0.2, split: 0.15, highlight: 0.3 }, 4],
+    ["reeded", BLINDS, 4],
     ["stained", {}, 4],
     ["stained", { colours: 6 }, 4],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {

@@ -12,6 +12,7 @@ import { blur, clamp01, stretchedLight } from "../grid";
  * A sampled picture's light per cell, 0..1, before Contrast and Light: stretched between its 1st and 99th percentiles,
  * then given `amount` of edge-aware local contrast (the plain light field uses 0.6). `eps` is the guided filter's
  * edge threshold, a variance: edges stronger than about its square root are followed. `rgba` is the grid as bytes.
+ * The local contrast is `guided` (below) with the light as its own guide, written out: two blurs where it takes four.
  */
 export function lightFieldEA(rgba: ArrayLike<number>, cols: number, rows: number, amount = 0.6, eps = 0.01): Float32Array {
   const L = stretchedLight(rgba, cols, rows), n = cols * rows;

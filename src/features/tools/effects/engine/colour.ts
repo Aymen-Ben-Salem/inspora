@@ -25,10 +25,19 @@ export type Colours = {
 export const PALETTE_MAX = 8;
 const PALETTE = /^#[0-9a-f]{6}(,#[0-9a-f]{6})*$/i;
 
-/** A layer's `pal` as colours, when it is a list of them ("#rrggbb,#rrggbb,…"); anything else is no palette. */
+/**
+ * A palette as a layer keeps it, when `pal` is a list of colours ("#rrggbb,#rrggbb,…"): its first PALETTE_MAX, in
+ * lower case. Null for anything else. The design reader keeps `pal` by this, so what it keeps is what paletteOf reads.
+ */
+export function paletteValue(pal: unknown): string | null {
+  if (typeof pal !== "string" || !PALETTE.test(pal)) return null;
+  return pal.toLowerCase().split(",").slice(0, PALETTE_MAX).join(",");
+}
+
+/** A layer's `pal` as colours, when it is a list of them (paletteValue); anything else is no palette. */
 export function paletteOf(pal: unknown): Rgb[] {
-  if (typeof pal !== "string" || !PALETTE.test(pal)) return [];
-  return pal.split(",").slice(0, PALETTE_MAX).map((hex) => rgbOf(hex));
+  const value = paletteValue(pal);
+  return value ? value.split(",").map((hex) => rgbOf(hex)) : [];
 }
 
 /** The shade a Vignette deepens toward on an effect with no paper (Glass, Focus, Paint…): a near black, as in his build. */

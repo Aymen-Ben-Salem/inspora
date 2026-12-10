@@ -1,4 +1,5 @@
 import { type ChoiceSetting, EFFECTS, type EffectEntry, type EffectSetting, effectById, type ShowWhen, type Tone } from "./table";
+import { paletteValue } from "./engine/colour";
 import { OPENING_IMAGE, libraryImage } from "./library";
 import { type EffectPreset, type LayerValues, type PresetId, presetById } from "./presets";
 import { FONTS, fontById } from "./text/fonts";
@@ -215,7 +216,11 @@ export function readValues(effect: EffectEntry, given: Readonly<Record<string, u
     const v = given[role.key];
     if (typeof v === "string" && (HEX.test(v) || (role.optional && v === ""))) values[role.key] = v.toLowerCase();
   }
-  if (effect.colours.palette && typeof given.pal === "string" && /^[a-z0-9-]{0,40}$/.test(given.pal)) values.pal = given.pal;
+  if (effect.colours.palette && typeof given.pal === "string") {
+    // a list of colours, as the effects draw it, or a palette's name (ticket 13 decides what names stand for)
+    const pal = paletteValue(given.pal) ?? (/^[a-z0-9-]{0,40}$/.test(given.pal) ? given.pal : null);
+    if (pal !== null) values.pal = pal;
+  }
   return values;
 }
 

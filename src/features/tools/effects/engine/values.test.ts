@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { defaultValues } from "../design";
+import { WORK_PRESETS } from "../presets";
 import { effectById } from "../table";
-import { settleValues } from "./values";
+import { settleLayer, settleValues } from "./values";
 
 const dither = effectById("dither")!;
 const halftone = effectById("halftone")!;
@@ -35,5 +36,22 @@ describe("a layer's values as the engine draws them", () => {
     expect(settleValues(halftone, { ink: "#FF0000", paper: "red" })).toMatchObject({ ink: "#ff0000", paper: "#efebe2" });
     expect(settleValues(halftone, { colour: "image" }).colour).toBe("image");
     expect(settleValues(halftone, { colour: "rainbow" }).colour).toBe("ink");
+  });
+
+  it("keeps a palette as up to eight colours in lower case, or as a palette's name", () => {
+    const duotone = effectById("duotone")!;
+    expect(settleValues(duotone, { pal: "#F2115E,#7e2178" }).pal).toBe("#f2115e,#7e2178");
+    expect(settleValues(duotone, { pal: Array(10).fill("#123456").join(",") }).pal).toBe(Array(8).fill("#123456").join(","));
+    expect(settleValues(duotone, { pal: "sunset-3" }).pal).toBe("sunset-3");
+    for (const bad of ["#12345", "#123456,", "#123456;#654321", "Sunset 3"]) expect(settleValues(duotone, { pal: bad }).pal, bad).toBeUndefined();
+  });
+
+  it("draws every preset's palette", () => {
+    const withPalette = WORK_PRESETS.filter((preset) => typeof preset.values.pal === "string");
+    expect(withPalette.length).toBeGreaterThan(0);
+    for (const preset of withPalette) {
+      const effect = effectById(preset.effect)!, colours = String(preset.values.pal).split(",").length;
+      expect(settleLayer(effect, { values: preset.values, tone: effect.tone }).colours.palette, preset.post).toHaveLength(Math.min(8, colours));
+    }
   });
 });

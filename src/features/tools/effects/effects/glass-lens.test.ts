@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { allSettings } from "../design";
 import { bytesOf, type Harness, openHarness } from "../engine/testing/browser";
@@ -56,9 +57,9 @@ const CASES: Case[] = [
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
 let harness: Harness;
 
-async function draw(c: Case, draft = false, scale = 1): Promise<Rgba> {
+async function draw(c: Case, draft = false, scale = 1, page: Page = harness.page): Promise<Rgba> {
   const width = W * scale, height = H * scale;
-  const b64 = await harness.page.evaluate((args) => window.H.effect(args), { id: c.id, values: c.values, tone: c.tone, width, height, draft });
+  const b64 = await page.evaluate((args) => window.H.effect(args), { id: c.id, values: c.values, tone: c.tone, width, height, draft });
   return { width: draft ? width / 2 : width, height: draft ? height / 2 : height, data: bytesOf(b64) };
 }
 
@@ -101,7 +102,6 @@ describe("the Glass and lens effects", () => {
     expect(await farthestRed({ copy: 0.8 })).toBeGreaterThan(0.45);
   });
 
-  // Stained glass has only the Full window: no window choice in its settings, and an Arch asked for draws the full window
   // Foggy window's Place decides where the wipe goes: Auto puts it on the subject wherever Across and Down sit (his put
   // it there only while both sat at their defaults, so dragging one through its default snapped the wipe to the subject)
   it("Foggy window places its wipe by Place, not by where Across and Down sit", async () => {
@@ -112,6 +112,48 @@ describe("the Glass and lens effects", () => {
     expect(difference(pointMoved, point).mean).toBeGreaterThan(1);
   });
 
+  // A device that can't draw into floats takes the 8-bit path (Inspora Tools spec, Robustness), and each effect draws
+  // much the same there: Stained glass keeps its glass in bytes (0.7 off), and Water takes its ripples' slopes before
+  // they are kept in bytes (4.3 off when it took them from domes kept in bytes)
+  describe("on a device that can't draw into floats", () => {
+    let context: BrowserContext, bytesPage: Page;
+    beforeAll(async () => {
+      context = await harness.page.context().browser()!.newContext();
+      bytesPage = await context.newPage();
+      await bytesPage.addInitScript(() => {
+        const get = WebGL2RenderingContext.prototype.getExtension as (this: WebGL2RenderingContext, name: string) => unknown;
+        WebGL2RenderingContext.prototype.getExtension = function (this: WebGL2RenderingContext, name: string) {
+          return /^EXT_color_buffer_(half_)?float$/.test(name) ? null : get.call(this, name);
+        } as WebGL2RenderingContext["getExtension"];
+      });
+      await bytesPage.goto(`${harness.url}/`);
+      await bytesPage.waitForFunction(() => "H" in window);
+    }, 120_000);
+    afterAll(() => context?.close());
+
+    it.each([
+      ["stained", {}],
+      ["stained", { colours: 6 }],
+      ["reeded", {}],
+      ["reeded", { glass: "blinds" }],
+      ["fogpane", {}],
+      ["lens", { back: "blur", frost: 0.5 }],
+      ["dome", {}],
+      ["prism", {}],
+      ["shatter", {}],
+      ["water", {}],
+      ["water", { scale: 0.1, depth: 0.8, bend: 1, amount: 0.8, seed: 31 }],
+      ["distort", {}],
+      ["kaleido", {}],
+      ["focus", {}],
+      ["motion", {}],
+    ] as const)("%s (%j) draws much the same", async (id, values) => {
+      const floats = await draw({ name: id, id, values }, false, 2), bytes = await draw({ name: id, id, values }, false, 2, bytesPage);
+      expect(difference(bytes, floats).mean).toBeLessThan(1);
+    });
+  });
+
+  // Stained glass has only the Full window: no window choice in its settings, and an Arch asked for draws the full window
   it("Stained glass has no Arch window", async () => {
     const settings = allSettings(EFFECTS.find((e) => e.id === "stained")!);
     expect(settings.map((s) => s.key)).not.toContain("frame");

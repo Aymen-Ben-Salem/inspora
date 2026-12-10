@@ -1,5 +1,5 @@
-import { type Effect, num } from "../engine/effect";
-import { blur3, toned } from "../engine/grid";
+import { type Effect, num, type Size } from "../engine/effect";
+import { blur, blur3, toned } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { fieldOf, readGrid } from "../engine/helpers/read";
 
@@ -53,17 +53,31 @@ vec3 shade(vec2 at) {
 }
 ${averagedMain("shade")}`;
 
+/**
+ * The grid the engraving reads: the picture at up to 700 rows, in the frame's shape, its light smoothed by `boxes` box
+ * blurs of a cell (three, his) and its broad form blurred over 4% of the rows. A draft's grid is no finer than its own
+ * pixels, the light's smoothing matched by fewer boxes (one box of a cell spreads 2/3 of a cell squared), so a drag of
+ * the tone works out about a third of the cells on a big picture. A full render keeps his grid.
+ */
+export function engravingGrid(full: Size, size: Size): { cols: number; rows: number; boxes: number; formRadius: number } {
+  const top = Math.min(full.height, 700), scale = Math.min(1, size.height / top);
+  const rows = Math.max(4, Math.round(top * scale)), cols = Math.max(4, Math.round((full.width * rows) / full.height));
+  return { cols, rows, boxes: Math.max(1, Math.min(3, Math.round(3 * scale * scale))), formRadius: Math.max(2, Math.round(rows * 0.04)) };
+}
+
 const fields = new WeakMap<Uint8Array, Map<string, { light: Float32Array; form: Float32Array }>>();
 
-/** The light (lightly smoothed) and its broad form (a wide blur) on a grid, worked out once per grid and tone. */
-function lightAndForm(grid: Uint8Array, cols: number, rows: number, contrast: number, light: number) {
+/** The light (lightly smoothed) and its broad form (a wide blur) on a grid, worked out once per grid, tone and smoothing. */
+function lightAndForm(grid: Uint8Array, cols: number, rows: number, contrast: number, light: number, boxes: number, formRadius: number) {
   let byTone = fields.get(grid);
   if (!byTone) fields.set(grid, (byTone = new Map()));
-  const key = `${contrast}|${light}`;
+  const key = `${contrast}|${light}|${boxes}|${formRadius}`;
   let found = byTone.get(key);
   if (!found) {
-    const L = blur3(toned(fieldOf(grid, cols, rows), contrast, light), cols, rows, 1);
-    found = { light: L, form: blur3(L, cols, rows, Math.max(2, Math.round(rows * 0.04))) };
+    let L = toned(fieldOf(grid, cols, rows), contrast, light);
+    if (boxes === 3) L = blur3(L, cols, rows, 1);
+    else for (let b = 0; b < boxes; b++) L = blur(L, cols, rows, 1);
+    found = { light: L, form: blur3(L, cols, rows, formRadius) };
     if (byTone.size >= 4) byTone.delete(byTone.keys().next().value!);
     byTone.set(key, found);
   }
@@ -74,8 +88,8 @@ const banknote: Effect = {
   shaders: [BANKNOTE],
   render(gpu, input) {
     const { width: W, height: H } = input.full, { values, colours, tone } = input;
-    const rows = Math.min(H, 700), cols = Math.max(4, Math.round((W * rows) / H));
-    const grid = readGrid(gpu, input.source, cols, rows), { light, form } = lightAndForm(grid, cols, rows, tone.contrast, tone.light);
+    const { cols, rows, boxes, formRadius } = engravingGrid(input.full, input.size);
+    const grid = readGrid(gpu, input.source, cols, rows), { light, form } = lightAndForm(grid, cols, rows, tone.contrast, tone.light, boxes, formRadius);
     const lightTex = gpu.upload(cols, rows, "r32f", light), formTex = gpu.upload(cols, rows, "r32f", form), gridTex = gpu.upload(cols, rows, "rgba8", grid);
     const a = (num(values, "angle") * Math.PI) / 180, out = gpu.target(input.size.width, input.size.height);
     gpu.draw(BANKNOTE, out, {

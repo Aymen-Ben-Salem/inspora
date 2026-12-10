@@ -99,6 +99,7 @@ describe("the Print effects", () => {
     ["newsprint", { detail: 40 }, 2],
     ["duotone", { edge: "brushed" }, 2],
     ["banknote", { detail: 60 }, 2],
+    ["banknote", { detail: 120 }, 8], // big enough that a draft lays its grid out at its own pixels (engravingGrid)
     ["gooey", { detail: 30 }, 2],
     ["letterpress", { detail: 50 }, 2],
     ["screenprint", { detail: 60, shift: 1 }, 2],

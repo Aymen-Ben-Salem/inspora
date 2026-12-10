@@ -20,7 +20,9 @@ import { ghash } from "../engine/random";
 // Ported from his `drawStained` at its final version (the Nov 29 fix, effects.js at dd71277), with only its Full
 // window: the Arch window, its room, its floor and its fixed light are not ported. His light sat at the upper right
 // as in the post it came from; ours is our own, from above. Fixed from his: the bloom's blocks cut by the frame's
-// right and bottom edges average the pixels they hold, where his divided by a whole block's, dimming the glow there.
+// right and bottom edges average the pixels they hold, where his divided by a whole block's, dimming the glow there;
+// and Colours' few colours are picked from about 4,000 of the grid's cells, where his searched every cell at every
+// step of a drag.
 
 /** The lead's colour, near-black (his default for the room's colour, which the Full window gives the lead). */
 const LEAD = [10, 9, 7].map((v) => LINEAR[v]);
@@ -192,6 +194,17 @@ function levelled(grid: Uint8Array, tone: EffectInput["tone"]): Float32Array {
   return T;
 }
 
+/** At most this many of the grid's cells pick its few colours: a drag of Colours picks them anew at every step, and
+ * picking them from all of a wide picture's 49,000 cells took 18–72 ms a step, holding drafts to 12 a second. */
+const PICKED_FROM = 4096;
+
+/** The grid's few colours, picked from cells spread evenly over it, then each cell's nearest of them. */
+function fewColours(T: Float32Array, k: number): Quantised {
+  const n = T.length / 3, step = Math.ceil(n / PICKED_FROM), some = new Float32Array(Math.ceil(n / step) * 3);
+  for (let i = 0, m = 0; i < n; i += step, m += 3) some.set(T.subarray(i * 3, i * 3 + 3), m);
+  return quantise(T, k, [], quantise(some, k).cols);
+}
+
 const glazes = new WeakMap<Uint8Array, Map<string, { T: Float32Array; Q: Quantised | null }>>();
 
 /** How many tones and counts a grid keeps worked out: each holds up to a megabyte, and a drag of Contrast makes one a step. */
@@ -207,7 +220,7 @@ function glazeOf(grid: Uint8Array, tone: EffectInput["tone"], colours: number): 
     byKey.set(key, hit);
     return hit;
   }
-  const T = levelled(grid, tone), glaze = { T, Q: k ? quantise(T, k) : null };
+  const T = levelled(grid, tone), glaze = { T, Q: k ? fewColours(T, k) : null };
   byKey.set(key, glaze);
   if (byKey.size > GLAZES_KEPT) byKey.delete(byKey.keys().next().value as string);
   return glaze;
@@ -253,7 +266,11 @@ function render(gpu: Gpu, input: EffectInput): Surface {
     }
   }
   const gridData = new Float32Array(cols * rows * 4);
-  for (let k = 0; k < cols * rows; k++) gridData.set(Q ? [...Q.cols[Q.lab[k]], 255] : [T[k * 3], T[k * 3 + 1], T[k * 3 + 2], 255], k * 4);
+  for (let k = 0; k < cols * rows; k++) {
+    const c = Q ? Q.cols[Q.lab[k]] : null;
+    for (let j = 0; j < 3; j++) gridData[k * 4 + j] = c ? c[j] : T[k * 3 + j];
+    gridData[k * 4 + 3] = 255;
+  }
   const lead = num(values, "lead"), bars = num(values, "bars"), L = num(values, "light"), fs = W / input.size.width;
   const piecesTex = gpu.upload(nx, ny, "rgba32f", pieces), gridTex = gpu.upload(cols, rows, "rgba32f", gridData), maskTex = gpu.upload(S.cols, S.rows, "r32f", mask);
   // the glass's light stays within 0..1, so half floats hold it to well under a byte; 32-bit ones took 865 MB at

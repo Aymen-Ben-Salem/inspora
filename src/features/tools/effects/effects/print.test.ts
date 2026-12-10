@@ -55,6 +55,10 @@ const CASES: Case[] = [
   { name: "stamp", id: "stamp", scale: 2 },
   { name: "stamp-name-tilted-full-mark", id: "stamp", values: { value: "name", tilt: 8, margin: 1, perf: 1, post: 1, ink: "#141414" }, scale: 2 },
   { name: "stamp-bare-unmarked-inverted", id: "stamp", values: { value: "none", tilt: 0, margin: 0, perf: 0, post: 0, paper: "#2a2a2e" }, tone: { invert: true }, scale: 2 },
+  { name: "barrier", id: "barrier", values: { lines: 20 }, scale: 2 },
+  { name: "barrier-turn-wood-tilted", id: "barrier", values: { lines: 16, frames: 3, motion: "turn", step: 1, tilt: 3, edge: "wood" }, scale: 2 },
+  { name: "barrier-point-shift-bare-inverted", id: "barrier", values: { lines: 24, frames: 6, motion: "shift", aim: "point", cover: 0.3, edge: "none", ink: "#f0e6d0", ink2: "#3a0d16", paper: "#1c1a22" }, tone: { invert: true }, scale: 2 },
+  { name: "barrier-rise-all-covered", id: "barrier", values: { lines: 30, frames: 2, motion: "rise", aim: "point", cover: 1 }, scale: 2 },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -105,6 +109,10 @@ describe("the Print effects", () => {
     ["receipt", { kind: "matrix", detail: 300 }, 3],
     ["stamp", {}, 2],
     ["stamp", { value: "name", tilt: 8, post: 1 }, 2],
+    ["barrier", { lines: 20 }, 2],
+    ["barrier", { lines: 16, motion: "turn", edge: "wood", tilt: 3 }, 2],
+    ["barrier", { lines: 48 }, 8], // big enough that a draft lays its grid out at its own pixels (gridOf)
+    ["barrier", { lines: 40, motion: "turn", edge: "wood" }, 8],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

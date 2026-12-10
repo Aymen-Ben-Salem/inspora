@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Container that builds Inspora MCP visual packs; shares prepare-visuals.mjs with the CLI.",
   "dependencies": {
-    "sharp": "0.34.5",
-    "zod": "4.4.3"
+    "sharp": "0.35.6",
+    "zod": "4.6.7"
   }
 }

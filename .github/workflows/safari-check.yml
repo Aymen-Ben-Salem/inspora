@@ -42,7 +42,7 @@ jobs:
             src/features/tools/effects
       - name: Build the page
         run: |
-          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/esbuild" esbuild@0.28.1
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/esbuild" esbuild@0.28.2
           node scripts/safari-check/build.mjs "$RUNNER_TEMP/esbuild/node_modules/esbuild" "$RUNNER_TEMP/site"
       - name: Run the check
         run: node scripts/safari-check/run.mjs "$RUNNER_TEMP/site" "$RUNNER_TEMP/out" ${{ matrix.targets }}

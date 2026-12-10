@@ -20,10 +20,22 @@ const nextConfig: NextConfig = {
   // Keep local fixture artifacts separate; hosted Preview uses Vercel's standard output.
   ...(process.env.RELEASE_REHEARSAL_TARGET === "pro-fixture" && process.env.VERCEL !== "1" ? { distDir: ".scratch/inspora-pro-verification-20261117/next" } : {}),
   cacheComponents: true,
+  // Next 16.5 asks for an explicit choice. false keeps the prefetching we had on 16.2 (unset means the same);
+  // turning Partial Prefetching on is a behaviour change of its own, not part of a version upgrade.
+  partialPrefetching: false,
   // Sharp 0.35 loads native addons and libvips from separate optional packages.
   // Keep both in server bundles even when the tracer misses their runtime paths.
   outputFileTracingIncludes: {
     "/*": ["./node_modules/sharp/**/*", "./node_modules/@img/sharp-*/**/*"],
+  },
+  turbopack: {
+    ignoreIssue: [
+      // @ffmpeg/ffmpeg 0.12.15 has `new Worker(new URL(classWorkerURL, import.meta.url))` for a caller-supplied
+      // worker. Since Next 16.5 Turbopack fails the build on that unresolvable request. We never pass
+      // classWorkerURL (src/features/admin/gif-conversion.ts), so only the static ./worker.js branch runs, and it
+      // still resolves and bundles.
+      { path: "**/node_modules/@ffmpeg/ffmpeg/dist/esm/classes.js", title: /^Module not found/ },
+    ],
   },
   experimental: {
     // Reuse completed pages on repeat link navigation within this browser tab.

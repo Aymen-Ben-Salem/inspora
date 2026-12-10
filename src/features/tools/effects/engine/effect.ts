@@ -28,7 +28,8 @@ export type EffectInput = {
   /**
    * The full render's size. Lay everything out at this size (grids, line widths, noise scales), then draw at `size`:
    * a draft is then the full render made smaller, not a different picture. A grid finer than a draft's own pixels may
-   * be laid out at those pixels instead, as Paint's is, if the draft still passes the made-smaller test
+   * be laid out at those pixels instead, as Paint's is, and a smooth field such as a glow may be laid out as much
+   * coarser as the draft is smaller, as Stained glass's bloom is, if the draft still passes the made-smaller test
    * (effects/effects.test.ts).
    */
   readonly full: Size;

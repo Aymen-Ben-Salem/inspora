@@ -109,6 +109,7 @@ export function equalise(N: Float32Array): Float32Array {
 
 /** Slow random variation, 0..1, evenly spread: white noise from `random`, blurred (three boxes of radius r) and ranked. Ink mottle, hand wobble. */
 export function softNoise(cols: number, rows: number, r: number, random: () => number): Float32Array {
-  const white = Float32Array.from({ length: cols * rows }, random);
+  const white = new Float32Array(cols * rows); // filled in a loop: Float32Array.from with a map is ten times slower
+  for (let i = 0; i < white.length; i++) white[i] = random();
   return equalise(blur3(white, cols, rows, Math.max(1, r)));
 }

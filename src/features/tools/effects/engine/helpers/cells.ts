@@ -47,14 +47,23 @@ export function dither(cov: ArrayLike<number>, method: string, cols: number, row
     for (let y = 0, k = 0; y < rows; y++) for (let x = 0; x < cols; x++, k++) q[k] = Math.max(0, Math.min(top, Math.floor(cov[k] * top + th(x, y))));
     return q;
   }
-  const e = Float32Array.from(cov), K = DIFFUSE[method] ?? DIFFUSE.floyd;
+  const e = Float32Array.from(cov), K = DIFFUSE[method] ?? DIFFUSE.floyd, m = K.length;
+  // the kernel in flat arrays: a cell's few neighbours are visited for every cell, and unpacking [dx, dy, w] each time
+  // cost more than the diffusion (twice as slow on a thermal roll's 100k dots)
+  const kx = new Int32Array(m), ky = new Int32Array(m), at = new Int32Array(m), kw = new Float64Array(m);
+  K.forEach(([dx, dy, w], t) => {
+    kx[t] = dx;
+    ky[t] = dy;
+    at[t] = dy * cols + dx;
+    kw[t] = w;
+  });
   for (let y = 0, k = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++, k++) {
       const v = Math.min(top, Math.max(0, Math.round(e[k] * top))), err = e[k] - v / top;
       q[k] = v;
-      for (const [dx, dy, w] of K) {
-        const xx = x + dx;
-        if (xx >= 0 && xx < cols && y + dy < rows) e[k + dy * cols + dx] += err * w;
+      for (let t = 0; t < m; t++) {
+        const xx = x + kx[t];
+        if (xx >= 0 && xx < cols && y + ky[t] < rows) e[k + at[t]] += err * kw[t];
       }
     }
   }

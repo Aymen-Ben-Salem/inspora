@@ -2,6 +2,7 @@ import { type Effect, type EffectInput, choice, num } from "../engine/effect";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { blur, smooth } from "../engine/grid";
 import { readGrid } from "../engine/helpers/read";
+import { subjectGrid } from "../engine/helpers/subject";
 import { softened } from "../engine/helpers/soft";
 import { TONED_SHADERS, tonedPicture } from "../engine/helpers/toned";
 import { mulberry32, valueNoise as N } from "../engine/random";
@@ -12,17 +13,23 @@ import { mulberry32, valueNoise as N } from "../engine/random";
 // ragged edge where the glass mists back, a thin brighter rim of pushed-aside condensation just outside, and faint
 // smears inside. Drips run down from the wipe's lower edge and from higher up, each ending in a heavy drop; then drops
 // lie everywhere, sizes skewed small and fewer inside the wipe, each a small lens showing the sharp picture upside
-// down. While Across and Down stay at their defaults, the wipe finds the picture's subject and, with Wipe size at
-// its default too, sizes itself to it.
+// down. Place › Auto puts the wipe on the picture's subject, sized to it at Wipe size's default and larger or smaller
+// with it; Place › Point puts it at Across and Down.
 //
 // Ported from his `drawFogPane` at its final version (the Nov 29 fix, effects.js at dd71277). The wipe, the drips
 // and the drops are laid out here as he lays them out, from the same random stream (where a drop may fall depends on
-// the wipe, so the wipe's edge is worked out here too); the GPU draws the mist and then the drops.
+// the wipe, so the wipe's edge is worked out here too); the GPU draws the mist and then the drops. Fixed from his:
+//  - his wipe found the subject only while Across and Down sat at their defaults, so dragging either through its
+//    default snapped the wipe to the subject; Place chooses, as on Lens, Shatter and Kaleidoscope.
+//  - his subject estimate read 16 points of the stage, so the wipe moved with the size drawn (an export could place it
+//    elsewhere than the stage); ours reads the shared subject grid, every pixel of a cell averaged.
 
 const MAX_SEGS = 3;
 const MAX_DRIPS = 20;
 const DROPS_WIDE = 128;
 const LIST_WIDE = 1024;
+/** Wipe size's default, at which Place › Auto fits the wipe to the subject. */
+const FIT_AT = 0.3;
 
 const MIST = `
 uniform sampler2D u_pic;
@@ -150,7 +157,7 @@ type Box = { x: number; y: number; w: number; h: number };
 const subjects = new WeakMap<Uint8Array, Map<string, Box>>();
 
 /**
- * Where the wipe goes when Across and Down are left alone, in full pixels: the weighted middle and a robust box (10th
+ * Where Place › Auto puts the wipe, in full pixels: the weighted middle and a robust box (10th
  * to 90th percentile) of where the frame differs from its edge ring (a Coons patch of its four sides, so a plain ground
  * or a vignette counts as ground) and where it is sharp, lit parts a little preferred, with a mild pull to the middle.
  */
@@ -259,11 +266,12 @@ function render(gpu: Gpu, input: EffectInput): Surface {
   const fog = num(values, "fog"), cx = num(values, "cx"), cy = num(values, "cy"), size = num(values, "size"), wipeKind = choice(values, "wipe");
   // ---- the wipe
   let sub: Box | null = null;
-  if (cx === 0.5 && cy === 0.42) {
-    const rows = 54, cols = Math.max(8, Math.round((rows * W) / H));
+  if (choice(values, "aim") !== "point") {
+    const { cols, rows } = subjectGrid(input.full);
     sub = wipeSubject(readGrid(gpu, input.source, cols, rows), cols, rows, input);
   }
-  const sz = sub && size === 0.3 ? Math.max(0.2, Math.min(0.45, Math.max((sub.h / H) * 1.15, sub.w / H / 1.75))) : size;
+  const fit = sub ? Math.max(0.2, Math.min(0.45, Math.max((sub.h / H) * 1.15, sub.w / H / 1.75))) : 0;
+  const sz = sub ? Math.max(0.1, Math.min(0.6, (fit * size) / FIT_AT)) : size;
   const wx = sub ? sub.x : cx * W, wy = sub ? sub.y : cy * H, segs: Seg[] = [];
   const seg = (mx: number, my: number, hl: number, a: number, half: number, wander: number) =>
     segs.push({ x0: mx - hl * Math.cos(a), y0: my - hl * Math.sin(a), x1: mx + hl * Math.cos(a), y1: my + hl * Math.sin(a), half, p1: r() * 50, p2: r() * 50, wander });

@@ -42,7 +42,7 @@ const CASES: Case[] = [
   { name: "lens-ring-blur", id: "lens", values: { shape: "ring", size: 0.8, back: "blur", rim: 1, refract: 1 } },
   { name: "lens-bubbles", id: "lens", values: { shape: "bubbles", seed: 12, size: 0.6 }, tone: { contrast: 1.2 } },
   { name: "fogpane", id: "fogpane" },
-  { name: "fogpane-stroke-placed", id: "fogpane", values: { wipe: "stroke", cx: 0.3, cy: 0.6, size: 0.5, fog: 1, drops: 1, drips: 1, seed: 40 } },
+  { name: "fogpane-stroke-placed", id: "fogpane", values: { wipe: "stroke", aim: "point", cx: 0.3, cy: 0.6, size: 0.5, fog: 1, drops: 1, drips: 1, seed: 40 } },
   { name: "fogpane-no-wipe", id: "fogpane", values: { wipe: "none", fog: 0.2, drops: 0.2, drips: 0 }, tone: { invert: true } },
   { name: "blinds", id: "reeded", values: { glass: "blinds", ribs: 26, depth: 0.3, frost: 0.2, split: 0.15, highlight: 0.3 } }, // the kind's own defaults
   { name: "blinds-deep-split", id: "reeded", values: { glass: "blinds", ribs: 18, angle: 120, depth: 0.9, frost: 0.6, split: 1, highlight: 1 }, tone: { contrast: 1.3 } },
@@ -102,6 +102,16 @@ describe("the Glass and lens effects", () => {
   });
 
   // Stained glass has only the Full window: no window choice in its settings, and an Arch asked for draws the full window
+  // Foggy window's Place decides where the wipe goes: Auto puts it on the subject wherever Across and Down sit (his put
+  // it there only while both sat at their defaults, so dragging one through its default snapped the wipe to the subject)
+  it("Foggy window places its wipe by Place, not by where Across and Down sit", async () => {
+    const auto = await draw({ name: "fogpane", id: "fogpane" }), moved = await draw({ name: "fogpane", id: "fogpane", values: { cx: 0.2, cy: 0.8 } });
+    expect(difference(moved, auto).mean).toBe(0);
+    const point = await draw({ name: "fogpane", id: "fogpane", values: { aim: "point" } }), pointMoved = await draw({ name: "fogpane", id: "fogpane", values: { aim: "point", cx: 0.2, cy: 0.8 } });
+    expect(difference(point, auto).mean).toBeGreaterThan(1);
+    expect(difference(pointMoved, point).mean).toBeGreaterThan(1);
+  });
+
   it("Stained glass has no Arch window", async () => {
     const settings = allSettings(EFFECTS.find((e) => e.id === "stained")!);
     expect(settings.map((s) => s.key)).not.toContain("frame");

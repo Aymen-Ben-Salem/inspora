@@ -59,8 +59,8 @@ float voronoi(vec2 p, vec3 v, int salt, out ivec2 near, out ivec2 across) {
     vec2 s = site(k, v, salt), d = s - p;
     if (dot(d, d) < best) { best = dot(d, d); near = k; }
   }
-  // the nearest site and its distance worked out again, not kept from the loop: Chrome's Direct3D 11 compiler can
-  // mangle a value set conditionally in a loop (see glass.ts)
+  // each loop keeps only which cell won, and its distance is worked out again after: Chrome's Direct3D 11 compiler
+  // can mangle a value set conditionally in a loop (see glass.ts)
   vec2 ns = site(near, v, salt), dn = ns - p;
   best = dot(dn, dn);
   float e = 1e18;
@@ -72,7 +72,8 @@ float voronoi(vec2 p, vec3 v, int salt, out ivec2 near, out ivec2 across) {
     float w = (dot(d, d) - best) / (2.0 * length(s - ns));
     if (w < e) { e = w; across = k; }
   }
-  return e;
+  vec2 sa = site(across, v, salt), da = sa - p;
+  return (dot(da, da) - best) / (2.0 * length(sa - ns));
 }
 float maskAt(vec2 p) { return u_conf > 0.0 ? bilin(u_mask, p * u_maskScale).r : 0.0; }
 // how far p lies from the subject's outline, in pixels (far off it: 1e9)

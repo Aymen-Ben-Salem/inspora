@@ -25,7 +25,7 @@ const TAU = Math.PI * 2;
  * their points a texel each (u_points), and u_layer their cells across, weight, wave swing and strand width. The
  * slopes are smoothed after, which gives what smoothing the domes and taking their slope would, and they are taken
  * here in full precision, so a device that can't draw into floats loses little: there u_code scales the light into
- * 0..1 and centres the slopes on a half (floats: 1, 0, 1).
+ * 0..1 and centres the slopes on a half (with float targets it is 1, 0, 1, which keeps them as they are).
  */
 const NET = `
 uniform sampler2D u_points1;
@@ -100,9 +100,9 @@ function kth(v: Float32Array, k: number): number {
 
 /**
  * The tile for a seed: per texel the net's light and the ripples' slope (x, y), four floats a texel. The cells, the
- * strands, their slopes and the smoothing are GPU passes; the CPU takes only the strands' 99.5th percentile and the
- * steepest slope, which scale them, from what it reads back, and lays out the tile. His worked every texel out on
- * the CPU, a tenth of a second a seed, which held a drag of the Water slider to 7 drafts a second.
+ * strands, their slopes and the smoothing are GPU passes, read back once; the CPU takes only the strands' 99.5th
+ * percentile and the steepest slope, which scale them, and lays out the tile. His worked every texel out on the CPU, a
+ * tenth of a second a seed, which held a drag of the Water slider to 7 drafts a second.
  */
 function causticTile(gpu: Gpu, seed: number): Float32Array {
   const r = mulberry32(seed * 4099 + 7), f = gpu.float, S = N + 2 * PAD;
@@ -125,16 +125,17 @@ function causticTile(gpu: Gpu, seed: number): Float32Array {
     u_layer2: [9, 0.45, 0.1, 0.045],
     u_code: code,
   });
-  const smooth = blur3(gpu, net, 10); // reaching 30 texels, within the wrapped edge
-  const C = gpu.read(net), G = gpu.read(smooth);
+  // the slopes smoothed, reaching 30 texels (within the wrapped edge), and the light kept as it is
+  const smooth = blur3(gpu, net, [0, 10, 10, 0]);
+  const back = gpu.read(smooth);
   gpu.release(l1.points, l2.points, net, smooth);
   const light = new Float32Array(N * N), slope = new Float32Array(N * N * 2);
   let most = 0;
   for (let y = 0, k = 0; y < N; y++) {
     for (let x = 0; x < N; x++, k++) {
       const i = ((y + PAD) * S + x + PAD) * 4;
-      light[k] = (C[i] * unit) / code[0];
-      for (let j = 0; j < 2; j++) most = Math.max(most, Math.abs((slope[k * 2 + j] = (G[i + 1 + j] * unit - code[1]) / code[2])));
+      light[k] = (back[i] * unit) / code[0];
+      for (let j = 0; j < 2; j++) most = Math.max(most, Math.abs((slope[k * 2 + j] = (back[i + 1 + j] * unit - code[1]) / code[2])));
     }
   }
   // the brightest strands to 1, the floor between them dark; strands brighter in some patches than others, the
@@ -148,7 +149,8 @@ function causticTile(gpu: Gpu, seed: number): Float32Array {
   }
   for (let y = 0, k = 0; y < N; y++) {
     for (let x = 0; x < N; x++, k++) {
-      const u = x * 4, v = y * 4, patch = 0.5 + 0.25 * (across[u] * down[v] + across[u + 1] * down[v + 1]) + 0.25 * (across[u + 2] * down[v + 2] + across[u + 3] * down[v + 3]);
+      const a4 = x * 4, d4 = y * 4; // the column's parts in across, the row's in down
+      const patch = 0.5 + 0.25 * (across[a4] * down[d4] + across[a4 + 1] * down[d4 + 1]) + 0.25 * (across[a4 + 2] * down[d4 + 2] + across[a4 + 3] * down[d4 + 3]);
       tile[k * 4] = Math.min(1.25, light[k] / p) ** 1.8 * (0.35 + 0.65 * patch);
       tile[k * 4 + 1] = slope[k * 2] / (most || 1);
       tile[k * 4 + 2] = slope[k * 2 + 1] / (most || 1);

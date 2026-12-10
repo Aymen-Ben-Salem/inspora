@@ -1,9 +1,10 @@
 import { type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
+import { boxBlur } from "../engine/gpu/passes";
 import { oklabOfBytes } from "../engine/helpers/oklab";
 import { readGrid } from "../engine/helpers/read";
 import { TONED_SHADERS, tonedPicture } from "../engine/helpers/toned";
-import { blur, blur3, smooth } from "../engine/grid";
+import { blur3 } from "../engine/grid";
 import { mulberry32 } from "../engine/random";
 
 // Prism lens: the picture seen through a cut crystal. Round a sharp middle the frame splits into wedge-shaped shards,
@@ -113,28 +114,44 @@ function aimOf(grid: Uint8Array, w: number, h: number): [number, number] {
   return sw > 0 ? [sx / sw / w, sy / sw / h] : [0.5, 0.5];
 }
 
-// the toned picture's pixel at every fourth column and row of the full render, as the texture measure reads it
+// the light of the toned picture's pixel (in bytes, as it is kept) at every fourth column and row of the full render
 const POINTS = `
 uniform sampler2D u_pic;
 uniform vec2 u_full;
-void main() { o_col = vec4(textureLod(u_pic, (min(floor(gl_FragCoord.xy) * 4.0, u_full - 1.0) + 0.5) / u_full, 0.0).rgb, 1.0); }`;
+void main() {
+  vec3 c = floor(textureLod(u_pic, (min(floor(gl_FragCoord.xy) * 4.0, u_full - 1.0) + 0.5) / u_full, 0.0).rgb * 255.0 + 0.5) / 255.0;
+  o_col = vec4(dot(c, LUMA), 0.0, 0.0, 1.0);
+}`;
+
+/** How far each point's light lies from the light round it. */
+const DEVIATION = `
+uniform sampler2D u_light;
+uniform sampler2D u_mean;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  o_col = vec4(abs(texelFetch(u_light, p, 0).r - texelFetch(u_mean, p, 0).r), 0.0, 0.0, 1.0);
+}`;
+
+/** The spread of light, 0 (plain) to 1 (textured). */
+const TEXTURE = `
+uniform sampler2D u_spread;
+void main() { o_col = vec4(smooth01(0.006, 0.045, texelFetch(u_spread, ivec2(gl_FragCoord.xy), 0).r), 0.0, 0.0, 1.0); }`;
 
 /**
  * How textured the picture is round each point, 0 (plain) to 1, on a grid of 4-pixel cells of the full render: the
- * local spread of light over about 1.5% of the short side.
+ * local spread of light over about 1.5% of the short side. His worked it out on the CPU; this is the same sums in
+ * GPU passes, so nothing is read back.
  */
-function textureOf(gpu: Gpu, input: EffectInput, pic: Surface): { data: Uint8Array; w: number; h: number } {
-  const { width: W, height: H } = input.full, w = Math.ceil(W / 4), h = Math.ceil(H / 4), n = w * h;
-  const points = gpu.target(w, h);
-  gpu.draw(POINTS, points, { u_pic: pic, u_full: [W, H] });
-  const px = gpu.read(points), TL = new Float32Array(n);
-  gpu.release(points);
-  for (let k = 0; k < n; k++) TL[k] = (0.2126 * px[k * 4] + 0.7152 * px[k * 4 + 1] + 0.0722 * px[k * 4 + 2]) / 255;
-  const tr = Math.max(1, Math.round((Math.min(W, H) * 0.015) / 4)), M1 = blur(TL, w, h, tr), Q = new Float32Array(n);
-  for (let k = 0; k < n; k++) Q[k] = Math.abs(TL[k] - M1[k]);
-  const TX = blur(blur(Q, w, h, tr), w, h, tr), data = new Uint8Array(n);
-  for (let k = 0; k < n; k++) data[k] = Math.round(smooth(0.006, 0.045, TX[k]) * 255);
-  return { data, w, h };
+function textureOf(gpu: Gpu, input: EffectInput, pic: Surface): Surface {
+  const { width: W, height: H } = input.full, w = Math.ceil(W / 4), h = Math.ceil(H / 4), f = gpu.floatOne;
+  const light = gpu.target(w, h, f);
+  gpu.draw(POINTS, light, { u_pic: pic, u_full: [W, H] });
+  const tr = Math.max(1, Math.round((Math.min(W, H) * 0.015) / 4)), mean = boxBlur(gpu, light, tr, 1), deviation = gpu.target(w, h, f);
+  gpu.draw(DEVIATION, deviation, { u_light: light, u_mean: mean });
+  const spread = boxBlur(gpu, deviation, tr, 2), texture = gpu.target(w, h, "r8");
+  gpu.draw(TEXTURE, texture, { u_spread: spread });
+  gpu.release(light, mean, deviation, spread);
+  return texture;
 }
 
 function render(gpu: Gpu, input: EffectInput): Surface {
@@ -153,7 +170,7 @@ function render(gpu: Gpu, input: EffectInput): Surface {
     streak = gpu.target(input.size.width, input.size.height);
     gpu.draw(STREAK, streak, { u_pic: pic, u_full: [W, H], u_c: c, u_zl: zl });
   }
-  const tex = textureOf(gpu, input, pic), texture = gpu.upload(tex.w, tex.h, "r8", tex.data);
+  const texture = textureOf(gpu, input, pic);
   const out = gpu.target(input.size.width, input.size.height);
   gpu.draw(PRISM, out, {
     u_pic: pic,
@@ -168,12 +185,12 @@ function render(gpu: Gpu, input: EffectInput): Surface {
     u_e0: num(values, "disperse") * 0.05,
     u_bw: Math.max(1.5, m * 0.002),
     u_spread: num(values, "spread"),
-    u_grid: [tex.w, tex.h],
+    u_grid: [texture.width, texture.height],
   });
   gpu.release(pic, texture, streak === pic ? null : streak);
   return out;
 }
 
-const prism: Effect = { shaders: [...TONED_SHADERS, POINTS, STREAK, PRISM], render };
+const prism: Effect = { shaders: [...TONED_SHADERS, POINTS, DEVIATION, TEXTURE, STREAK, PRISM], render };
 
 export default prism;

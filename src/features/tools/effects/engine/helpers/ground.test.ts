@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ghash } from "../random";
-import { groundLift, groundModel, kthSmallest } from "./ground";
+import { aloneOnGround, groundModel, kthSmallest, ringGround } from "./ground";
 
 // The plain-ground model: a subject alone on a smooth light ground (a product shot) is found as its distance from
 // that ground; a busy or dark frame edge means a photo, and nothing changes.
@@ -31,16 +31,35 @@ describe("groundModel", () => {
   });
 });
 
-describe("groundLift", () => {
-  it("turns a plain ground dark and its subject light", () => {
-    const T = scene(() => 0.8), lifted = groundLift(T, COLS, ROWS);
-    expect(at(lifted, 30, 20)).toBeGreaterThan(0.9);
-    expect(at(lifted, 4, 4)).toBeLessThan(0.1);
+describe("ringGround", () => {
+  const field = (f: (x: number, y: number) => number) => Float32Array.from({ length: COLS * ROWS }, (_, i) => f(i % COLS, Math.floor(i / COLS)));
+
+  it("is a gradient across the frame itself, from a ring one cell wide", () => {
+    const B = field((x, y) => 0.5 + 0.3 * (x / (COLS - 1)) - 0.2 * (y / (ROWS - 1))), G = ringGround(B, COLS, ROWS, 1);
+    for (let i = 0; i < G.length; i++) expect(G[i]).toBeCloseTo(B[i], 5);
   });
 
-  it("gives a photo back as it was", () => {
-    const T = scene((x, y) => 0.6 + 0.5 * (ghash(x, y, 1) - 0.5));
-    expect(groundLift(T, COLS, ROWS)).toBe(T);
+  it("reads only the frame's edge ring, so a subject in the middle leaves the ground as it was", () => {
+    const ground = (x: number, y: number) => 0.75 + 0.1 * (x / COLS) - 0.05 * (y / ROWS);
+    expect(Array.from(ringGround(scene(ground), COLS, ROWS, 3))).toEqual(Array.from(ringGround(field(ground), COLS, ROWS, 3)));
+  });
+});
+
+describe("aloneOnGround", () => {
+  it("keeps the ground for one subject standing alone on it", () => {
+    const T = scene(() => 0.8);
+    expect(aloneOnGround(T, COLS, ROWS)).toEqual(groundModel(T, COLS, ROWS));
+  });
+
+  it("lets go of the ground when the subject fills the frame", () => {
+    const T = new Float32Array(COLS * ROWS).fill(0.8);
+    for (let y = 6; y < 34; y++) for (let x = 10; x < 50; x++) T[y * COLS + x] = 0.15;
+    expect(groundModel(T, COLS, ROWS).k).toBeGreaterThan(0.9);
+    expect(aloneOnGround(T, COLS, ROWS).k).toBe(0);
+  });
+
+  it("sees no ground in a photo", () => {
+    expect(aloneOnGround(scene((x, y) => 0.6 + 0.5 * (ghash(x, y, 1) - 0.5)), COLS, ROWS)).toEqual({ k: 0, distance: null });
   });
 });
 

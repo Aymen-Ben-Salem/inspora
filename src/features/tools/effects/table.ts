@@ -281,7 +281,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "stamp",
     name: "Stamp",
     category: "print",
-    unbuilt: true,
     description: "The picture as a postage stamp, with perforations and a postmark.",
     settings: [
       { type: "number", key: "margin", label: "Margin", min: 0, max: 1, step: 0.01, value: 0.4 },

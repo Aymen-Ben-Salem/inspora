@@ -6,6 +6,7 @@ import { subjectGrid } from "../engine/helpers/subject";
 import { softened } from "../engine/helpers/soft";
 import { TONED_SHADERS, tonedPicture } from "../engine/helpers/toned";
 import { mulberry32, valueNoise as N } from "../engine/random";
+import { effectById, type NumberSetting } from "../table";
 
 // Foggy window: a pane misted over and wiped clear by hand. The mist is the picture softened (Fog sets how far) and
 // lifted toward a cool haze lit by the scene round it, so a night street keeps its glow. The wipe is three
@@ -14,7 +15,7 @@ import { mulberry32, valueNoise as N } from "../engine/random";
 // smears inside. Drips run down from the wipe's lower edge and from higher up, each ending in a heavy drop; then drops
 // lie everywhere, sizes skewed small and fewer inside the wipe, each a small lens showing the sharp picture upside
 // down. Place › Auto puts the wipe on the picture's subject, sized to it at Wipe size's default and larger or smaller
-// with it; Place › Point puts it at Across and Down.
+// with it, the slider's ends still its ends; Place › Point puts it at Across and Down.
 //
 // Ported from his `drawFogPane` at its final version (the Nov 29 fix, effects.js at dd71277). The wipe, the drips
 // and the drops are laid out here as he lays them out, from the same random stream (where a drop may fall depends on
@@ -23,13 +24,24 @@ import { mulberry32, valueNoise as N } from "../engine/random";
 //    default snapped the wipe to the subject; Place chooses, as on Lens, Shatter and Kaleidoscope.
 //  - his subject estimate read 16 points of the stage, so the wipe moved with the size drawn (an export could place it
 //    elsewhere than the stage); ours reads the shared subject grid, every pixel of a cell averaged.
+//  - his wipe took the subject's size only while Wipe size sat at its default, so dragging the slider through it
+//    jumped the wipe between the subject's size and the slider's; under Auto the slider scales the subject's size.
 
 const MAX_SEGS = 3;
 const MAX_DRIPS = 20;
 const DROPS_WIDE = 128;
 const LIST_WIDE = 1024;
-/** Wipe size's default, at which Place › Auto fits the wipe to the subject. */
-const FIT_AT = 0.3;
+/** Wipe size, its range and default as its row in the effects table gives them. */
+const SIZE = effectById("fogpane")!.settings.find((s): s is NumberSetting => s.key === "size" && s.type === "number")!;
+
+/**
+ * Wipe size under Place › Auto: the subject's own size (`fit`) at the slider's default, the slider's ends at its ends,
+ * and evenly between, so every step of the slider moves the wipe.
+ */
+function autoSize(size: number, fit: number): number {
+  const { min, max, value } = SIZE;
+  return size <= value ? min + ((size - min) * (fit - min)) / (value - min) : fit + ((size - value) * (max - fit)) / (max - value);
+}
 
 const MIST = `
 uniform sampler2D u_pic;
@@ -275,7 +287,7 @@ function render(gpu: Gpu, input: EffectInput): Surface {
     sub = wipeSubject(readGrid(gpu, input.source, cols, rows), cols, rows, input);
   }
   const fit = sub ? Math.max(0.2, Math.min(0.45, Math.max((sub.h / H) * 1.15, sub.w / H / 1.75))) : 0;
-  const sz = sub ? Math.max(0.1, Math.min(0.6, (fit * size) / FIT_AT)) : size;
+  const sz = sub ? autoSize(size, fit) : size;
   const wx = sub ? sub.x : cx * W, wy = sub ? sub.y : cy * H, segs: Seg[] = [];
   const seg = (mx: number, my: number, hl: number, a: number, half: number, wander: number) =>
     segs.push({ x0: mx - hl * Math.cos(a), y0: my - hl * Math.sin(a), x1: mx + hl * Math.cos(a), y1: my + hl * Math.sin(a), half, p1: r() * 50, p2: r() * 50, wander });

@@ -121,6 +121,14 @@ describe("the Glass and lens effects", () => {
     expect(difference(after, fresh).mean).toBeLessThan(1);
   });
 
+  // Under Place › Auto, Wipe size scales the subject's own size and every step of the slider moves the wipe, its ends
+  // too (scaled and then clamped to the slider's range, the top of it did nothing on a large subject)
+  it("Foggy window's Wipe size moves the wipe at both ends of the slider under Auto", async () => {
+    const at = (size: number) => draw({ name: "fogpane", id: "fogpane", values: { size } });
+    expect(difference(await at(0.6), await at(0.56)).mean).toBeGreaterThan(0.1);
+    expect(difference(await at(0.1), await at(0.14)).mean).toBeGreaterThan(0.1);
+  });
+
   // A device that can't draw into floats takes the 8-bit path (Inspora Tools spec, Robustness), and each effect draws
   // much the same there: Stained glass keeps its glass in bytes (0.7 off), and Water takes its ripples' slopes before
   // they are kept in bytes (4.3 off when it took them from domes kept in bytes)

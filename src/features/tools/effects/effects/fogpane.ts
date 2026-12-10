@@ -154,19 +154,23 @@ type Seg = { x0: number; y0: number; x1: number; y1: number; half: number; p1: n
 type Drop = [number, number, number, number];
 type Box = { x: number; y: number; w: number; h: number };
 
+/** Where Place › Auto puts the wipe, per grid, tone and shape, in fractions of the frame. */
 const subjects = new WeakMap<Uint8Array, Map<string, Box>>();
 
 /**
  * Where Place › Auto puts the wipe, in full pixels: the weighted middle and a robust box (10th
  * to 90th percentile) of where the frame differs from its edge ring (a Coons patch of its four sides, so a plain ground
  * or a vignette counts as ground) and where it is sharp, lit parts a little preferred, with a mild pull to the middle.
+ * It is kept in fractions of the frame, so a render of the same shape at another size (an export after the stage)
+ * puts the wipe in the same place.
  */
 function wipeSubject(grid: Uint8Array, cols: number, rows: number, input: EffectInput): Box {
   const { width: W, height: H } = input.full, { contrast, light, invert } = input.tone, key = `${contrast}|${light}|${invert}|${W / H}`;
+  const inPixels = (b: Box): Box => ({ x: b.x * W, y: b.y * H, w: b.w * W, h: b.h * H });
   let byTone = subjects.get(grid);
   if (!byTone) subjects.set(grid, (byTone = new Map()));
   const hit = byTone.get(key);
-  if (hit) return hit;
+  if (hit) return inPixels(hit);
   const n = cols * rows, C = [new Float32Array(n), new Float32Array(n), new Float32Array(n)], L = new Float32Array(n);
   const tone = (v: number) => {
     const x = (v - 128) * contrast + 128 + light * 255;
@@ -233,7 +237,7 @@ function wipeSubject(grid: Uint8Array, cols: number, rows: number, input: Effect
       ys.push([y + 0.5, v]);
     }
   }
-  let box: Box = { x: W / 2, y: H * 0.45, w: W * 0.4, h: H * 0.4 };
+  let box: Box = { x: 0.5, y: 0.45, w: 0.4, h: 0.4 };
   if (sw > 0) {
     const pct = (A: [number, number][], p: number) => {
       A.sort((a, b) => a[0] - b[0]);
@@ -242,10 +246,10 @@ function wipeSubject(grid: Uint8Array, cols: number, rows: number, input: Effect
       return A[A.length - 1][0];
     };
     const bx0 = pct(xs, 0.1), bx1 = pct(xs, 0.9), by0 = pct(ys, 0.1), by1 = pct(ys, 0.9);
-    box = { x: ((mx / sw) * W) / cols, y: ((my / sw) * H) / rows, w: ((bx1 - bx0) * W) / cols, h: ((by1 - by0) * H) / rows };
+    box = { x: mx / sw / cols, y: my / sw / rows, w: (bx1 - bx0) / cols, h: (by1 - by0) / rows };
   }
   byTone.set(key, box);
-  return box;
+  return inPixels(box);
 }
 
 /** How far a pixel lies outside the strokes, as the GPU works it out (`strokes` in the shader): his `sdf`. */

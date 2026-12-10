@@ -112,6 +112,15 @@ describe("the Glass and lens effects", () => {
     expect(difference(pointMoved, point).mean).toBeGreaterThan(1);
   });
 
+  // Foggy window keeps where Auto puts the wipe in fractions of the frame, so a render of the same shape at another
+  // size (an export after the stage) puts it in the same place; kept in pixels, the second size's wipe sat at the first's
+  it("Foggy window places its wipe alike at two sizes of the same shape", async () => {
+    await draw({ name: "fogpane", id: "fogpane", tone: { light: 0.013 } }); // a tone no other case draws: its estimate made at the card's size
+    const after = await draw({ name: "fogpane", id: "fogpane", tone: { light: 0.013 } }, false, 2);
+    const fresh = await draw({ name: "fogpane", id: "fogpane", tone: { light: 0.014 } }, false, 2); // its estimate made at this size
+    expect(difference(after, fresh).mean).toBeLessThan(1);
+  });
+
   // A device that can't draw into floats takes the 8-bit path (Inspora Tools spec, Robustness), and each effect draws
   // much the same there: Stained glass keeps its glass in bytes (0.7 off), and Water takes its ripples' slopes before
   // they are kept in bytes (4.3 off when it took them from domes kept in bytes)

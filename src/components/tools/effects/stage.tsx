@@ -1,9 +1,12 @@
 "use client";
 
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type Design, type Framing, type Mask, MASK_LEVELS, SPLIT_GAP, type TextBlock, clampFraming, clampText, frameRatio, paintMask, splitParts } from "@/features/tools/effects/design";
+import { type Design, type Framing, type Mask, type Point, type Stroke, type TextBlock, CENTRED, clampText, frameRatio, splitParts } from "@/features/tools/effects/design";
+import { fitFraming, panFraming, splitSeams, spotRadius, stillTransform, zoomFraming } from "@/features/tools/effects/stage";
 import styles from "../tools.module.css";
-import { type Picture, fontStack, renderDesign } from "./render";
+import { fontStack } from "./fonts";
+import { useStageFrames } from "./stage-engine";
+import type { EnginePicture } from "./pictures";
 import fx from "./effects.module.css";
 
 /** What a press on the picture does: frame it, paint the picked layer's mask, or move its spot. */
@@ -11,42 +14,51 @@ export type StageTool = { kind: "frame" } | { kind: "paint"; layer: string; brus
 
 type Props = {
   design: Design;
-  picture: Picture | null;
+  /** The picture as the engine takes it, and its address to show as it is where the engine can't run. */
+  source: EnginePicture | null;
+  still: string | null;
   /** The picture's size, for Original. */
   pictureSize: { w: number; h: number };
   /** Draw the picture as it is (Compare). */
   plain: boolean;
-  /** A drag is running: a quicker draft. */
-  draft: boolean;
+  /** A drag is running: drafts until it rests. */
+  live: boolean;
   tool: StageTool;
   selectedText: string | null;
   onSelectText: (id: string | null) => void;
   onText: (id: string, patch: Partial<TextBlock>, live: boolean) => void;
   onEditText: (id: string) => void;
   onFraming: (framing: Framing, live: boolean) => void;
-  /** A change to a layer's mask, worked out from the mask as it is when it applies. */
-  onMask: (layer: string, change: (mask: Mask) => Mask, live: boolean) => void;
+  /** A change to a layer's mask (its spot), as part of a drag. */
+  onMask: (layer: string, mask: Partial<Mask>) => void;
+  /** A brush stroke on a layer's painted mask. */
+  onStroke: (layer: string, stroke: Stroke) => void;
   onCommit: () => void;
+  /** Takes back the drag running: a pinch while painting takes the stroke back. */
+  onCancel: () => void;
   onShape: (ratio: number) => void;
   children?: ReactNode;
 };
 
 const SNAP = 0.015;
-const MAX_SIDE = 1600;
+const ARROWS: Partial<Record<string, readonly [number, number]>> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
-/** The stage: the design drawn at the screen's sharpness, the frame animated to its shape, and what you can grab on it. */
-export function Stage({ design, picture, pictureSize, plain, draft, tool, selectedText, onSelectText, onText, onEditText, onFraming, onMask, onCommit, onShape, children }: Props) {
+/** The stage: the design drawn by the engine, the frame animated to its shape, and what you can grab on it. */
+export function Stage({ design, source, still, pictureSize, plain, live, tool, selectedText, onSelectText, onText, onEditText, onFraming, onMask, onStroke, onCommit, onCancel, onShape, children }: Props) {
   const area = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const cover = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [areaRatio, setAreaRatio] = useState(16 / 9);
   const [guides, setGuides] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
-  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
+  const [cursor, setCursor] = useState<Point | null>(null);
   const ratio = frameRatio(design.frame, pictureSize) ?? areaRatio;
-  const latest = useRef({ design, onFraming, onMask, onText, tool });
+  // the framing as this frame's shape shows it: the design keeps what another frame allows
+  const framing = fitFraming(design.framing, size, pictureSize);
+  const latest = useRef({ design, framing, pictureSize, onFraming, onMask, onStroke, onText, onCancel, tool, size });
   useLayoutEffect(() => {
-    latest.current = { design, onFraming, onMask, onText, tool };
+    latest.current = { design, framing, pictureSize, onFraming, onMask, onStroke, onText, onCancel, tool, size };
   });
 
   // The space on screen (Fill takes its shape) and the frame's size in CSS pixels.
@@ -66,51 +78,36 @@ export function Stage({ design, picture, pictureSize, plain, draft, tool, select
   }, []);
   useEffect(() => onShape(ratio), [ratio, onShape]);
 
-  // Drawn once a frame at most; while a drag runs, at half the sharpness.
-  useEffect(() => {
-    const node = canvas.current;
-    if (!node || !picture || !size.w || !size.h) return;
-    const frame = requestAnimationFrame(() => {
-      const dpr = Math.min(2, window.devicePixelRatio || 1) * (draft ? 0.5 : 1);
-      const k = Math.min(dpr, MAX_SIDE / Math.max(size.w, size.h));
-      const w = Math.max(1, Math.round(size.w * k));
-      const h = Math.max(1, Math.round(size.h * k));
-      if (node.width !== w || node.height !== h) Object.assign(node, { width: w, height: h });
-      renderDesign(node, picture, design, { plain });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [picture, design, plain, draft, size]);
+  // where this device can't run the engine, the stage shows the picture as it is, with words saying why
+  const { showing, loading, problem, unsupported, work, cancelled, cancel, drawFull } = useStageFrames(canvas, cover, {
+    source,
+    framing,
+    layers: design.layers,
+    plain,
+    live,
+    box: size,
+  });
 
   // ---------- framing, mask painting and the spot: one pointer drags, two pinch ----------
-  const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef<{ kind: "pan" | "pinch" | "paint" | "spot"; start: Framing; from: { x: number; y: number }; distance: number; moved: boolean } | null>(null);
-  const local = (event: { clientX: number; clientY: number }) => {
+  const pointers = useRef(new Map<number, Point>());
+  const gesture = useRef<{ kind: "pan" | "pinch" | "paint" | "spot"; start: Framing; from: Point; distance: number; moved: boolean } | null>(null);
+  const local = (event: { clientX: number; clientY: number }): Point => {
     const r = box.current!.getBoundingClientRect();
     return { x: (event.clientX - r.left) / r.width, y: (event.clientY - r.top) / r.height };
   };
-  const picturePixels = (framing: Framing) => {
-    const cover = Math.max(size.w / pictureSize.w, size.h / pictureSize.h) * framing.zoom;
-    return { w: pictureSize.w * cover, h: pictureSize.h * cover };
+  const aspect = () => {
+    const { w, h } = latest.current.size;
+    return w && h ? w / h : 1;
   };
-  // A stroke lays the brush along the way from the last point, so a quick one leaves no gaps.
-  const paintAt = (from: { x: number; y: number }, to: { x: number; y: number }, live: boolean) => {
+  const paintAt = (from: Point, to: Point) => {
     const t = latest.current.tool;
-    if (t.kind !== "paint") return;
-    const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / (t.brush * 0.4)));
-    const level = t.erase ? 0 : MASK_LEVELS - 1;
-    const aspect = size.w && size.h ? size.w / size.h : 1;
-    latest.current.onMask(t.layer, (mask) => {
-      let paint = mask.paint;
-      for (let i = 1; i <= steps; i++) paint = paintMask(paint, from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps, t.brush, level, undefined, aspect);
-      return { ...mask, paint };
-    }, live);
+    if (t.kind === "paint") latest.current.onStroke(t.layer, { from, to, brush: t.brush, erase: t.erase, aspect: aspect() });
   };
-  const spotAt = (point: { x: number; y: number }) => {
+  const spotAt = (point: Point) => {
     const t = latest.current.tool;
-    if (t.kind !== "spot") return;
-    const x = Math.min(1, Math.max(0, point.x));
-    const y = Math.min(1, Math.max(0, point.y));
-    latest.current.onMask(t.layer, (mask) => ({ ...mask, spot: { ...mask.spot, x, y } }), true);
+    const layer = t.kind === "spot" ? latest.current.design.layers.find((l) => l.id === t.layer) : undefined;
+    if (!layer) return;
+    latest.current.onMask(layer.id, { spot: { ...layer.mask.spot, x: Math.min(1, Math.max(0, point.x)), y: Math.min(1, Math.max(0, point.y)) } });
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -119,19 +116,22 @@ export function Stage({ design, picture, pictureSize, plain, draft, tool, select
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const t = latest.current.tool;
     if (pointers.current.size === 2) {
+      // a second finger pinches the picture; one that comes down while painting takes the stroke back
+      if (gesture.current?.kind === "paint") latest.current.onCancel();
       const [a, b] = [...pointers.current.values()];
-      gesture.current = { kind: "pinch", start: latest.current.design.framing, from: { x: 0, y: 0 }, distance: Math.hypot(a.x - b.x, a.y - b.y), moved: false };
+      gesture.current = { kind: "pinch", start: latest.current.framing, from: { x: 0, y: 0 }, distance: Math.hypot(a.x - b.x, a.y - b.y), moved: false };
       return;
     }
+    if (pointers.current.size > 2) return;
     onSelectText(null);
     const point = local(event);
     if (t.kind === "paint") {
-      gesture.current = { kind: "paint", start: latest.current.design.framing, from: point, distance: 0, moved: true };
-      paintAt(point, point, true);
+      gesture.current = { kind: "paint", start: latest.current.framing, from: point, distance: 0, moved: true };
+      paintAt(point, point);
     } else if (t.kind === "spot") {
-      gesture.current = { kind: "spot", start: latest.current.design.framing, from: point, distance: 0, moved: true };
+      gesture.current = { kind: "spot", start: latest.current.framing, from: point, distance: 0, moved: true };
       spotAt(point);
-    } else gesture.current = { kind: "pan", start: latest.current.design.framing, from: { x: event.clientX, y: event.clientY }, distance: 0, moved: false };
+    } else gesture.current = { kind: "pan", start: latest.current.framing, from: { x: event.clientX, y: event.clientY }, distance: 0, moved: false };
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (latest.current.tool.kind === "paint" && event.pointerType !== "touch") setCursor(local(event));
@@ -141,22 +141,19 @@ export function Stage({ design, picture, pictureSize, plain, draft, tool, select
     if (!g) return;
     if (g.kind === "pinch" && pointers.current.size >= 2) {
       const [a, b] = [...pointers.current.values()];
-      const zoom = g.start.zoom * (Math.hypot(a.x - b.x, a.y - b.y) / (g.distance || 1));
       g.moved = true;
-      latest.current.onFraming(clampFraming({ ...g.start, zoom }), true);
+      latest.current.onFraming(zoomFraming(g.start, Math.hypot(a.x - b.x, a.y - b.y) / (g.distance || 1), latest.current.size, latest.current.pictureSize), true);
     } else if (g.kind === "pan") {
       const dx = event.clientX - g.from.x;
       const dy = event.clientY - g.from.y;
       if (!g.moved && Math.hypot(dx, dy) < 3) return;
       g.moved = true;
-      const px = picturePixels(g.start);
-      latest.current.onFraming(clampFraming({ ...g.start, x: g.start.x - dx / px.w, y: g.start.y - dy / px.h }), true);
+      latest.current.onFraming(panFraming(g.start, dx, dy, latest.current.size, pictureSize), true);
     } else if (g.kind === "paint") {
       const point = local(event);
-      paintAt(g.from, point, true);
+      paintAt(g.from, point);
       g.from = point;
-    }
-    else if (g.kind === "spot") spotAt(local(event));
+    } else if (g.kind === "spot") spotAt(local(event));
   };
   const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
     pointers.current.delete(event.pointerId);
@@ -171,8 +168,7 @@ export function Stage({ design, picture, pictureSize, plain, draft, tool, select
     let timer: ReturnType<typeof setTimeout> | undefined;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
-      const framing = latest.current.design.framing;
-      latest.current.onFraming(clampFraming({ ...framing, zoom: framing.zoom * Math.exp(-event.deltaY * 0.0015) }), true);
+      latest.current.onFraming(zoomFraming(latest.current.framing, Math.exp(-event.deltaY * 0.0015), latest.current.size, latest.current.pictureSize), true);
       clearTimeout(timer);
       timer = setTimeout(onCommit, 250);
     };
@@ -184,7 +180,7 @@ export function Stage({ design, picture, pictureSize, plain, draft, tool, select
   }, [onCommit]);
 
   // ---------- text blocks: move with guides and snapping, resize, rotate ----------
-  const textDrag = useRef<{ id: string; kind: "move" | "width" | "size" | "turn"; start: TextBlock; from: { x: number; y: number }; moved: boolean } | null>(null);
+  const textDrag = useRef<{ id: string; kind: "move" | "width" | "size" | "turn"; start: TextBlock; from: Point; moved: boolean } | null>(null);
   const startText = (event: ReactPointerEvent<HTMLElement>, text: TextBlock, kind: "move" | "width" | "size" | "turn") => {
     if (event.button !== 0 && event.pointerType === "mouse") return;
     event.stopPropagation();
@@ -235,16 +231,41 @@ export function Stage({ design, picture, pictureSize, plain, draft, tool, select
     if (move) {
       event.preventDefault();
       event.stopPropagation();
-      onText(text.id, clampText({ ...text, x: text.x + move[0], y: text.y + move[1] * (size.w / Math.max(size.h, 1)) }), false);
+      const moved = clampText({ ...text, x: text.x + move[0], y: text.y + move[1] * (size.w / Math.max(size.h, 1)) });
+      onText(text.id, { x: moved.x, y: moved.y }, false);
     } else if (event.key === "Enter") {
       event.preventDefault();
       onEditText(text.id);
     }
   };
 
+  // ---------- the keys on the focused picture: arrows move it, or the spot being placed; one hold is one step ----------
+  const keyHeld = useRef(false);
+  const onStageKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const move = ARROWS[event.key];
+    if (event.target !== event.currentTarget || !move || event.altKey || event.metaKey || event.ctrlKey) return;
+    event.preventDefault();
+    const share = event.shiftKey ? 0.1 : 0.02;
+    const layer = tool.kind === "spot" ? design.layers.find((l) => l.id === tool.layer) : undefined;
+    if (layer) onMask(layer.id, { spot: { ...layer.mask.spot, x: Math.min(1, Math.max(0, layer.mask.spot.x + move[0] * share)), y: Math.min(1, Math.max(0, layer.mask.spot.y + move[1] * share)) } });
+    else onFraming(panFraming(framing, move[0] * share * size.w, move[1] * share * size.h, size, pictureSize), true);
+    keyHeld.current = true;
+  };
+  const endStageKey = () => {
+    if (!keyHeld.current) return;
+    keyHeld.current = false;
+    onCommit();
+  };
+  const stageLabel =
+    tool.kind === "spot"
+      ? "Picture: arrow keys move the spot, Shift and arrows by more"
+      : "Picture: arrow keys move it in its frame, Shift and arrows by more, plus and minus zoom, 0 centres it";
+
   const parts = splitParts(design.frame);
   const picked = tool.kind === "spot" ? design.layers.find((l) => l.id === tool.layer) : undefined;
   const brush = tool.kind === "paint" ? tool.brush : 0;
+  const spot = picked && picked.mask.kind === "spot" ? spotRadius(picked.mask.spot.r, size) * 2 : 0;
+  const message = unsupported ?? problem;
   return (
     <div ref={area} className={styles.stageArea}>
       <div
@@ -252,23 +273,34 @@ export function Stage({ design, picture, pictureSize, plain, draft, tool, select
         className={`${styles.stageBox} ${fx.stageBox}`}
         data-fill={design.frame === "fill" || undefined}
         data-tool={tool.kind}
+        aria-busy={loading || undefined}
         style={{ "--ratio": ratio } as CSSProperties}
+        tabIndex={0}
+        role="application"
+        aria-label={stageLabel}
+        onKeyDown={onStageKey}
+        onKeyUp={(event) => ARROWS[event.key] && endStageKey()}
+        onBlur={(event) => event.target === event.currentTarget && endStageKey()}
         data-press-closes-picker
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         onPointerLeave={() => setCursor(null)}
-        onDoubleClick={() => tool.kind === "frame" && onFraming({ x: 0, y: 0, zoom: 1 }, false)}
+        onDoubleClick={() => tool.kind === "frame" && onFraming(CENTRED, false)}
       >
-        <canvas ref={canvas} className={fx.stageCanvas} aria-hidden="true" />
-        {!picture ? <span className={fx.loading} aria-hidden="true" /> : null}
-        {parts
-          ? Array.from({ length: parts - 1 }, (_, i) => {
-              const part = 1 / (parts + (parts - 1) * SPLIT_GAP);
-              return <i key={i} className={fx.seam} style={{ left: `${((i + 1) * part + i * part * SPLIT_GAP) * 100}%`, width: `${part * SPLIT_GAP * 100}%` }} aria-hidden="true" />;
-            })
-          : null}
+        {unsupported && still ? (
+          // this device can't run the engine: the picture as it is
+          // eslint-disable-next-line @next/next/no-img-element
+          <img className={fx.stageStill} src={still} alt="" style={{ transform: stillTransform(framing, size, pictureSize) }} />
+        ) : (
+          <>
+            <canvas ref={canvas} className={fx.stageCanvas} data-loading={(loading && showing) || undefined} aria-hidden="true" />
+            <canvas ref={cover} className={`${fx.stageCanvas} ${fx.stageCover}`} aria-hidden="true" />
+          </>
+        )}
+        {!showing && !unsupported ? <span className={fx.loading} aria-hidden="true" /> : null}
+        {parts ? splitSeams(parts).map((seam, i) => <i key={i} className={fx.seam} style={{ left: `${seam.left * 100}%`, width: `${seam.width * 100}%` }} aria-hidden="true" />) : null}
         {guides.x ? <i className={fx.guide} data-axis="x" aria-hidden="true" /> : null}
         {guides.y ? <i className={fx.guide} data-axis="y" aria-hidden="true" /> : null}
         {!plain
@@ -296,7 +328,7 @@ export function Stage({ design, picture, pictureSize, plain, draft, tool, select
                     lineHeight: text.line,
                     textAlign: text.align,
                     color: text.colour,
-                    opacity: text.placement === "over" ? text.opacity : 1,
+                    opacity: text.opacity,
                   }}
                   onPointerDown={(e) => startText(e, text, "move")}
                   onPointerMove={moveText}
@@ -319,11 +351,31 @@ export function Stage({ design, picture, pictureSize, plain, draft, tool, select
               );
             })
           : null}
-        {picked && picked.mask.kind === "spot" ? (
-          <i className={fx.spot} style={{ left: `${picked.mask.spot.x * 100}%`, top: `${picked.mask.spot.y * 100}%`, width: `${picked.mask.spot.r * Math.max(size.w, size.h) * 2}px`, height: `${picked.mask.spot.r * Math.max(size.w, size.h) * 2}px` }} aria-hidden="true" />
-        ) : null}
+        {picked && spot ? <i className={fx.spot} style={{ left: `${picked.mask.spot.x * 100}%`, top: `${picked.mask.spot.y * 100}%`, width: `${spot}px`, height: `${spot}px` }} aria-hidden="true" /> : null}
         {cursor && tool.kind === "paint" ? (
           <i className={fx.brush} data-erase={tool.erase || undefined} style={{ left: `${cursor.x * 100}%`, top: `${cursor.y * 100}%`, width: `${brush * Math.max(size.w, size.h) * 2}px`, height: `${brush * Math.max(size.w, size.h) * 2}px` }} aria-hidden="true" />
+        ) : null}
+        {message ? <p className={fx.stageProblem} role="status">{message}</p> : null}
+        {work || cancelled ? (
+          // a slow full render: its progress and Cancel; cancelled, the stage keeps the draft it shows
+          <div className={fx.stageWork} role="status" onPointerDown={(event) => event.stopPropagation()}>
+            {work ? (
+              <>
+                <span>{work.progress === null ? "Drawing the full picture…" : `Drawing the full picture · ${Math.round(work.progress * 100)}%`}</span>
+                <button type="button" onClick={cancel}>Cancel</button>
+                {work.progress !== null ? (
+                  <span className={fx.stageWorkBar} role="progressbar" aria-label="Full picture" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(work.progress * 100)}>
+                    <i style={{ width: `${work.progress * 100}%` }} />
+                  </span>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <span>Cancelled: this is a draft.</span>
+                <button type="button" onClick={drawFull}>Draw in full</button>
+              </>
+            )}
+          </div>
         ) : null}
         {children}
       </div>

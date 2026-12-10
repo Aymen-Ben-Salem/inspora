@@ -5,7 +5,9 @@ import { ArrowLeftRight, Hash, ImageUp, RotateCcw, Shuffle } from "lucide-react"
 import { ARCHIVE_PALETTES } from "@/features/tools/color/archive-palettes";
 import { hexList } from "@/features/tools/color/palette";
 import { shuffleColours } from "@/features/tools/color/shuffle";
-import { type Layer, isShown, setValue, usesPictureColours } from "@/features/tools/effects/design";
+import { builtOptions } from "@/features/tools/effects/built";
+import { type Layer, isShown, usesPictureColours } from "@/features/tools/effects/design";
+import { type Change, applyChange } from "@/features/tools/effects/editor-state";
 import { type ColourRole, type EffectEntry, effectById } from "@/features/tools/effects/table";
 import { ColourPicker } from "../colour-picker";
 import { Group, Option, OptionGroup, OWN_DISABLED_STATE, Switcher } from "../picker";
@@ -44,6 +46,15 @@ export function assignRoles(roles: readonly ColourRole[], colours: readonly stri
   return out;
 }
 
+/**
+ * Colours on a layer: given to its effect's roles as assignRoles does, in the effect's own colours (Custom) where it
+ * can keep the picture's, and where they came from (a palette's name; undefined leaves that as it is).
+ */
+export function coloursChange(effect: EffectEntry, layer: Layer, colours: readonly string[], palette?: string | null): Change {
+  const values = { ...assignRoles(shownRoles(effect, layer), colours), ...(effect.colours.original ? { colour: effect.colours.original.custom.value } : {}) };
+  return { kind: "colours", layer: layer.id, values, palette };
+}
+
 const paletteFor = (effect: EffectEntry, layer: Layer) => shownRoles(effect, layer).map((r) => String(layer.values[r.key] ?? "")).filter(Boolean);
 
 type Props = { api: EditorApi; onFromImage: () => Promise<string[] | null> };
@@ -60,14 +71,11 @@ export function ColoursPanel({ api, onFromImage }: Props) {
 
   const roles = shownRoles(effect, layer);
   const original = usesPictureColours(effect, layer.values);
-  const apply = (colours: readonly string[], palette: string | null, live = false) => {
-    const values = assignRoles(roles, colours);
-    api.set({ ...api.design, layers: api.design.layers.map((l) => (l.id === layer.id ? { ...l, values: { ...l.values, ...values, ...(effect.colours.original ? { colour: effect.colours.original.custom.value } : {}) } } : l)), origin: { ...api.design.origin, palette } }, live);
-  };
-  const tryPalette = (name: string, colours: readonly string[]) => {
-    const values = assignRoles(roles, colours);
-    api.tryOn(name, { ...api.design, layers: api.design.layers.map((l) => (l.id === layer.id ? { ...l, values: { ...l.values, ...values, ...(effect.colours.original ? { colour: effect.colours.original.custom.value } : {}) } } : l)) });
-  };
+  const fixed = effect.colours.fixed;
+  const apply = (colours: readonly string[], palette: string | null, live = false) => api.change(coloursChange(effect, layer, colours, palette), live);
+  const tryPalette = (name: string, colours: readonly string[]) => api.tryOn(name, applyChange(api.design, coloursChange(effect, layer, colours)));
+  const setColours = (values: Record<string, string>, live?: boolean) => api.change({ kind: "colours", layer: layer.id, values }, live);
+  const fixedChoice = fixed ? <Choice label={fixed.label} value={String(layer.values[fixed.key])} options={builtOptions(fixed)} onChange={(v) => api.change({ kind: "value", layer: layer.id, key: fixed.key, value: v })} /> : null;
   const palettes = ARCHIVE_PALETTES.filter((p) => works[p.post]);
   const current = paletteFor(effect, layer);
 
@@ -75,11 +83,7 @@ export function ColoursPanel({ api, onFromImage }: Props) {
     return (
       <>
         <p className={styles.note}>{effect.name} uses your picture’s colours.</p>
-        {effect.colours.fixed ? (
-          <Group title="Palette">
-            <Choice label={effect.colours.fixed.label} value={String(layer.values[effect.colours.fixed.key])} options={effect.colours.fixed.options} onChange={(v) => api.setLayer((l) => setValue(l, effect.colours.fixed!.key, v))} />
-          </Group>
-        ) : null}
+        {fixedChoice ? <Group title="Palette">{fixedChoice}</Group> : null}
       </>
     );
   }
@@ -91,20 +95,16 @@ export function ColoursPanel({ api, onFromImage }: Props) {
           id="colour-source"
           label="Colours"
           value={original ? "image" : "custom"}
-          onChange={(v) => api.setLayer((l) => ({ ...l, values: { ...l.values, colour: v === "image" ? "image" : effect.colours.original!.custom.value } }))}
+          onChange={(v) => setColours({ colour: v === "image" ? "image" : effect.colours.original!.custom.value })}
           options={[{ value: "custom", label: effect.colours.original.custom.label }, { value: "image", label: "Original" }]}
         />
       ) : null}
-      {effect.colours.fixed && isShown(effect.colours.fixed.when, layer.values) ? (
-        <Group title="Palette">
-          <Choice label={effect.colours.fixed.label} value={String(layer.values[effect.colours.fixed.key])} options={effect.colours.fixed.options} onChange={(v) => api.setLayer((l) => setValue(l, effect.colours.fixed!.key, v))} />
-        </Group>
-      ) : null}
+      {fixedChoice && isShown(fixed?.when, layer.values) ? <Group title="Palette">{fixedChoice}</Group> : null}
       <div className={fx.tabBody} id={`colour-source-${original ? "image" : "custom"}-panel`} role={effect.colours.original ? "tabpanel" : undefined} aria-labelledby={effect.colours.original ? `colour-source-${original ? "image" : "custom"}` : undefined}>
       <Group
         title={original ? "Your picture’s colours" : "Your colours"}
         action={
-          <button type="button" className={styles.headAction} aria-label={`Reset ${effect.name}’s colours`} onClick={() => api.setLayer((l) => ({ ...l, values: { ...l.values, ...Object.fromEntries(effect.colours.roles.map((r) => [r.key, r.value])) } }))}>
+          <button type="button" className={styles.headAction} aria-label={`Reset ${effect.name}’s colours`} onClick={() => setColours(Object.fromEntries(effect.colours.roles.map((r) => [r.key, r.value])))}>
             <RotateCcw size={13} aria-hidden="true" />Reset
           </button>
         }
@@ -118,12 +118,12 @@ export function ColoursPanel({ api, onFromImage }: Props) {
           <ColourPicker
             key={open}
             colour={String(layer.values[open] || "#808080")}
-            onLive={(hex) => api.setLayer((l) => ({ ...l, values: { ...l.values, [open]: hex } }), true)}
-            onCancel={() => { api.commit(); setOpen(null); }}
+            onLive={(hex) => setColours({ [open]: hex }, true)}
+            onCancel={() => { api.cancel(); setOpen(null); }}
             onDone={() => { api.commit(); setOpen(null); }}
           >
             {roles.find((r) => r.key === open)?.optional ? (
-              <button type="button" className={styles.textButton} onClick={() => { api.setLayer((l) => ({ ...l, values: { ...l.values, [open]: "" } })); setOpen(null); }}>None</button>
+              <button type="button" className={styles.textButton} onClick={() => { setColours({ [open]: "" }); setOpen(null); }}>None</button>
             ) : null}
           </ColourPicker>
         ) : null}

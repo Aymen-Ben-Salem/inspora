@@ -1,11 +1,12 @@
 import type { ArchivePalette } from "@/features/tools/color/archive-palettes";
 import { type Blend, type Design, type Layer, DEFAULT_MASK, allSettings, isShown, presetLayer, setValue } from "@/features/tools/effects/design";
-import { HOUSE_PRESETS, type PresetId, WORK_PRESETS, houseId, presetById } from "@/features/tools/effects/presets";
-import { EFFECTS, effectById } from "@/features/tools/effects/table";
+import { BUILT_EFFECTS, builtOptions, offeredHousePresets, offeredWorkPresets } from "@/features/tools/effects/built";
+import { HOUSE_PRESETS, type PresetId, houseId, presetById } from "@/features/tools/effects/presets";
+import { effectById } from "@/features/tools/effects/table";
 import { assignRoles, shownRoles } from "./colours-panel";
 
-// Variations and Remix for the mockup. Ticket 13 settles how they really choose; these keep every value in range,
-// so whatever they make is a design the tool can hold.
+// Variations and Remix for the mockup. Ticket 13 settles how they really choose; these keep every value in range and
+// use only what the engine draws, so whatever they make is a design the tool can hold and show.
 
 /** A small seeded random (mulberry32): the same seed gives the same takes. */
 export function seeded(seed: number) {
@@ -35,8 +36,8 @@ function varyLayer(layer: Layer, random: Random, amount: number): Layer {
       const stepped = Math.round((clamp(moved, setting.min, setting.max) - setting.min) / setting.step) * setting.step + setting.min;
       next = setValue(next, setting.key, Number(clamp(stepped, setting.min, setting.max).toFixed(4)));
     } else if (setting.type === "choice" && setting.options.length > 1 && random() < (setting.key === effect.kind ? 0.2 : 0.3)) {
-      const others = setting.options.filter((o) => o.value !== String(next.values[setting.key]));
-      next = setValue(next, setting.key, pick(random, others).value);
+      const others = builtOptions(setting).filter((o) => o.value !== String(next.values[setting.key]));
+      if (others.length) next = setValue(next, setting.key, pick(random, others).value);
     }
   }
   const tone = { ...next.tone, contrast: clamp(next.tone.contrast + (random() - 0.5) * 0.3, 0.5, 2), light: clamp(next.tone.light + (random() - 0.5) * 0.2, -0.5, 0.5) };
@@ -47,7 +48,7 @@ function varyLayer(layer: Layer, random: Random, amount: number): Layer {
 export function variations(design: Design, seed: number, count = 6): Design[] {
   const random = seeded(seed);
   if (!design.layers.length) {
-    const effects = [...HOUSE_PRESETS].sort(() => random() - 0.5).slice(0, count);
+    const effects = offeredHousePresets().sort(() => random() - 0.5).slice(0, count);
     return effects.map((effect) => ({ ...design, layers: [{ ...presetLayer({ effect }), id: `v${seed}-${effect}` }] }));
   }
   return Array.from({ length: count }, (_, i) => ({
@@ -59,7 +60,7 @@ export function variations(design: Design, seed: number, count = 6): Design[] {
 const REMIX_BLENDS: readonly Blend[] = ["multiply", "screen", "overlay", "soft-light"];
 
 /**
- * A new design on the same picture, frame and text: a preset's look (from Inspora's own or after a public work),
+ * A new design on the same picture, frame and text: a preset (Inspora's own or one after a public work),
  * sometimes a second layer in another category, masked and blended, and sometimes a palette from a work.
  */
 export function remix(design: Design, seed: number, presets: readonly PresetId[], palettes: readonly ArchivePalette[]): Design {
@@ -76,9 +77,10 @@ export function remix(design: Design, seed: number, presets: readonly PresetId[]
     palette = chosen.post;
   }
   const layers: Layer[] = [base];
-  if (random() < 0.45) {
-    const other = pick(random, EFFECTS.filter((e) => e.category !== effect.category));
-    const second = presetLayer({ effect: other.id });
+  const otherCategories = BUILT_EFFECTS.filter((e) => e.category !== effect.category);
+  const pool = otherCategories.length ? otherCategories : BUILT_EFFECTS.filter((e) => e.id !== effect.id);
+  if (random() < 0.45 && pool.length) {
+    const second = presetLayer({ effect: pick(random, pool).id });
     layers.push({
       ...second,
       blend: pick(random, REMIX_BLENDS),
@@ -91,4 +93,7 @@ export function remix(design: Design, seed: number, presets: readonly PresetId[]
 }
 
 /** Every preset Remix may start from: Inspora's own and those after public works. */
-export const remixPresets = (works: Readonly<Record<string, unknown>>): PresetId[] => [...HOUSE_PRESETS.map(houseId), ...WORK_PRESETS.filter((p) => works[p.post]).map((p) => p.post)];
+export const remixPresets = (works: Readonly<Record<string, unknown>>): PresetId[] => [
+  ...offeredHousePresets().map(houseId),
+  ...offeredWorkPresets(works).map((p) => p.post),
+];

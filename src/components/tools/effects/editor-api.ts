@@ -1,27 +1,26 @@
 import type { Works } from "@/features/tools/credits/works";
 import type { Design, Layer } from "@/features/tools/effects/design";
-import type { Picture } from "./render";
+import type { Change } from "@/features/tools/effects/editor-state";
+import type { EnginePicture } from "./pictures";
 
-/** What every panel gets from the editor: the design, ways to change it, and the pictures to draw tiles with. */
+/** What every panel gets from the editor: the design, ways to change it, and its picture to draw tiles on. */
 export type EditorApi = {
   design: Design;
-  /** A new design: `live` while a drag runs (one undo step when it ends). */
-  set: (next: Design, live?: boolean) => void;
+  /** A change to the design: one step, or with `live` part of a drag that lands as one step when committed. */
+  change: (change: Change, live?: boolean) => void;
   commit: () => void;
+  /** Takes back the drag running, leaving no step: Escape in the colour picker. */
+  cancel: () => void;
   /** The layer whose settings the panels show. */
   layer: Layer | null;
   pickLayer: (id: string | null) => void;
-  setLayer: (change: (layer: Layer) => Layer, live?: boolean) => void;
   /** Hovering a choice tries it on the stage; leaving ends the try. */
   tryOn: (name: string, next: Design) => void;
   leaveTrial: () => void;
   endTrial: () => void;
   say: (text: string, undo?: () => void) => void;
-  /** A control the mockup doesn't wire yet says so. */
-  mockup: (what: string) => void;
   phone: boolean;
-  /** Your picture, small (tiles) and at working size (the stage). */
-  tilePicture: Picture | null;
-  stagePicture: Picture | null;
+  /** The design's picture, small: tiles drawn on it (the layers' thumbnails, Variations, the preset viewer). */
+  tilePicture: EnginePicture | null;
   works: Works;
 };

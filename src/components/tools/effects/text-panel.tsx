@@ -2,14 +2,14 @@
 
 import { type RefObject, useCallback, useRef, useState } from "react";
 import { AlignCenter, AlignLeft, AlignRight, ChevronDown, Plus, Trash2 } from "lucide-react";
-import { MAX_TEXT_LENGTH, MAX_TEXTS, TEXT_PLACEMENTS, type TextBlock, addText, removeText, updateText } from "@/features/tools/effects/design";
+import { MAX_TEXT_LENGTH, MAX_TEXTS, TEXT_PLACEMENTS, type TextBlock } from "@/features/tools/effects/design";
 import { FONT_GROUPS, FONTS, fontById } from "@/features/tools/effects/text/fonts";
 import { ColourPicker } from "../colour-picker";
 import { chooseRadio, Group, Option, OptionGroup, OWN_DISABLED_STATE, Picker, Switcher } from "../picker";
 import styles from "../tools.module.css";
 import { RoleSwatch, Slider } from "./controls";
 import type { EditorApi } from "./editor-api";
-import { fontStack } from "./render";
+import { fontStack } from "./fonts";
 import fx from "./effects.module.css";
 
 /** A row of places to put a block: the corners, the edges' middles and the centre. */
@@ -30,31 +30,21 @@ type Props = {
   selected: string | null;
   onSelect: (id: string | null) => void;
   textArea: RefObject<HTMLTextAreaElement | null>;
+  /** The editor's own, as T and Delete use them. */
+  onAdd: () => void;
+  onDelete: (id: string) => void;
 };
 
 /** The Text panel: up to four blocks; the picked one's words, placement, font and type settings. */
-export function TextPanel({ api, selected, onSelect, textArea }: Props) {
+export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete }: Props) {
   const { design } = api;
   const block = design.texts.find((t) => t.id === selected) ?? null;
   const [fontOpen, setFontOpen] = useState(false);
   const [colourOpen, setColourOpen] = useState(false);
   const fontButton = useRef<HTMLButtonElement>(null);
   const closeFont = useCallback(() => setFontOpen(false), [setFontOpen]);
-  const set = (patch: Partial<TextBlock>, live?: boolean) => block && api.set(updateText(design, block.id, patch), live);
+  const set = (patch: Partial<TextBlock>, live?: boolean) => block && api.change({ kind: "text", text: block.id, patch }, live);
 
-  const add = () => {
-    const { design: next, text } = addText(design);
-    if (!text) return;
-    api.set(next);
-    onSelect(text.id);
-    requestAnimationFrame(() => textArea.current?.select());
-  };
-  const remove = (id: string) => {
-    const before = design;
-    api.set(removeText(design, id));
-    onSelect(null);
-    api.say("Removed the text block", () => api.set(before));
-  };
   const font = block ? fontById(block.font) : undefined;
 
   return (
@@ -62,7 +52,7 @@ export function TextPanel({ api, selected, onSelect, textArea }: Props) {
       <Group
         title={`Your text${design.texts.length ? ` · ${design.texts.length} of ${MAX_TEXTS}` : ""}`}
         action={
-          <button type="button" className={styles.headAction} {...OWN_DISABLED_STATE} disabled={design.texts.length >= MAX_TEXTS} onClick={add} aria-keyshortcuts="T">
+          <button type="button" className={styles.headAction} {...OWN_DISABLED_STATE} disabled={design.texts.length >= MAX_TEXTS} onClick={onAdd} aria-keyshortcuts="T">
             <Plus size={14} aria-hidden="true" />Add text
           </button>
         }
@@ -85,7 +75,7 @@ export function TextPanel({ api, selected, onSelect, textArea }: Props) {
           <Group
             title="Words"
             action={
-              <button type="button" className={styles.headAction} aria-label="Delete this text block" onClick={() => remove(block.id)}>
+              <button type="button" className={styles.headAction} aria-label="Delete this text block" onClick={() => onDelete(block.id)}>
                 <Trash2 size={13} aria-hidden="true" />Delete
               </button>
             }

@@ -2,45 +2,63 @@
 
 import { type CSSProperties, type ReactNode, useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { choiceControl, valueLabel } from "@/features/tools/effects/settings-form";
 import { chooseRadio } from "../picker";
 import { useTouchSlider } from "../touch-slider";
 import styles from "../tools.module.css";
 import fx from "./effects.module.css";
 
-const decimals = (step: number) => (step >= 1 ? 0 : Math.min(3, Math.ceil(-Math.log10(step))));
-
-/** A value as its slider shows it: whole steps as integers, fine ones with up to two decimals. */
-export function formatValue(value: number, step: number, unit = "") {
-  const places = Math.min(2, decimals(step));
-  return `${value.toFixed(places)}${unit}`;
-}
+/** A setting's tip: a few words under its control, read with it by screen readers. */
+const Tip = ({ id, tip }: { id: string; tip: string }) => <small id={id} className={fx.tip}>{tip}</small>;
 
 /** A labelled range with its value beside it, filling in ink up to a white thumb. */
-export function Slider({ label, name, value, min, max, step, unit, onLive, onCommit }: { label: string; name?: string; value: number; min: number; max: number; step: number; unit?: string; onLive: (v: number) => void; onCommit: () => void }) {
+export function Slider({ label, name, tip, value, min, max, step, unit, onLive, onCommit }: { label: string; name?: string; tip?: string; value: number; min: number; max: number; step: number; unit?: string; onLive: (v: number) => void; onCommit: () => void }) {
+  const tipId = useId();
   const fill = { ["--fill" as string]: `${(((value - min) / (max - min || 1)) * 100).toFixed(1)}%` } as CSSProperties;
   const touch = useTouchSlider({ value, min, max, step, onLive, onCommit });
-  return (
+  const slider = (
     <label className={`${styles.slider} ${fx.slider}`} {...touch}>
       <span className={styles.sliderLabel} title={label}>{label}</span>
-      <input type="range" aria-label={name ?? label} min={min} max={max} step={step} value={value} style={fill} onChange={(e) => onLive(Number(e.target.value))} onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
-      <output aria-hidden="true">{formatValue(value, step, unit)}</output>
+      <input type="range" aria-label={name ?? label} aria-describedby={tip ? tipId : undefined} min={min} max={max} step={step} value={value} style={fill} onChange={(e) => onLive(Number(e.target.value))} onPointerUp={onCommit} onPointerCancel={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+      <output aria-hidden="true">{valueLabel({ step }, value, unit)}</output>
+    </label>
+  );
+  if (!tip) return slider;
+  return (
+    <div className={fx.withTip}>
+      {slider}
+      <Tip id={tipId} tip={tip} />
+    </div>
+  );
+}
+
+/** A few words or a code typed in, with its tip read with it. */
+export function WordField({ label, name, tip, value, maxLength, onLive, onCommit }: { label: string; name?: string; tip?: string; value: string; maxLength?: number; onLive: (value: string) => void; onCommit: () => void }) {
+  const tipId = useId();
+  return (
+    <label className={fx.wordField}>
+      <span className={styles.fieldLabel}>{label}</span>
+      <input className={styles.hexField} value={value} maxLength={maxLength} spellCheck={false} aria-label={name ?? label} aria-describedby={tip ? tipId : undefined} onChange={(e) => onLive(e.target.value)} onBlur={onCommit} />
+      {tip ? <Tip id={tipId} tip={tip} /> : null}
     </label>
   );
 }
 
-/** Two or three choices as a switch of buttons; more as a menu. */
-export function Choice({ label, name, value, options, onChange }: { label: string; name?: string; value: string; options: readonly { value: string; label: string }[]; onChange: (value: string) => void }) {
+/** Up to three choices as a switch of buttons, more as a menu (or as `menu` says). */
+export function Choice({ label, name, tip, value, options, menu, onChange }: { label: string; name?: string; tip?: string; value: string; options: readonly { value: string; label: string }[]; menu?: boolean; onChange: (value: string) => void }) {
   const id = useId();
-  if (options.length <= 3) {
+  const tipId = useId();
+  if (!(menu ?? choiceControl(options.length) === "menu")) {
     const at = Math.max(0, options.findIndex((o) => o.value === value));
     return (
       <div className={`${styles.field} ${fx.choice}`}>
         <span className={styles.fieldLabel} aria-hidden="true">{label}</span>
-        <div className={styles.segmented} role="radiogroup" aria-label={name ?? label} data-count={options.length} onKeyDown={chooseRadio}>
+        <div className={styles.segmented} role="radiogroup" aria-label={name ?? label} aria-describedby={tip ? tipId : undefined} data-count={options.length} onKeyDown={chooseRadio}>
           {options.map((option, i) => (
             <button key={option.value} type="button" role="radio" aria-checked={option.value === value} tabIndex={i === at ? 0 : -1} onClick={() => onChange(option.value)}>{option.label}</button>
           ))}
         </div>
+        {tip ? <Tip id={tipId} tip={tip} /> : null}
       </div>
     );
   }
@@ -48,11 +66,12 @@ export function Choice({ label, name, value, options, onChange }: { label: strin
     <div className={fx.menuRow}>
       <label htmlFor={id} className={styles.fieldLabel}>{label}</label>
       <span className={fx.select}>
-        <select id={id} aria-label={name ?? label} value={value} onChange={(event) => onChange(event.target.value)}>
+        <select id={id} aria-label={name ?? label} aria-describedby={tip ? tipId : undefined} value={value} onChange={(event) => onChange(event.target.value)}>
           {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
         <ChevronDown size={14} aria-hidden="true" />
       </span>
+      {tip ? <Tip id={tipId} tip={tip} /> : null}
     </div>
   );
 }

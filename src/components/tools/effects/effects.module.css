@@ -33,6 +33,12 @@
 /* Effect settings have longer names than Backgrounds' ("Line height", "Softness"), so the label column is wider. */
 .editor .slider { grid-template-columns: var(--fx-label) minmax(0, 1fr) 40px; }
 .menuRow { display: grid; grid-template-columns: var(--fx-label) minmax(0, 1fr); align-items: center; gap: 8px; }
+/* How many effects a group of the effect browser lists. */
+.groupCount { margin-left: 6px; vertical-align: 1px; }
+/* A setting's tip: a few words under its control. */
+.tip { display: block; margin: 2px 0 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.menuRow .tip { grid-column: 2; margin-top: -2px; }
+.withTip { display: flex; flex-direction: column; min-width: 0; }
 .select { position: relative; display: block; min-width: 0; }
 .select select {
   width: 100%;
@@ -94,11 +100,76 @@
 
 /* ---------- the stage ---------- */
 .stageBox { background: var(--well); }
+/* focused, arrow keys move the picture or its spot: a ring over the picture, where the stage can't clip it */
+.stageBox:focus-visible { outline: none; }
+.stageBox:focus-visible::after { content: ""; position: absolute; inset: 0; z-index: 4; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--ink), inset 0 0 0 3.5px #fff; pointer-events: none; }
 .stageBox[data-tool="frame"] { cursor: grab; }
 .stageBox[data-tool="frame"]:active { cursor: grabbing; }
 .stageBox[data-tool="paint"] { cursor: none; }
 .stageBox[data-tool="spot"] { cursor: crosshair; }
-.stageCanvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.stageCanvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; transition: opacity 200ms ease; }
+/* A new picture on its way: the last frame stays, a little faded. */
+.stageCanvas[data-loading] { opacity: 0.82; }
+/* The last frame, fading out over the new design (stage-engine.ts). */
+.stageCover { opacity: 0; pointer-events: none; }
+/* Where this device can't run the engine: the picture as it is. */
+.stageStill { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+/* Why the stage shows the picture as it is: a picture or a render that failed, or a device that can't draw. */
+.stageProblem {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 5;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin: 0;
+  padding: 7px 12px;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  background: rgb(255 255 255 / 0.86);
+  border: 1px solid rgb(0 0 0 / 0.06);
+  border-radius: 12px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.08);
+  backdrop-filter: blur(16px) saturate(1.8);
+  -webkit-backdrop-filter: blur(16px) saturate(1.8);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+/* A slow full render: its progress and Cancel, at the stage's foot; cancelled, Draw in full. */
+.stageWork {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  z-index: 5;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 6px 6px 6px 12px;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+  background: rgb(255 255 255 / 0.86);
+  border: 1px solid rgb(0 0 0 / 0.06);
+  border-radius: 12px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.08);
+  backdrop-filter: blur(16px) saturate(1.8);
+  -webkit-backdrop-filter: blur(16px) saturate(1.8);
+  transform: translateX(-50%);
+  cursor: default;
+}
+.stageWork button { min-height: 28px; padding: 0 10px; color: var(--ink); font: inherit; font-weight: 550; background: var(--well); border: 0; border-radius: var(--r-control); cursor: pointer; }
+.stageWork button:hover { background: var(--chip); }
+.stageWork button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.stageWorkBar { flex-basis: 100%; height: 3px; margin: 0 6px 2px 0; overflow: hidden; background: var(--well); border-radius: 2px; }
+.stageWorkBar i { display: block; height: 100%; background: var(--ink); border-radius: inherit; transition: width 120ms linear; }
+@media (prefers-reduced-motion: reduce) { .stageWorkBar i { transition: none; } }
 .loading { position: absolute; inset: 0; background: linear-gradient(100deg, var(--well) 30%, #fafafa 50%, var(--well) 70%) 0 0 / 200% 100%; animation: fx-shimmer 1.2s linear infinite; }
 @keyframes fx-shimmer { to { background-position: -200% 0; } }
 /* Split for X: X's gap between the parts. */
@@ -108,8 +179,8 @@
 .guide[data-axis="x"] { top: 0; bottom: 0; left: 50%; width: 1px; }
 .guide[data-axis="y"] { top: 50%; right: 0; left: 0; height: 1px; }
 
-/* Text blocks: words over the picture, with handles once chosen. In and Inside are drawn into the picture, so their
-   box keeps only its outline and handles. */
+/* Text blocks: words over the picture, with handles once chosen. Until the engine draws text (ticket 14), In and
+   Inside show as type over the picture too. */
 .textBox {
   position: absolute;
   z-index: 3;
@@ -125,7 +196,6 @@
 }
 .textBox:hover { box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7), 0 0 0 2px rgb(0 0 0 / 0.18); }
 .textBox[data-selected], .textBox:focus-visible { box-shadow: 0 0 0 1px #fff, 0 0 0 2.5px rgb(0 0 0 / 0.45); }
-.textBox[data-placement="in"] .textWords, .textBox[data-placement="inside"] .textWords { color: transparent; }
 .textWords { display: block; }
 .handle {
   position: absolute;
@@ -210,6 +280,7 @@
 .layerList li[data-hidden] :is(.layerThumb, .layerText) { opacity: 0.45; }
 .layerList li[data-lifted] { opacity: 0.55; }
 .layerList li[data-drop]::before { content: ""; position: absolute; top: -2px; right: 8px; left: 8px; height: 2px; background: var(--ink); border-radius: 1px; }
+.layerList li[data-drop="after"]::before { top: auto; bottom: -2px; }
 .grip { display: grid; place-items: center; height: 32px; color: #b8b8b8; cursor: grab; touch-action: none; }
 .grip:hover { color: var(--muted); }
 .grip:active { cursor: grabbing; }

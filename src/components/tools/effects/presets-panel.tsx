@@ -6,22 +6,23 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { Works } from "@/features/tools/credits/works";
 import { workHref } from "@/features/tools/credits/works";
+import { offeredWorkPresets } from "@/features/tools/effects/built";
 import { type Design, type Layer, presetLayer } from "@/features/tools/effects/design";
 import { OPENING_IMAGE } from "@/features/tools/effects/library";
-import { type PresetId, WORK_PRESETS, presetById, presetName } from "@/features/tools/effects/presets";
+import { type PresetId, presetById, presetName } from "@/features/tools/effects/presets";
 import { readDesign } from "@/features/tools/effects/stored";
 import { fold } from "@/features/tools/search";
 import { keptValue } from "../browser-storage";
 import { effectById } from "@/features/tools/effects/table";
 import styles from "../tools.module.css";
 import type { EditorApi } from "./editor-api";
-import { Tile } from "./pictures";
+import { Tile } from "./tiles";
 import fx from "./effects.module.css";
 
 // The presets after works on Inspora, each shown on a picture of its own; your saved designs; and the viewer that
 // shows a work beside your picture in its preset. The sidebar (sidebar.tsx) lists them. A preset is one of the
-// effects with the settings that give a work's look: it has a name of its own for that look (names.ts), Adjust lists
-// its layer by its effect with that name under it, and the work is its credit.
+// effects with the settings that echo a work: it has a name of its own (names.ts), Adjust lists its layer by its
+// effect with that name under it, and the work is its credit.
 
 export type PresetItem = {
   id: PresetId;
@@ -58,9 +59,9 @@ function tileOf(id: PresetId): Layer[] {
   return layers;
 }
 
-/** The presets after works that are public now (the catalog says). */
+/** The presets after works that are public now (the catalog says), that the engine draws. */
 export function presetItems(works: Works): PresetItem[] {
-  return WORK_PRESETS.filter((p) => works[p.post]).map((p) => {
+  return offeredWorkPresets(works).map((p) => {
     const work = works[p.post];
     const effect = effectName(p);
     const name = presetName(p.post) ?? effect;
@@ -121,7 +122,7 @@ export function useSavedDesigns() {
   return { items, save, remove, rename };
 }
 
-/** What a saved design or a link compares by: its looks, not its picture or ids. */
+/** What a saved design or a link compares by: what its layers draw, not its picture or ids. */
 export function designKey(design: Design) {
   return JSON.stringify([design.frame, design.layers.map((l) => [l.effect, l.values, l.tone, l.blend, l.opacity, l.mask, l.hidden]), design.texts.map((t) => ({ ...t, id: 0 }))]);
 }
@@ -183,7 +184,7 @@ export function PresetViewer({ items, at, onAt, onUse, onClose, api, backRef }: 
         ) : null}
       </div>
       <figure className={fx.viewerYours}>
-        <Tile picture={api.tilePicture} layers={item.layers} className={fx.viewerTile} width={176} height={124} />
+        <Tile source={api.tilePicture} layers={item.layers} className={fx.viewerTile} width={176} height={124} />
         <figcaption>Your picture</figcaption>
       </figure>
       <button type="button" className={`${fx.viewerStep} ${fx.viewerPrev}`} aria-label="Previous preset" data-tip="Previous · ←" onClick={() => step(-1)}><ChevronLeft size={18} aria-hidden="true" /></button>

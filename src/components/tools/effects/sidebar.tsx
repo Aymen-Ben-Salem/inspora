@@ -1,26 +1,29 @@
 "use client";
 
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useCallback, useId, useMemo, useState } from "react";
+import { type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useCallback, useId, useMemo, useRef, useState } from "react";
 import { Bookmark, Check, Maximize2, Minus, Pencil, Star, X } from "lucide-react";
+import { BUILT_EFFECTS, builtEffect } from "@/features/tools/effects/built";
 import { type Design, type Layer, type LayerSource, newLayer } from "@/features/tools/effects/design";
 import { effectPicture, libraryUrl } from "@/features/tools/effects/library";
-import { EFFECT_CATEGORIES, EFFECTS, type EffectCategory, type EffectEntry, effectById } from "@/features/tools/effects/table";
+import { EFFECT_CATEGORIES, type EffectCategory, type EffectEntry } from "@/features/tools/effects/table";
 import { fold, searchWords } from "@/features/tools/search";
 import { Option, OptionGroup, Switcher } from "../picker";
 import styles from "../tools.module.css";
 import { SearchField } from "../panel";
 import type { EditorApi } from "./editor-api";
-import { Tile } from "./pictures";
+import type { EnginePicture } from "./pictures";
+import { Tile } from "./tiles";
 import { type SavedDesign, presetItems, useSavedDesigns } from "./presets-panel";
 import fx from "./effects.module.css";
 
 // The sidebar, titled Effects: on a computer from 1200px it sits left of the picture, and below that it is the rail's
 // Effects tab. A switch picks what it lists:
-// - Effects: the 80 effects, two a row, each drawn on a picture of its own. Picking one adds it as a new layer on
-//   top, and the rail's Adjust tab shows it; it then shows as chosen, and picking it again takes it out. Hovering
-//   tries what a pick would do on the stage. The search brings out filters by category and Favourites.
-// - Presets: the looks after works on Inspora, each on its own picture. A preset is an effect with a work's settings,
-//   with a name of its own for its look and the work's creator under it; its layer counts for that effect's tile
+// - Effects: the effects the engine draws (all 80 once built), two a row, each drawn on a picture of its own. Picking
+//   one adds it as a new layer on top, and the rail's Adjust tab shows it; it then shows as chosen, and picking it
+//   again takes it out. Hovering tries what a pick would do on the stage. The search brings out filters by category
+//   and Favourites.
+// - Presets: the presets after works on Inspora, each on its own picture. A preset is an effect with a work's settings,
+//   with a name of its own and the work's creator under it; its layer counts for that effect's tile
 //   too. They go in and come out as the effects do.
 // - Saved: your saved designs.
 
@@ -34,11 +37,20 @@ const RECENT_SHOWN = 4;
 /** Every word typed must match an effect's name, its category or its description. */
 export function findEffects(query: string): EffectEntry[] {
   const words = searchWords(query);
-  if (!words.length) return [...EFFECTS];
-  return EFFECTS.filter((effect) => {
+  if (!words.length) return [...BUILT_EFFECTS];
+  return BUILT_EFFECTS.filter((effect) => {
     const text = fold(`${effect.name} ${CATEGORY_LABEL[effect.category]} ${effect.description}`);
     return words.every((word) => text.includes(word));
   });
+}
+
+/** A library picture as tiles take it, made once an address so a tile isn't asked for again. */
+const libraryTiles = new Map<string, EnginePicture>();
+export function libraryTile(media: string, image: string): EnginePicture {
+  const url = libraryUrl(media, image, "tile");
+  let source = libraryTiles.get(url);
+  if (!source) libraryTiles.set(url, (source = { key: url, url }));
+  return source;
 }
 
 // Each effect's tile shows it at its defaults: one layer per effect, made once, so a tile draws once.
@@ -121,7 +133,7 @@ function EffectGrid({ effects, shown, chosen, media, favourites, onFavourite, on
             onPointerEnter={(event) => event.pointerType === "mouse" && onTry(effect.id)}
           >
             <span className={fx.effectThumb}>
-              <Tile src={picture ? libraryUrl(media, picture, "tile") : undefined} layers={tileLayers(effect.id)} className={styles.tileThumb} width={160} height={112} />
+              <Tile source={picture ? libraryTile(media, picture) : null} layers={tileLayers(effect.id)} className={styles.tileThumb} width={160} height={112} />
               {on ? <InDesign /> : null}
               <span
                 className={fx.star}
@@ -157,8 +169,8 @@ type Props = {
   onPick: (source: LayerSource) => void;
   saved: ReturnType<typeof useSavedDesigns>;
   savedMatch: SavedDesign | undefined;
-  /** The tile picture of a saved design: its own picture while this device has it. */
-  savedPicture: (design: Design) => string | undefined;
+  /** The tile picture of a saved design: its own picture while this device has it, else the design's now. */
+  savedPicture: (design: Design) => EnginePicture | null;
   onSave: () => void;
   onRemoveSaved: (item: SavedDesign) => void;
   onLoadSaved: (item: SavedDesign) => void;
@@ -179,6 +191,28 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
   // Below 1200px a pick moves to the Adjust tab, taking the effects away from under the mouse with no pointerleave:
   // the hold goes with them.
   const releaseHold = useCallback(() => () => setHeld(null), []);
+  // A press on a tile takes the focus from the search on its way down. The filters it brought out stay until the press
+  // is let go, after its click: hiding them at once would move the tile from under the pointer, and the click would miss.
+  const press = useRef({ down: false, hide: false });
+  const notePress = () => {
+    press.current.down = true;
+    const letGo = () => {
+      window.removeEventListener("pointerup", letGo, true);
+      window.removeEventListener("pointercancel", letGo, true);
+      setTimeout(() => {
+        press.current.down = false;
+        if (press.current.hide) setSearchFocused(false);
+        press.current.hide = false;
+      });
+    };
+    window.addEventListener("pointerup", letGo, true);
+    window.addEventListener("pointercancel", letGo, true);
+  };
+  const leaveSearch = (event: ReactFocusEvent<HTMLDivElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    if (press.current.down) press.current.hide = true;
+    else setSearchFocused(false);
+  };
   const { works, design, tryOn, leaveTrial } = api;
   const presets = useMemo(() => presetItems(works), [works]);
   const favourites = useMemo(() => new Set(favouriteIds), [favouriteIds]);
@@ -190,20 +224,22 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
 
   // ---- effects ----
   const matches = useMemo(() => (searching ? new Set(findEffects(query).map((e) => e.id)) : null), [searching, query]);
-  const listed = (ids: readonly string[]) => ids.map((x) => effectById(x)).filter((e): e is EffectEntry => Boolean(e));
+  const listed = (ids: readonly string[]) => ids.map(builtEffect).filter((e): e is EffectEntry => Boolean(e));
   const favouriteList = listed(held?.favourites ?? favouriteIds);
-  const recentList = listed((held?.recent ?? recent).slice(0, RECENT_SHOWN));
+  const recentList = listed(held?.recent ?? recent).slice(0, RECENT_SHOWN);
+  // the categories that have an effect the engine draws, each with its count (of those a search finds, while searching)
+  const categories = EFFECT_CATEGORIES.map((c) => ({ ...c, effects: BUILT_EFFECTS.filter((e) => e.category === c.id) })).filter((c) => c.effects.length);
   const groups = [
-    { key: "favourites", label: "Favourites", effects: favouriteList, shown: null, on: !searching && (filter === "favourites" || (filter === "all" && favouriteList.length > 0)) },
-    { key: "recent", label: "Recent", effects: recentList, shown: null, on: !searching && filter === "all" && recentList.length > 0 },
-    ...EFFECT_CATEGORIES.map((c) => {
-      const effects = EFFECTS.filter((e) => e.category === c.id);
-      return { key: c.id, label: c.label, effects, shown: matches, on: matches ? effects.some((e) => matches.has(e.id)) : filter === "all" || filter === c.id };
+    { key: "favourites", label: "Favourites", effects: favouriteList, shown: null, count: favouriteList.length, on: !searching && (filter === "favourites" || (filter === "all" && favouriteList.length > 0)) },
+    { key: "recent", label: "Recent", effects: recentList, shown: null, count: 0, on: !searching && filter === "all" && recentList.length > 0 },
+    ...categories.map((c) => {
+      const count = matches ? c.effects.filter((e) => matches.has(e.id)).length : c.effects.length;
+      return { key: c.id, label: c.label, effects: c.effects, shown: matches, count, on: matches ? count > 0 : filter === "all" || filter === c.id };
     }),
   ];
   const found = matches?.size ?? 0;
   const filtersOn = view === "effects" && (searchFocused || searching || filter !== "all");
-  const filters: { value: Filter; label: string }[] = [{ value: "all", label: "All" }, { value: "favourites", label: "Favourites" }, ...EFFECT_CATEGORIES.map((c) => ({ value: c.id as Filter, label: c.label }))];
+  const filters: { value: Filter; label: string }[] = [{ value: "all", label: "All" }, { value: "favourites", label: "Favourites" }, ...categories.map((c) => ({ value: c.id as Filter, label: c.label }))];
 
   // ---- presets and saved designs ----
   const presetsShown = searching ? presets.filter((p) => words.every((w) => p.find.includes(w))) : presets;
@@ -235,8 +271,11 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
       {view !== "saved" || saved.items.length ? (
         <div
           className={fx.find}
-          onFocus={() => setSearchFocused(true)}
-          onBlur={(event) => !event.currentTarget.contains(event.relatedTarget as Node | null) && setSearchFocused(false)}
+          onFocus={() => {
+            press.current.hide = false;
+            setSearchFocused(true);
+          }}
+          onBlur={leaveSearch}
         >
           <SearchField
             value={query}
@@ -278,6 +317,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
       <div
         ref={releaseHold}
         id="sidebar-view-effects-panel"
+        onPointerDownCapture={notePress}
         role="tabpanel"
         aria-labelledby="sidebar-view-effects"
         className={styles.view}
@@ -290,7 +330,10 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
       >
         {groups.map((group) => (
           <section key={group.key} className={styles.optionGroup} hidden={!group.on}>
-            <h3 id={`${id}-${group.key}`}>{group.label}</h3>
+            <h3 id={`${id}-${group.key}`}>
+              {group.label}
+              {group.count ? <span className={`${styles.count} ${fx.groupCount}`}>{group.count}</span> : null}
+            </h3>
             {group.effects.length ? (
               <EffectGrid
                 effects={group.effects}
@@ -311,7 +354,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
         {searching && !found ? noMatch : null}
       </div>
 
-      <div id="sidebar-view-presets-panel" role="tabpanel" aria-labelledby="sidebar-view-presets" className={styles.view} hidden={view !== "presets"}>
+      <div id="sidebar-view-presets-panel" role="tabpanel" aria-labelledby="sidebar-view-presets" className={styles.view} hidden={view !== "presets"} onPointerDownCapture={notePress}>
         <OptionGroup label="After works on Inspora" multiple hidden={!presetsShown.length} onPreviewEnd={leaveTrial}>
           {presets.map((item) => (
             <Option
@@ -324,7 +367,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
               onSelect={() => onPick({ preset: item.id })}
             >
               <span className={fx.presetThumb}>
-                <Tile src={libraryUrl(media, item.image, "tile")} layers={item.layers} className={styles.tileThumb} width={160} height={112} />
+                <Tile source={libraryTile(media, item.image)} layers={item.layers} className={styles.tileThumb} width={160} height={112} />
                 {chosenPresets.has(item.id) ? <InDesign /> : null}
                 {item.poster ? (
                   // the work it is after, shown while the tile is hovered
@@ -357,7 +400,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
         {searching && !presetsShown.length ? noMatch : null}
       </div>
 
-      <div id="sidebar-view-saved-panel" role="tabpanel" aria-labelledby="sidebar-view-saved" className={styles.view} hidden={view !== "saved"}>
+      <div id="sidebar-view-saved-panel" role="tabpanel" aria-labelledby="sidebar-view-saved" className={styles.view} hidden={view !== "saved"} onPointerDownCapture={notePress}>
         {saved.items.length ? (
           <>
             <ul className={`${styles.savedGrid} ${fx.savedGrid}`} aria-label="Saved designs" onPointerLeave={leaveTrial}>
@@ -365,7 +408,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
                 <li key={item.key} hidden={!savedShown.includes(item)}>
                   {renaming === item.key ? (
                     <div className={styles.savedTile} data-renaming>
-                      <Tile src={savedPicture(item.design)} picture={savedPicture(item.design) ? null : api.tilePicture} layers={item.design.layers} texts={item.design.texts} className={styles.tileThumb} width={160} height={112} />
+                      <Tile source={savedPicture(item.design)} layers={item.design.layers} className={styles.tileThumb} width={160} height={112} />
                       <input
                         className={styles.savedNameInput}
                         defaultValue={item.name}
@@ -401,7 +444,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
                       onClick={() => onLoadSaved(item)}
                       onPointerEnter={(event) => event.pointerType === "mouse" && tryOn(item.name, { ...item.design, picture: api.design.picture })}
                     >
-                      <Tile src={savedPicture(item.design)} picture={savedPicture(item.design) ? null : api.tilePicture} layers={item.design.layers} texts={item.design.texts} className={styles.tileThumb} width={160} height={112} />
+                      <Tile source={savedPicture(item.design)} layers={item.design.layers} className={styles.tileThumb} width={160} height={112} />
                       <span className={styles.tileName}>{item.name}</span>
                     </button>
                   )}

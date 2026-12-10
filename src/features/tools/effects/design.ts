@@ -110,6 +110,15 @@ export const frameName = (frame: Frame) => FRAMES.find((f) => f.id === frame)?.l
 
 /** How the picture sits in the frame: its centre's offset (fractions of the picture) and a zoom from 1 to 4. */
 export type Framing = { x: number; y: number; zoom: number };
+
+/** A point on the frame, as shares of its width and its height. */
+export type Point = { readonly x: number; readonly y: number };
+
+/**
+ * A brush stroke on a layer's painted mask: from one point of the frame to another, the brush's radius (a share of the
+ * frame's long side), whether it erases, and the frame's shape (its width over its height).
+ */
+export type Stroke = { readonly from: Point; readonly to: Point; readonly brush: number; readonly erase: boolean; readonly aspect: number };
 export const CENTRED: Framing = { x: 0, y: 0, zoom: 1 };
 
 export type TextPlacement = "over" | "in" | "inside";
@@ -156,6 +165,15 @@ export type Design = {
 };
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+/** Whether two values hold the same plain data (designs are plain data: no dates, maps or cycles). */
+export function sameData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => Object.hasOwn(b, key) && sameData((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
+}
 
 let counter = 0;
 /** A short id, unique in this page's life. */
@@ -215,9 +233,9 @@ export function isShown(when: ShowWhen | undefined, values: LayerValues): boolea
 export const usesPictureColours = (effect: EffectEntry, values: LayerValues) => Boolean(effect.colours.original) && values.colour === "image";
 
 /** A new layer of an effect, at its defaults, over everything. */
-export function newLayer(effectId: string): Layer {
+export function newLayer(effectId: string, id = newId("l")): Layer {
   const effect = effectById(effectId) ?? EFFECTS[0];
-  return { id: newId("l"), effect: effect.id, preset: null, values: defaultValues(effect), tone: { ...effect.tone }, blend: "source-over", opacity: 1, mask: DEFAULT_MASK, hidden: false };
+  return { id, effect: effect.id, preset: null, values: defaultValues(effect), tone: { ...effect.tone }, blend: "source-over", opacity: 1, mask: DEFAULT_MASK, hidden: false };
 }
 
 /**
@@ -250,25 +268,18 @@ export const resetLayer = (layer: Layer) => swapEffect(layer, layer.effect);
  * A layer made from a preset: the effect's defaults; a preset after a work then brings its values and tone, and its
  * credit. A house preset is its effect at its defaults, so its layer is the effect's own.
  */
-export function presetLayer(preset: EffectPreset | { effect: string }): Layer {
-  const layer = newLayer(preset.effect);
+export function presetLayer(preset: EffectPreset | { effect: string }, id?: string): Layer {
+  const layer = newLayer(preset.effect, id);
   if (!("values" in preset)) return layer;
   return { ...layer, preset: preset.post, values: { ...layer.values, ...preset.values }, tone: { ...layer.tone, ...preset.tone } };
 }
 
-export const updateLayer = (design: Design, id: string, change: (layer: Layer) => Layer): Design => ({
-  ...design,
-  layers: design.layers.map((layer) => (layer.id === id ? change(layer) : layer)),
-});
-
-/** Adds a layer on top; nothing when the stack is full. */
-export function addLayer(design: Design, effectId: string): { design: Design; layer: Layer | null } {
+/** Adds a layer on top (`id` names it); nothing when the stack is full. */
+export function addLayer(design: Design, effectId: string, id?: string): { design: Design; layer: Layer | null } {
   if (design.layers.length >= MAX_LAYERS) return { design, layer: null };
-  const layer = newLayer(effectId);
+  const layer = newLayer(effectId, id);
   return { design: { ...design, layers: [...design.layers, layer] }, layer };
 }
-
-export const removeLayer = (design: Design, id: string): Design => ({ ...design, layers: design.layers.filter((layer) => layer.id !== id) });
 
 /** What a tile in the sidebar puts in the design: an effect at its defaults, or a preset after a work. */
 export type LayerSource = { effect: string } | { preset: PresetId };
@@ -279,22 +290,25 @@ export type LayerSource = { effect: string } | { preset: PresetId };
  */
 export const heldBy = (layer: Layer, source: LayerSource) => ("preset" in source ? layer.preset === source.preset : layer.effect === source.effect);
 
-/** Adds a preset's layer on top; nothing when the stack is full or the id names no preset after a work. */
-export function addPreset(design: Design, id: PresetId): { design: Design; layer: Layer | null } {
-  const preset = presetById(id);
+/**
+ * Adds a preset's layer on top (`layerId` names it); nothing when the stack is full or `presetId` names no preset after
+ * a work.
+ */
+export function addPreset(design: Design, presetId: PresetId, layerId?: string): { design: Design; layer: Layer | null } {
+  const preset = presetById(presetId);
   if (preset?.kind !== "work" || design.layers.length >= MAX_LAYERS) return { design, layer: null };
-  const layer = presetLayer(preset);
+  const layer = presetLayer(preset, layerId);
   return { design: { ...design, layers: [...design.layers, layer] }, layer };
 }
 
 /**
  * A click on a tile in the sidebar: it takes out the layers the tile holds, when the design has any; else it adds
- * the tile's layer on top (nothing when the stack is full).
+ * the tile's layer on top, named `id` (nothing when the stack is full).
  */
-export function toggleSource(design: Design, source: LayerSource): { design: Design; added: Layer | null; removed: readonly Layer[] } {
+export function toggleSource(design: Design, source: LayerSource, id?: string): { design: Design; added: Layer | null; removed: readonly Layer[] } {
   const removed = design.layers.filter((layer) => heldBy(layer, source));
   if (removed.length) return { design: { ...design, layers: design.layers.filter((layer) => !removed.includes(layer)) }, added: null, removed };
-  const { design: next, layer } = "preset" in source ? addPreset(design, source.preset) : addLayer(design, source.effect);
+  const { design: next, layer } = "preset" in source ? addPreset(design, source.preset, id) : addLayer(design, source.effect, id);
   return { design: next, added: layer, removed };
 }
 
@@ -324,6 +338,11 @@ export function moveLayer(design: Design, id: string, by: number): Design {
  */
 export function paintMask(paint: string, x: number, y: number, radius: number, level: number, hardness = 0.6, aspect = 1): string {
   const cells = paint.split("");
+  dab(cells, x, y, radius, level, hardness, aspect);
+  return cells.join("");
+}
+
+function dab(cells: string[], x: number, y: number, radius: number, level: number, hardness: number, aspect: number) {
   const cx = x * MASK_GRID;
   const cy = y * MASK_GRID;
   const rx = Math.max(0.5, radius * MASK_GRID * Math.max(1, 1 / aspect));
@@ -338,6 +357,25 @@ export function paintMask(paint: string, x: number, y: number, radius: number, l
       const next = Math.round(now + (level - now) * strength);
       cells[at] = clamp(next, 0, MASK_LEVELS - 1).toString(16);
     }
+  }
+}
+
+/** The most dabs one stroke lays: far more than a stroke across the frame needs at the smallest brush. */
+const MAX_DABS = 512;
+
+/**
+ * A brush stroke on a painted mask, from one point of the frame to another (fractions of its width and height): the
+ * round brush laid along the way every 0.4 of its radius, so a quick stroke leaves no gaps. A stroke that doesn't
+ * move is one dab. The radius is a fraction of the frame's long side, and `aspect` its width over its height.
+ */
+export function paintStroke(paint: string, from: Point, to: Point, radius: number, level: number, aspect = 1): string {
+  const cells = paint.split("");
+  // the way's length in the radius's own unit, the frame's long side
+  const length = Math.hypot((to.x - from.x) * Math.min(1, aspect), (to.y - from.y) * Math.min(1, 1 / aspect));
+  const dabs = Math.min(MAX_DABS, Math.max(1, Math.ceil(length / Math.max(1e-3, radius * 0.4))));
+  for (let i = 1; i <= dabs; i++) {
+    const t = from.x === to.x && from.y === to.y ? 1 : i / dabs;
+    dab(cells, from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t, radius, level, 0.6, aspect);
   }
   return cells.join("");
 }
@@ -396,11 +434,14 @@ export function clampText(text: TextBlock): TextBlock {
 
 export const removeText = (design: Design, id: string): Design => ({ ...design, texts: design.texts.filter((text) => text.id !== id) });
 
-/** The framing kept in bounds: a zoom from 1 to 4, the centre never past the picture's edge. */
+/**
+ * The framing within the bounds of every frame: a zoom from 1 to 4, the picture's centre at most half the picture off
+ * the frame's. How far it can really move depends on the frame's shape and the picture's; the stage fits it to
+ * those where it draws (stage.ts, fitFraming), so a framing set in one frame comes back when that frame does.
+ */
 export function clampFraming(framing: Framing): Framing {
-  const zoom = clamp(framing.zoom, 1, MAX_ZOOM);
-  const room = 0.5 - 0.5 / zoom;
-  return { zoom, x: clamp(framing.x, -room, room), y: clamp(framing.y, -room, room) };
+  // + 0: no -0
+  return { zoom: clamp(framing.zoom, 1, MAX_ZOOM), x: clamp(framing.x, -0.5, 0.5) + 0, y: clamp(framing.y, -0.5, 0.5) + 0 };
 }
 
 /** The design a first visit opens on: the opening picture with Halftone, one of the house presets. */

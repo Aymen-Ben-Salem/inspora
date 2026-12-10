@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import type { Layer, PictureRef, TextBlock } from "@/features/tools/effects/design";
-import { CENTRED } from "@/features/tools/effects/design";
+import { paletteFromPixels } from "@/features/tools/color/image-palette";
+import type { PictureRef } from "@/features/tools/effects/design";
 import { libraryImage, libraryUrl } from "@/features/tools/effects/library";
-import { type Picture, renderDesign } from "./render";
+import type { PictureSource } from "@/features/tools/effects/engine/protocol";
 
-/** One of your images: kept on this device for this visit (the mockup keeps them in memory only). */
-export type OwnImage = { id: string; name: string; url: string; tileUrl: string; w: number; h: number; bytes: number };
+/**
+ * One of your images: kept on this device for this visit (ticket 06 keeps them in the browser). The engine draws on
+ * its file; tiles on a small copy; the Image tab shows the copy by its address.
+ */
+export type OwnImage = { id: string; name: string; file: Blob; url: string; tile: Blob; tileUrl: string; w: number; h: number; bytes: number };
 
 const loads = new Map<string, Promise<HTMLImageElement>>();
 /** An image, loaded once a page and kept: library pictures come from our storage, so they ask for CORS. */
@@ -40,91 +42,30 @@ export function pictureSource(ref: PictureRef, media: string, own: readonly OwnI
   return image ? { url: libraryUrl(media, image.id, size), w: image.w, h: image.h, name: image.title } : null;
 }
 
-/** The picture a design is on, once loaded (null while it loads). */
-export function usePicture(ref: PictureRef, media: string, own: readonly OwnImage[], size: "full" | "tile"): Picture | null {
-  const source = pictureSource(ref, media, own, size);
-  const url = source?.url ?? null;
-  const [loaded, setLoaded] = useState<{ url: string; picture: Picture } | null>(null);
-  useEffect(() => {
-    if (!url) return;
-    let live = true;
-    loadImage(url).then(
-      (image) => live && setLoaded({ url, picture: { image, w: image.naturalWidth, h: image.naturalHeight } }),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [url]);
-  return loaded && loaded.url === url ? loaded.picture : null;
+/** Up to `count` colours that stand for a picture, darkest first, read from its tile (the Colours tab's From your picture). */
+export async function pictureColours(url: string, count = 5): Promise<string[] | null> {
+  const image = await loadImage(url);
+  const width = 96;
+  const height = Math.max(1, Math.min(384, Math.round((width * image.naturalHeight) / Math.max(1, image.naturalWidth))));
+  const canvas = document.createElement("canvas");
+  Object.assign(canvas, { width, height });
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) return null;
+  context.drawImage(image, 0, 0, width, height);
+  return paletteFromPixels(context.getImageData(0, 0, width, height).data, count);
 }
 
-// Tiles draw in a queue, a few milliseconds a frame, and only while on screen: 80 effects and the presets never
-// hold up the page.
-const queue = new Map<HTMLCanvasElement, () => void>();
-let pumping = false;
-function pump() {
-  const start = performance.now();
-  for (const [canvas, job] of queue) {
-    queue.delete(canvas);
-    job();
-    if (performance.now() - start > 8) break;
-  }
-  if (queue.size) requestAnimationFrame(pump);
-  else pumping = false;
-}
-function enqueue(canvas: HTMLCanvasElement, job: () => void) {
-  queue.set(canvas, job);
-  if (!pumping) {
-    pumping = true;
-    requestAnimationFrame(pump);
-  }
-}
+/** A picture as an engine takes it, with a key that names it: the same picture at the same size has the same key. */
+export type EnginePicture = { readonly key: string } & PictureSource;
 
-/**
- * A look as a still: drawn when the tile comes into view and again when what it shows changes. It draws on `picture`,
- * or, given `src` instead, on a picture of its own that it loads once in view (an effect's or a preset's tile).
- */
-export function Tile({ picture, src, layers, texts, className, width, height }: { picture?: Picture | null; src?: string; layers: readonly Layer[]; texts?: readonly TextBlock[]; className?: string; width: number; height: number }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [seen, setSeen] = useState(false);
-  const [own, setOwn] = useState<{ src: string; picture: Picture } | null>(null);
-  useEffect(() => {
-    if (!src || !seen) return;
-    let live = true;
-    loadImage(src).then(
-      (image) => live && setOwn({ src, picture: { image, w: image.naturalWidth, h: image.naturalHeight } }),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [src, seen]);
-  const shown = picture ?? (own && own.src === src ? own.picture : null);
-  const key = JSON.stringify([layers, texts]);
-  const latest = useRef({ layers, texts });
-  useEffect(() => {
-    latest.current = { layers, texts };
-  });
-  useEffect(() => {
-    const node = canvas.current;
-    if (!node || seen) return;
-    const observer = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setSeen(true), { rootMargin: "160px" });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [seen]);
-  useEffect(() => {
-    const node = canvas.current;
-    if (!node || !shown || !seen) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.round(width * dpr);
-    const h = Math.round(height * dpr);
-    if (node.width !== w || node.height !== h) Object.assign(node, { width: w, height: h });
-    enqueue(node, () => renderDesign(node, shown, { framing: CENTRED, layers: latest.current.layers, texts: latest.current.texts ?? [] }, { overText: true }));
-    return () => {
-      queue.delete(node);
-    };
-    // the key holds everything the tile shows
-  }, [shown, seen, key, width, height]);
-  return <canvas ref={canvas} width={width} height={height} className={className} aria-hidden="true" />;
+/** The picture as the engine takes it: a library picture by its address, at full size or as a tile, or your file. */
+export function enginePicture(ref: PictureRef, media: string, own: readonly OwnImage[], size: "full" | "tile"): EnginePicture | null {
+  if (ref.kind === "own") {
+    const image = own.find((o) => o.id === ref.id);
+    return image ? { key: `own:${image.id}:${size}`, blob: size === "tile" ? image.tile : image.file } : null;
+  }
+  const image = libraryImage(ref.id);
+  if (!image) return null;
+  const url = libraryUrl(media, image.id, size);
+  return { key: url, url };
 }

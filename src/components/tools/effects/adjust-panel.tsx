@@ -2,24 +2,22 @@
 
 import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useRef, useState } from "react";
 import { Eye, EyeOff, GripVertical, Layers, Paintbrush, RotateCcw, Trash2 } from "lucide-react";
-import { BLENDS, type Layer, MASK_GRID, MASK_KINDS, MASK_LEVELS, MAX_LAYERS, EMPTY_PAINT, DEFAULT_MASK, isShown, moveLayer, removeLayer, resetLayer, setValue } from "@/features/tools/effects/design";
+import { BLENDS, type Layer, MASK_GRID, MASK_KINDS, MASK_LEVELS, MAX_LAYERS, EMPTY_PAINT, DEFAULT_MASK } from "@/features/tools/effects/design";
 import { presetName } from "@/features/tools/effects/presets";
-import { type EffectEntry, type EffectSetting, effectById } from "@/features/tools/effects/table";
+import { type SettingControl, settingsForm } from "@/features/tools/effects/settings-form";
+import { type EffectEntry, type Tone, effectById } from "@/features/tools/effects/table";
 import { Group, chooseRadio } from "../picker";
 import styles from "../tools.module.css";
-import { Choice, Fold, Slider, Toggle } from "./controls";
+import { Choice, Fold, Slider, Toggle, WordField } from "./controls";
 import type { EditorApi } from "./editor-api";
-import { Tile } from "./pictures";
+import { Tile } from "./tiles";
 import { effectName, layerName } from "./presets-panel";
 import fx from "./effects.module.css";
 
 // The Adjust tab: your layers (up to four, top first; an effect or preset picked in the sidebar comes in on top, a
 // preset's as its effect, with the work's settings and the preset's name under it), then the picked layer's effect
-// settings, its tone, how it blends and where it shows. One Reset puts the effect's settings and tone back to its
-// defaults.
-
-/** Past this many settings, the rest fold under Advanced. */
-const SHOWN_SETTINGS = 5;
+// settings, made from the effect's own description (settings-form.ts), its tone, how it blends and where it shows.
+// One Reset puts the effect's settings and tone back to its defaults.
 
 export const blendName = (blend: Layer["blend"]) => BLENDS.find((b) => b.id === blend)?.label ?? "Normal";
 /** A layer's blend, opacity and mask, said only when they aren't the plain ones. */
@@ -32,62 +30,40 @@ export function layerSummary(layer: Layer) {
   return parts.filter(Boolean).join(" · ");
 }
 
-/** One setting of an effect: a slider, a switch of up to three choices, a menu, or a word. */
-function SettingControl({ setting, layer, api, effectName }: { setting: EffectSetting; layer: Layer; api: EditorApi; effectName: string }) {
+/** One setting of an effect, as its description makes it: a slider, a switch of up to three choices, a menu, or a word. */
+function Setting({ control, layer, api, effectName }: { control: SettingControl; layer: Layer; api: EditorApi; effectName: string }) {
+  const { setting, tip } = control;
   const value = layer.values[setting.key];
-  if (setting.type === "number") {
-    return (
-      <Slider
-        label={setting.label}
-        name={`${effectName} ${setting.label.toLowerCase()}`}
-        value={Number(value ?? setting.value)}
-        min={setting.min}
-        max={setting.max}
-        step={setting.step}
-        onLive={(v) => api.setLayer((l) => setValue(l, setting.key, v), true)}
-        onCommit={api.commit}
-      />
-    );
+  const name = `${effectName} ${setting.label.toLowerCase()}`;
+  const set = (v: number | string, live?: boolean) => api.change({ kind: "value", layer: layer.id, key: setting.key, value: v }, live);
+  if (control.control === "slider") {
+    const { min, max, step } = control.setting;
+    return <Slider label={setting.label} name={name} tip={tip} value={Number(value ?? setting.value)} min={min} max={max} step={step} onLive={(v) => set(v, true)} onCommit={api.commit} />;
   }
-  if (setting.type === "choice") {
-    return <Choice label={setting.label} name={`${effectName} ${setting.label.toLowerCase()}`} value={String(value ?? setting.value)} options={setting.options} onChange={(v) => api.setLayer((l) => setValue(l, setting.key, v))} />;
+  if (control.control === "word") {
+    return <WordField label={setting.label} name={name} tip={tip} value={String(value ?? "")} maxLength={control.setting.maxLength} onLive={(v) => set(v, true)} onCommit={api.commit} />;
   }
-  return (
-    <label className={fx.wordField}>
-      <span className={styles.fieldLabel}>{setting.label}</span>
-      <input
-        className={styles.hexField}
-        value={String(value ?? "")}
-        maxLength={setting.maxLength}
-        spellCheck={false}
-        onChange={(e) => api.setLayer((l) => setValue(l, setting.key, e.target.value), true)}
-        onBlur={api.commit}
-      />
-    </label>
-  );
+  return <Choice label={setting.label} name={name} tip={tip} value={String(value ?? setting.value)} options={control.options} menu={control.control === "menu"} onChange={(v) => set(v)} />;
 }
 
 /** The picked layer's effect: its kind first, five settings, then Advanced. Reset covers these and the tone. */
 function EffectSettings({ layer, effect, api }: { layer: Layer; effect: EffectEntry; api: EditorApi }) {
-  const shown = effect.settings.filter((s) => isShown(s.when, layer.values));
-  const kind = shown.find((s) => s.key === effect.kind);
-  const rest = shown.filter((s) => s !== kind);
-  const first = rest.slice(0, SHOWN_SETTINGS);
-  const more = rest.slice(SHOWN_SETTINGS);
+  const form = settingsForm(effect, layer.values);
+  const item = (control: SettingControl) => <Setting key={control.setting.key} control={control} layer={layer} api={api} effectName={effect.name} />;
   return (
     <Group
       title={effect.name}
       action={
-        <button type="button" className={styles.headAction} aria-label={`Reset ${effect.name} to its defaults`} onClick={() => api.setLayer(resetLayer)}>
+        <button type="button" className={styles.headAction} aria-label={`Reset ${effect.name} to its defaults`} onClick={() => api.change({ kind: "reset", layer: layer.id })}>
           <RotateCcw size={13} aria-hidden="true" />Reset
         </button>
       }
     >
-      {kind ? <SettingControl setting={kind} layer={layer} api={api} effectName={effect.name} /> : null}
-      {first.map((s) => <SettingControl key={s.key} setting={s} layer={layer} api={api} effectName={effect.name} />)}
-      {more.length ? (
-        <Fold label="Advanced" count={more.length}>
-          {more.map((s) => <SettingControl key={s.key} setting={s} layer={layer} api={api} effectName={effect.name} />)}
+      {form.kind ? item(form.kind) : null}
+      {form.shown.map(item)}
+      {form.advanced.length ? (
+        <Fold label="Advanced" count={form.advanced.length}>
+          {form.advanced.map(item)}
         </Fold>
       ) : null}
     </Group>
@@ -97,7 +73,7 @@ function EffectSettings({ layer, effect, api }: { layer: Layer; effect: EffectEn
 /** The tone pass around the effect: Contrast, Light and Invert before it; Grain, Glow, Chroma and Vignette after. */
 function ToneSettings({ layer, effect, api }: { layer: Layer; effect: EffectEntry; api: EditorApi }) {
   const tone = layer.tone;
-  const set = (patch: Partial<Layer["tone"]>, live?: boolean) => api.setLayer((l) => ({ ...l, tone: { ...l.tone, ...patch } }), live);
+  const set = (patch: Partial<Tone>, live?: boolean) => api.change({ kind: "tone", layer: layer.id, tone: patch }, live);
   const slider = (key: "contrast" | "light" | "grain" | "glow" | "chroma" | "vignette", label: string, min: number, max: number) => (
     <Slider key={key} label={label} name={`${effect.name} ${label.toLowerCase()}`} value={tone[key]} min={min} max={max} step={0.01} onLive={(v) => set({ [key]: v }, true)} onCommit={api.commit} />
   );
@@ -118,7 +94,7 @@ function ToneSettings({ layer, effect, api }: { layer: Layer; effect: EffectEntr
 /** Where the layer shows: everywhere, a fade, a spot, painted, or by the picture's tones; any of them inverted. */
 function MaskSettings({ layer, api, painting, setPainting }: { layer: Layer; api: EditorApi; painting: { brush: number; erase: boolean }; setPainting: (p: { brush: number; erase: boolean }) => void }) {
   const { mask } = layer;
-  const setMask = (patch: Partial<Layer["mask"]>, live?: boolean) => api.setLayer((l) => ({ ...l, mask: { ...l.mask, ...patch } }), live);
+  const setMask = (patch: Partial<Layer["mask"]>, live?: boolean) => api.change({ kind: "mask", layer: layer.id, mask: patch }, live);
   const at = MASK_KINDS.findIndex((k) => k.id === mask.kind);
   return (
     <Group title="Mask">
@@ -138,7 +114,7 @@ function MaskSettings({ layer, api, painting, setPainting }: { layer: Layer; api
         <>
           <Slider label="Size" value={mask.spot.r} min={0.02} max={1} step={0.01} onLive={(v) => setMask({ spot: { ...mask.spot, r: v } }, true)} onCommit={api.commit} />
           <Slider label="Softness" value={mask.spot.soft} min={0} max={1} step={0.01} onLive={(v) => setMask({ spot: { ...mask.spot, soft: v } }, true)} onCommit={api.commit} />
-          <p className={styles.note}>Drag on the picture to place it.</p>
+          <p className={styles.note}>Drag on the picture to place it, or use the arrow keys on it.</p>
         </>
       ) : null}
       {mask.kind === "paint" ? (
@@ -191,42 +167,42 @@ export function AdjustPanel({ api, fresh, painting, setPainting }: Props) {
 
   const remove = (layer: Layer) => {
     const before = design;
-    api.set(removeLayer(design, layer.id));
+    api.change({ kind: "remove", layer: layer.id });
     if (picked?.id === layer.id) {
       const rest = design.layers.filter((l) => l.id !== layer.id);
       api.pickLayer(rest.at(-1)?.id ?? null);
     }
     api.say(`Removed ${layerName(layer)}`, () => {
-      api.set(before);
+      api.change({ kind: "design", design: before });
       api.pickLayer(layer.id);
     });
   };
   const onRowKey = (event: ReactKeyboardEvent<HTMLElement>, layer: Layer) => {
     if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
     event.preventDefault();
-    api.set(moveLayer(design, layer.id, event.key === "ArrowUp" ? 1 : -1));
+    api.change({ kind: "move", layer: layer.id, by: event.key === "ArrowUp" ? 1 : -1 });
     requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-layer="${layer.id}"] button`)?.focus());
   };
-  // Dragging a row by its grip: the row it is over is where it lands.
-  const rowAt = (clientY: number) => {
-    const rows = [...(list.current?.querySelectorAll<HTMLElement>("li") ?? [])];
-    const i = rows.findIndex((row) => clientY < row.getBoundingClientRect().top + row.offsetHeight / 2);
-    return i < 0 ? rows.length - 1 : i;
-  };
+  // Dragging a row by its grip: it lands in the gap the pointer is nearest, which a line marks. The gaps count from the
+  // top: 0 above the first row, the number of rows below the last.
+  const gapAt = (clientY: number) => [...(list.current?.querySelectorAll<HTMLElement>("li") ?? [])].filter((row) => row.getBoundingClientRect().top + row.offsetHeight / 2 < clientY).length;
   const startDrag = (event: ReactPointerEvent<HTMLElement>, layer: Layer) => {
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragging({ id: layer.id, over: top.findIndex((l) => l.id === layer.id) });
   };
   const moveDrag = (event: ReactPointerEvent<HTMLElement>) => {
     if (!dragging) return;
-    const over = rowAt(event.clientY);
+    const over = gapAt(event.clientY);
     if (over !== dragging.over) setDragging({ ...dragging, over });
   };
+  // the gaps on either side of the lifted row leave it where it is
+  const lifted = dragging ? top.findIndex((l) => l.id === dragging.id) : -1;
+  const dropGap = dragging && dragging.over !== lifted && dragging.over !== lifted + 1 ? dragging.over : null;
   const endDrag = () => {
     if (!dragging) return;
-    const from = top.findIndex((l) => l.id === dragging.id);
-    // the list shows the top first; the stack is bottom first
-    if (from >= 0 && dragging.over !== from) api.set(moveLayer(design, dragging.id, from - dragging.over));
+    // its place once lifted out: a gap below it is one place higher; the list shows the top first, the stack is bottom first
+    const to = dropGap === null ? lifted : dropGap > lifted ? dropGap - 1 : dropGap;
+    if (lifted >= 0 && to !== lifted) api.change({ kind: "move", layer: dragging.id, by: lifted - to });
     setDragging(null);
   };
 
@@ -241,7 +217,7 @@ export function AdjustPanel({ api, fresh, painting, setPainting }: Props) {
               const detail = [presetName(layer.preset), layerSummary(layer)].filter(Boolean).join(" · ");
               const isPicked = picked?.id === layer.id;
               return (
-                <li key={layer.id} data-layer={layer.id} data-picked={isPicked || undefined} data-fresh={fresh === layer.id || undefined} data-hidden={layer.hidden || undefined} data-drop={dragging && dragging.id !== layer.id && dragging.over === i ? "true" : undefined} data-lifted={dragging?.id === layer.id || undefined}>
+                <li key={layer.id} data-layer={layer.id} data-picked={isPicked || undefined} data-fresh={fresh === layer.id || undefined} data-hidden={layer.hidden || undefined} data-drop={dropGap === i ? "before" : dropGap === top.length && i === top.length - 1 ? "after" : undefined} data-lifted={dragging?.id === layer.id || undefined}>
                   <span
                     className={fx.grip}
                     aria-hidden="true"
@@ -253,13 +229,13 @@ export function AdjustPanel({ api, fresh, painting, setPainting }: Props) {
                     <GripVertical size={14} />
                   </span>
                   <button type="button" className={fx.layerPick} aria-pressed={isPicked} onClick={() => api.pickLayer(layer.id)} onKeyDown={(e) => onRowKey(e, layer)}>
-                    <Tile picture={api.tilePicture} layers={[{ ...layer, hidden: false, mask: { ...layer.mask, kind: "none", invert: false }, blend: "source-over", opacity: 1 }]} className={fx.layerThumb} width={44} height={32} />
+                    <Tile source={api.tilePicture} layers={[{ ...layer, hidden: false, mask: DEFAULT_MASK, blend: "source-over", opacity: 1 }]} className={fx.layerThumb} width={44} height={32} />
                     <span className={fx.layerText}>
                       <b>{effectName(layer)}</b>
                       {detail ? <span>{detail}</span> : null}
                     </span>
                   </button>
-                  <button type="button" className={styles.iconButton} aria-pressed={layer.hidden} aria-label={layer.hidden ? `Show ${name}` : `Hide ${name}`} data-tip={layer.hidden ? "Show" : "Hide"} data-tip-side="bottom-end" onClick={() => api.set({ ...design, layers: design.layers.map((l) => (l.id === layer.id ? { ...l, hidden: !l.hidden } : l)) })}>
+                  <button type="button" className={styles.iconButton} aria-pressed={layer.hidden} aria-label={layer.hidden ? `Show ${name}` : `Hide ${name}`} data-tip={layer.hidden ? "Show" : "Hide"} data-tip-side="bottom-end" onClick={() => api.change({ kind: "hide", layer: layer.id, hidden: !layer.hidden })}>
                     {layer.hidden ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
                   </button>
                   <button type="button" className={styles.iconButton} aria-label={`Delete ${name}`} data-tip="Delete" data-tip-side="bottom-end" onClick={() => remove(layer)}>
@@ -282,8 +258,8 @@ export function AdjustPanel({ api, fresh, painting, setPainting }: Props) {
           <EffectSettings layer={picked} effect={effect} api={api} />
           <ToneSettings layer={picked} effect={effect} api={api} />
           <Group title="Layer">
-            <Choice label="Blend" value={picked.blend} options={BLENDS.map((b) => ({ value: b.id, label: b.label }))} onChange={(blend) => api.setLayer((l) => ({ ...l, blend: blend as Layer["blend"] }))} />
-            <Slider label="Opacity" value={Math.round(picked.opacity * 100)} min={0} max={100} step={1} unit="%" onLive={(v) => api.setLayer((l) => ({ ...l, opacity: v / 100 }), true)} onCommit={api.commit} />
+            <Choice label="Blend" value={picked.blend} options={BLENDS.map((b) => ({ value: b.id, label: b.label }))} onChange={(blend) => api.change({ kind: "blend", layer: picked.id, blend: blend as Layer["blend"] })} />
+            <Slider label="Opacity" value={Math.round(picked.opacity * 100)} min={0} max={100} step={1} unit="%" onLive={(v) => api.change({ kind: "opacity", layer: picked.id, opacity: v / 100 }, true)} onCommit={api.commit} />
           </Group>
           <MaskSettings layer={picked} api={api} painting={painting} setPainting={setPainting} />
         </>

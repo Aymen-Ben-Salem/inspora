@@ -18,6 +18,7 @@ import {
   moveLayer,
   newLayer,
   paintMask,
+  paintStroke,
   presetLayer,
   resetLayer,
   setValue,
@@ -93,6 +94,28 @@ describe("a design's layers", () => {
     const row = painted.slice(32 * 64, 33 * 64).replace(/0/g, "").length;
     const column = Array.from({ length: 64 }, (_, r) => painted[r * 64 + 32]).filter((c) => c !== "0").length;
     expect(column / row).toBeCloseTo(2, 0);
+  });
+
+  it("lays a stroke with no gaps, however quick, in the brush's own unit on any frame", () => {
+    const painted = paintStroke(EMPTY_PAINT, { x: 0.05, y: 0.2 }, { x: 0.95, y: 0.8 }, 0.03, 15);
+    // every cell the line passes through is painted
+    for (let t = 0.02; t <= 1; t += 0.01) {
+      const x = 0.05 + 0.9 * t;
+      const y = 0.2 + 0.6 * t;
+      expect(painted[Math.floor(y * 64) * 64 + Math.floor(x * 64)]).toBe("f");
+    }
+    // a stroke that doesn't move is one dab, as paintMask lays it
+    expect(paintStroke(EMPTY_PAINT, { x: 0.5, y: 0.5 }, { x: 0.5, y: 0.5 }, 0.05, 15)).toBe(paintMask(EMPTY_PAINT, 0.5, 0.5, 0.05, 15));
+    // on a 2:1 frame a stroke across is as long as the long side; its brush still spans twice the rows it spans columns
+    const wide = paintStroke(EMPTY_PAINT, { x: 0.1, y: 0.5 }, { x: 0.9, y: 0.5 }, 0.05, 15, 2);
+    const column = Array.from({ length: 64 }, (_, r) => wide[r * 64 + 32]).filter((c) => c !== "0").length;
+    expect(column).toBeGreaterThanOrEqual(12);
+    expect(wide.slice(32 * 64, 33 * 64).slice(8, 56)).toBe("f".repeat(48));
+  });
+
+  it("erases a stroke back to nothing", () => {
+    const painted = paintStroke(EMPTY_PAINT, { x: 0.2, y: 0.3 }, { x: 0.7, y: 0.6 }, 0.04, 15);
+    expect(paintStroke(painted, { x: 0.2, y: 0.3 }, { x: 0.7, y: 0.6 }, 0.12, 0)).toBe(EMPTY_PAINT);
   });
 });
 
@@ -210,9 +233,10 @@ describe("text blocks and framing", () => {
     expect(Object.fromEntries(FONT_GROUPS.map((g) => [g.id, FONTS.filter((f) => f.group === g.id).length]))).toEqual({ display: 23, sans: 18, serif: 15, pixel: 11, mono: 8, hand: 7 });
   });
 
-  it("zooms up to 4× and never pans past the picture's edge", () => {
-    expect(clampFraming({ x: 1, y: -1, zoom: 9 })).toEqual({ x: 0.375, y: -0.375, zoom: 4 });
-    expect(clampFraming({ x: 0.3, y: 0, zoom: 1 })).toEqual({ x: 0, y: 0, zoom: 1 });
+  it("keeps the framing within every frame's bounds: a zoom from 1 to 4, the centre at most half the picture off", () => {
+    expect(clampFraming({ x: 1, y: -1, zoom: 9 })).toEqual({ x: 0.5, y: -0.5, zoom: 4 });
+    // how far it really moves depends on the frame's shape: the stage fits it where it draws (stage.test.ts)
+    expect(clampFraming({ x: 0.3, y: 0, zoom: 1 })).toEqual({ x: 0.3, y: 0, zoom: 1 });
   });
 
   it("splits for X into tall parts with X's gap between them", () => {
@@ -250,7 +274,7 @@ describe("a design kept in this browser", () => {
       origin: { preset: "house:nope", palette: "x y" },
     })!;
     expect(read.frame).toBe("fill");
-    expect(read.framing).toEqual({ x: 0.375, y: 0, zoom: 4 });
+    expect(read.framing).toEqual({ x: 0.5, y: 0, zoom: 4 });
     expect(read.layers).toHaveLength(3);
     expect(read.layers.map((l) => l.preset)).toEqual([null, null, null]);
     expect(read.layers[0]).toMatchObject({ effect: "halftone", blend: "source-over", opacity: 1, mask: { kind: "paint", paint: EMPTY_PAINT } });

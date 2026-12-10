@@ -22,7 +22,8 @@ export type EffectCategory = (typeof EFFECT_CATEGORIES)[number]["id"];
 /** When a setting shows: every condition holds for the effect's settings as they are now. */
 export type ShowWhen = readonly ({ key: string; is: readonly string[] } | { key: string; not: readonly string[] } | { key: string; above: number })[];
 
-export type NumberSetting = { type: "number"; key: string; label: string; min: number; max: number; step: number; value: number; when?: ShowWhen };
+/** `tip`: a few words for a setting that can't explain itself (spec, Porting step 8); most have none. */
+export type NumberSetting = { type: "number"; key: string; label: string; min: number; max: number; step: number; value: number; when?: ShowWhen; tip?: string };
 /** `unbuilt`: a kind the engine can't draw yet; the ticket that builds it takes the mark off. */
 export type ChoiceOption = { value: string; label: string; unbuilt?: true };
 export type ChoiceSetting = {
@@ -34,8 +35,9 @@ export type ChoiceSetting = {
   when?: ShowWhen;
   /** Settings a choice brings with it: a kind's own defaults, put back when another kind is chosen. */
   brings?: Readonly<Record<string, Readonly<Record<string, number | string>>>>;
+  tip?: string;
 };
-export type WordSetting = { type: "word"; key: string; label: string; value: string; maxLength: number; when?: ShowWhen };
+export type WordSetting = { type: "word"; key: string; label: string; value: string; maxLength: number; when?: ShowWhen; tip?: string };
 export type EffectSetting = NumberSetting | ChoiceSetting | WordSetting;
 
 export type ColourKey = "ink" | "ink2" | "ink3" | "paper";
@@ -897,7 +899,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     settings: [
       { type: "choice", key: "medium", label: "Medium", options: [{ value: "oil", label: "Oil" }, { value: "gouache", label: "Gouache" }, { value: "water", label: "Watercolour" }], value: "oil" },
       { type: "number", key: "brush", label: "Brush", min: 0, max: 1, step: 0.01, value: 0.5 },
-      { type: "number", key: "strokes", label: "Impasto", min: 0, max: 1, step: 0.01, value: 0.6, when: [{ key: "medium", is: ["oil"] }] },
+      { type: "number", key: "strokes", label: "Impasto", min: 0, max: 1, step: 0.01, value: 0.6, when: [{ key: "medium", is: ["oil"] }], tip: "How thick the paint stands, catching the light." },
       { type: "number", key: "wet", label: "Wet edges", min: 0, max: 1, step: 0.01, value: 0.5, when: [{ key: "medium", is: ["water"] }] },
     ],
     colours: { roles: [] },

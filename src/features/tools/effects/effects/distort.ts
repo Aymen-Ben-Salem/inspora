@@ -6,7 +6,8 @@ import { TONED_SHADERS, tonedPicture } from "../engine/helpers/toned";
 // picture round the point; Fisheye shows it through a round lens inscribed in the frame, the frame's paper outside
 // it. Split first smears the picture along its rows into a fading trail of colour (Colour turns the trail's hues), so
 // edges fan out into colour while flat areas keep theirs. Each output pixel reads the picture from a moved point.
-// Ported from his `drawDistort`, `lensWarp` and `lensSmear` at their final versions (effects.js at dd71277).
+// Ported from his `drawDistort`, `lensWarp` and `lensSmear` at their final versions (effects.js at dd71277), except
+// Fisheye's lens, which is our own (FIELD): his curve was measured from the post the kind came from.
 
 const MAX_TRAIL = 40;
 
@@ -31,14 +32,15 @@ uniform vec2 u_c;
 uniform float u_R;
 uniform float u_a;
 uniform float u_rmax;
-uniform vec3 u_fish;
+uniform vec2 u_fish; // the disc's radius, half the field of view
 uniform vec3 u_paper;
 const float TAU = 6.283185307179586;
 void main() {
   vec2 P = gl_FragCoord.xy * u_full / u_size, d = P - u_c, q = P;
   float r = length(d), cover = 1.0, t = r / u_R;
-  if (u_mode == 5) { // Fisheye: inside the disc the picture is read from ro (z - k (1 - ro^2)), ro the radius over the disc's
-    float ro = r / u_fish.x, g = ro < 1.0 ? u_fish.y - u_fish.z * (1.0 - ro * ro) : u_fish.y;
+  if (u_mode == 5) { // Fisheye: see FIELD
+    float ro = r / u_fish.x, th = u_fish.y;
+    float g = th < 1e-4 || ro >= 1.0 ? 1.0 : ro < 1e-4 ? th / tan(th) : tan(ro * th) / (ro * tan(th));
     q = u_c + d * g;
     cover = clamp(u_fish.x - r + 0.5, 0.0, 1.0); // a soft pixel at the rim
   } else if (u_mode == 4) { // Polar: across the frame goes round the point, down the frame goes out from it
@@ -61,6 +63,14 @@ void main() {
 }`;
 
 const MODES: Readonly<Record<string, number>> = { twirl: 0, bulge: 1, pinch: 2, ripple: 3, polar: 4, fisheye: 5 };
+
+/**
+ * Fisheye's lens, at Amount 1: half its field of view (75°). The lens is an equidistant fisheye looking at the picture:
+ * a pixel ro of the way to the disc's rim sees the angle ro × Amount × FIELD off the middle, which on the picture lies
+ * that angle's tangent out, scaled so the rim sees the picture under it. The middle is magnified (1.7× at Amount 0.8,
+ * 2.9× at 1) and the rim squeezed; Amount 0 leaves the picture as it is.
+ */
+const FIELD = (75 * Math.PI) / 180;
 
 /** The trail's offsets (draw pixels, each pixel reads the row at x - offset) and each channel's weights. */
 function trail(split: number, hue: number, full: number, scale: number) {
@@ -99,7 +109,7 @@ function render(gpu: Gpu, input: EffectInput): Surface {
     u_R: radius * Math.hypot(W, H) * 0.5,
     u_a: a,
     u_rmax: Math.hypot(Math.max(c[0], W - c[0]), Math.max(c[1], H - c[1])),
-    u_fish: [Math.max(2, radius * Math.min(W, H) * 0.5), 1 - 0.4 * a, 0.34 * a],
+    u_fish: [Math.max(2, radius * Math.min(W, H) * 0.5), a * FIELD],
     u_paper: input.colours.paper.map((v) => v / 255),
   });
   gpu.release(pic);

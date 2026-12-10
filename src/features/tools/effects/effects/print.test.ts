@@ -49,6 +49,9 @@ const CASES: Case[] = [
   { name: "typewriter", id: "typewriter", values: { detail: 40 }, scale: 3 },
   { name: "typewriter-two-fewer-marks", id: "typewriter", values: { detail: 50, ribbon: "two", tones: 5, field: 0.6 }, scale: 3 },
   { name: "typewriter-red-even-inverted", id: "typewriter", values: { detail: 40, ribbon: "red", strike: 0 }, tone: { invert: true }, scale: 3 },
+  { name: "receipt", id: "receipt", values: { detail: 160 }, scale: 3 },
+  { name: "receipt-matrix", id: "receipt", values: { kind: "matrix", detail: 300 }, scale: 3 },
+  { name: "receipt-bare-narrow-faded", id: "receipt", values: { detail: 120, text: "none", strip: 0.4, fade: 1, band: 1, ink: "#3b1f6e", paper: "#2a2a2e" }, scale: 3 },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -95,6 +98,8 @@ describe("the Print effects", () => {
     ["comic", { detail: 30 }, 2],
     ["linocut", { detail: 24 }, 2],
     ["typewriter", { detail: 40 }, 3],
+    ["receipt", { detail: 160 }, 3],
+    ["receipt", { kind: "matrix", detail: 300 }, 3],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

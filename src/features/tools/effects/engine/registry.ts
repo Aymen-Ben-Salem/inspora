@@ -16,6 +16,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   linocut: () => import("../effects/linocut"),
   mezzotint: () => import("../effects/mezzotint"),
   newsprint: () => import("../effects/newsprint"),
+  receipt: () => import("../effects/receipt"),
   riso: () => import("../effects/riso"),
   screenprint: () => import("../effects/screenprint"),
   typewriter: () => import("../effects/typewriter"),

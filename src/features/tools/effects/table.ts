@@ -241,7 +241,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "receipt",
     name: "Receipt",
     category: "print",
-    unbuilt: true,
     description: "Printed on a till roll by a thermal or dot-matrix printer.",
     kind: "kind",
     settings: [

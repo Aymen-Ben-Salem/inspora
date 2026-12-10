@@ -17,9 +17,14 @@ import { mulberry32 } from "../engine/random";
 // starts and ends, and wavers a little, by hand; in pale skies the cuts merge and leave stray ridges, as a cleared
 // block does. Ported from his `drawLino` as his Nov 29 fix left it (effects.js at dd71277): an edge-aware tone, a cut
 // outline round a subject alone on a plain ground, a block without specks, and the ink crumbs left between gouge tips
-// cleared from the finished block.
+// cleared from the finished block. One change of ours: the flow lines are found in the picture's own light, not the
+// toned light, so a drag of Contrast or Light widens and narrows the gouges but never turns them (in his, they swing);
+// and how busy the picture is is judged on the flow lines' own grid, so past 66 lines a drag of Detail only respaces them.
 
 type Tone = EffectInput["tone"];
+
+/** The tone the flow lines are found in: none. */
+const UNTONED: Tone = { contrast: 1, light: 0, invert: false };
 
 /** Ink below this share is cleared to paper on the base block. */
 const CLEARED = 0.2;
@@ -77,14 +82,14 @@ export function specks(M: Uint8Array, cols: number, rows: number, amin: number, 
 }
 
 /**
- * The ink crumbs of a carved block, to clear to paper: pieces over 0.22 ink (channel 0 of RGBA bytes, w × h) that
+ * The ink crumbs of a carved block, to clear to paper: pieces over 0.22 ink (`ink`, a byte a pixel, w × h) that
  * lie where `keep` says the picture is light (asked at a piece's middle, in these pixels) and that are small: amin
  * pixels or fewer, or under amax and stubby (a mean width over `thick`). Long thin slivers stay: they are the carving.
  * Each crumb is grown by a pixel, to take its soft rim; 255 a pixel to clear, or null when there are none.
  */
 export function crumbs(ink: Uint8Array, w: number, h: number, amin: number, amax: number, thick: number, keep: (x: number, y: number) => boolean): Uint8Array | null {
   const n = w * h, M = new Uint8Array(n), seen = new Uint8Array(n), stack = new Int32Array(n), piece = new Int32Array(amax + 1);
-  for (let k = 0; k < n; k++) M[k] = ink[k * 4] > 0.22 * 255 ? 1 : 0;
+  for (let k = 0; k < n; k++) M[k] = ink[k] > 0.22 * 255 ? 1 : 0;
   let out: Uint8Array | null = null;
   for (let s0 = 0; s0 < n; s0++) {
     if (seen[s0] || !M[s0]) continue;
@@ -224,8 +229,24 @@ void main() {
   o_col = vec4(mix(texelFetch(u_carved, ivec2(gl_FragCoord.xy), 0).rgb, u_paper, e), 1.0);
 }`;
 
-/** Pixels a gouge spacing on the raster crumbs are found on: fine enough to judge a crumb, and the same raster for any size of the full render, so an export clears what the editor did. */
+// Four pixels' ink a texel, the pixels 4x to 4x + 3 of a row in its channels: a quarter of the bytes to read back.
+const PACK = `
+uniform sampler2D u_carved;
+float inkAt(int x, int y, int w) { return x < w ? texelFetch(u_carved, ivec2(x, y), 0).r : 0.0; }
+void main() {
+  int x = int(gl_FragCoord.x) * 4, y = int(gl_FragCoord.y), w = textureSize(u_carved, 0).x;
+  o_col = vec4(inkAt(x, y, w), inkAt(x + 1, y, w), inkAt(x + 2, y, w), inkAt(x + 3, y, w));
+}`;
+
+/**
+ * The fewest pixels a gouge spacing on the raster crumbs are found on: fine enough to judge a crumb. The raster's scale
+ * steps by quarter octaves, so a drag of Detail draws on one raster for a dozen steps or so, and an export twice or four
+ * times the size clears what the editor did.
+ */
 const CRUMB_RASTER = 8;
+
+/** The crumbs raster's scale for a gouge spacing of `sp` pixels: the smallest step of a quarter octave that keeps CRUMB_RASTER pixels a spacing or more, at most 1. */
+const crumbScale = (sp: number) => Math.min(1, 2 ** (Math.ceil(Math.log2(CRUMB_RASTER / sp) * 4 - 1e-9) / 4));
 
 type Carving = {
   readonly cols: number;
@@ -242,21 +263,68 @@ type Carving = {
 
 /** The gouges cut from the base block on the crumbs' raster, read back: the crumbs left, where the picture is light. */
 function crumbsOf(gpu: Gpu, full: Size, block: Float32Array, cols: number, rows: number, sp: number, gouges: readonly Ribbon[], inkAt: (x: number, y: number) => number): Carving["crumbs"] {
-  const ps = Math.min(1, CRUMB_RASTER / sp), width = Math.max(1, Math.round(full.width * ps)), height = Math.max(1, Math.round(full.height * ps));
+  const ps = crumbScale(sp), width = Math.max(1, Math.round(full.width * ps)), height = Math.max(1, Math.round(full.height * ps));
   const field = gpu.upload(cols, rows, "r32f", block), cut = gpu.target(width, height);
   gpu.draw(BLOCK, cut, { u_block: field, u_full: [width, height], u_spacing: sp * ps, u_ink: [1, 1, 1], u_paper: [0, 0, 0] });
   gpu.release(field);
-  const carved = drawRibbons(gpu, cut, gouges, [0, 0, 0], { width, height }, full);
+  const carved = drawRibbons(gpu, cut, gouges, [0, 0, 0], { width, height }, full), quarter = Math.ceil(width / 4), packed = gpu.target(quarter, height);
   gpu.release(cut);
-  const ink = gpu.read(carved) as Uint8Array;
+  gpu.draw(PACK, packed, { u_carved: carved });
   gpu.release(carved);
+  const bytes = gpu.read(packed) as Uint8Array, ink = new Uint8Array(width * height);
+  gpu.release(packed);
+  for (let y = 0; y < height; y++) ink.set(bytes.subarray(y * quarter * 4, y * quarter * 4 + width), y * width);
   const s = sp * ps, mask = crumbs(ink, width, height, Math.round(2.6 * s * s), Math.round(14 * s * s), 0.35 * s, (x, y) => inkAt(x / ps, y / ps) > 0.5);
   return mask && { width, height, mask };
 }
 
+/** A grid's values kept by key for its life, the four last used. */
+function keptFor<T>(store: WeakMap<Uint8Array, Map<string, T>>, grid: Uint8Array, key: string, make: () => T): T {
+  let byKey = store.get(grid);
+  if (!byKey) store.set(grid, (byKey = new Map()));
+  let found = byKey.get(key);
+  if (found) byKey.delete(key);
+  else found = make();
+  byKey.set(key, found);
+  if (byKey.size > 4) byKey.delete(byKey.keys().next().value!);
+  return found;
+}
+
+/**
+ * The way the forms run, on the flow lines' grid (gc × gr cells), from the picture's untoned block ink: a busy picture
+ * (a forest, a cluttered table) is carved in broad sweeps, a calm one (a portrait, a product) round every form.
+ */
+function flowOf(grid: Uint8Array, gc: number, gr: number, light: boolean, band: number): Float32Array {
+  const ink = blockInk(grid, gc, gr, UNTONED, light, band);
+  const c = blur(blur(ink, gc, gr, 1), gc, gr, 1), Bc = blur(c, gc, gr, Math.max(1, Math.round(gr * 0.02)));
+  let hp = 0;
+  for (let k = 0; k < c.length; k++) hp += Math.abs(c[k] - Bc[k]);
+  const busy = clamp01((hp / c.length - 0.014) / 0.016);
+  const T = blur3(ink, gc, gr, Math.max(1, Math.round(gr * (0.02 + 0.02 * busy))));
+  return flowField(T, gc, gr, Math.max(1, Math.round(gr * (0.025 + 0.04 * busy))), 0.12 + 0.25 * busy);
+}
+
+const fields = new WeakMap<Uint8Array, Map<string, Float32Array>>(), lineSets = new WeakMap<Uint8Array, Map<string, number[][]>>();
+
+/**
+ * The flow lines the gouges run along, `sp` apart: runs of points in the full render's pixels. They are found on the
+ * carving's grid (`rows`) up to 200 rows, where the lone subject's band is a cell wide for any Detail, so the way the
+ * forms run is worked out once for every Detail past 66 lines.
+ */
+function flowLines(gpu: Gpu, input: EffectInput, rows: number, sp: number, light: boolean): number[][] {
+  const { width: W, height: H } = input.full, gr = Math.min(rows, 200), gc = Math.max(8, Math.round((gr * W) / H)), grid = readGrid(gpu, input.source, gc, gr);
+  const band = Math.max(1, Math.round((0.35 * sp * gr) / H)); // blockInk's band, as it rounds it
+  return keptFor(lineSets, grid, `${W}x${H}|${sp}|${light}`, () => {
+    const D = keptFor(fields, grid, `${light}|${band}`, () => flowOf(grid, gc, gr, light, band));
+    return streams(D, gc, gr, W, H, () => sp, sp, 0.62);
+  });
+}
+
+const wobbles = new WeakMap<Uint8Array, Map<string, Float32Array>>();
+
 function carve(gpu: Gpu, input: EffectInput, grid: Uint8Array, cols: number, rows: number, lines: number, gouge: boolean): Carving {
-  const { width: W, height: H } = input.full, sp = H / lines, cell = H / rows, light = lightMarks(input.colours, input.tone.invert);
-  const ink = blockInk(grid, cols, rows, input.tone, light, (0.35 * sp * rows) / H), c = blur(blur(ink, cols, rows, 1), cols, rows, 1);
+  const { width: W, height: H } = input.full, { tone } = input, sp = H / lines, cell = H / rows, light = lightMarks(input.colours, tone.invert), band = (0.35 * sp * rows) / H;
+  const ink = blockInk(grid, cols, rows, tone, light, band), c = blur(blur(ink, cols, rows, 1), cols, rows, 1);
   // the base block cut on the grid first: crumbs and pinholes smaller than about a gouge across go, so none is drawn as a square chip
   const M = new Uint8Array(c.length), cb = Float32Array.from(c);
   for (let k = 0; k < M.length; k++) M[k] = c[k] > CLEARED ? 1 : 0;
@@ -275,18 +343,9 @@ function carve(gpu: Gpu, input: EffectInput, grid: Uint8Array, cols: number, row
       EG[k] = smooth(0.3, 0.75, (Math.hypot(gx, gy) * sp) / (2 * cell));
     }
   const EGs = blur3(EG, cols, rows, Math.max(1, Math.round((0.4 * sp) / cell)));
-  // a busy picture (a forest, a cluttered table) is carved in broad sweeps, a calm one (a portrait, a product) round every form
-  const Bc = blur(c, cols, rows, Math.max(1, Math.round(rows * 0.02)));
-  let hp = 0;
-  for (let k = 0; k < c.length; k++) hp += Math.abs(c[k] - Bc[k]);
-  const busy = clamp01((hp / c.length - 0.014) / 0.016);
-  const gr = Math.min(rows, 200), gc = Math.max(8, Math.round((gr * W) / H));
-  const flowInk = gr === rows ? ink : blockInk(readGrid(gpu, input.source, gc, gr), gc, gr, input.tone, light, (0.35 * sp * gr) / H); // the same grid up to 200 rows
-  const T = blur3(flowInk, gc, gr, Math.max(1, Math.round(gr * (0.02 + 0.02 * busy))));
-  const D = flowField(T, gc, gr, Math.max(1, Math.round(gr * (0.025 + 0.04 * busy))), 0.12 + 0.25 * busy);
-  const wob = softNoise(cols, rows, Math.round(rows * 0.03), mulberry32(input.seed * 13 + 3));
+  const wobble = keptFor(wobbles, grid, `${input.seed}`, () => softNoise(cols, rows, Math.round(rows * 0.03), mulberry32(input.seed * 13 + 3)));
   const at = (g: Float32Array) => (x: number, y: number) => bilinear(g, cols, rows, x / cell, y / cell), inkAt = at(c);
-  const gouges = gougeRibbons(streams(D, gc, gr, W, H, () => sp, sp, 0.62), W, H, sp, inkAt, at(wob), at(EGs));
+  const gouges = gougeRibbons(flowLines(gpu, input, rows, sp, light), W, H, sp, inkAt, at(wobble), at(EGs));
   return { cols, rows, block, sp, gouges, crumbs: crumbsOf(gpu, input.full, block, cols, rows, sp, gouges, inkAt) };
 }
 
@@ -296,19 +355,12 @@ const kept = new WeakMap<Uint8Array, Map<string, Carving>>();
 function carvingOf(gpu: Gpu, input: EffectInput): Carving {
   const { width: W, height: H } = input.full, { tone } = input, lines = Math.max(8, num(input.values, "detail")), gouge = choice(input.values, "carve") !== "flat";
   const rows = Math.min(640, Math.max(60, Math.round(lines * 3))), cols = Math.max(8, Math.round(W / (H / rows))), grid = readGrid(gpu, input.source, cols, rows);
-  let byKey = kept.get(grid);
-  if (!byKey) kept.set(grid, (byKey = new Map()));
   const key = `${W}x${H}|${lines}|${gouge ? input.seed : "flat"}|${tone.contrast}|${tone.light}|${lightMarks(input.colours, tone.invert)}`;
-  let found = byKey.get(key);
-  if (found) byKey.delete(key);
-  else found = carve(gpu, input, grid, cols, rows, lines, gouge);
-  byKey.set(key, found);
-  if (byKey.size > 4) byKey.delete(byKey.keys().next().value!);
-  return found;
+  return keptFor(kept, grid, key, () => carve(gpu, input, grid, cols, rows, lines, gouge));
 }
 
 const linocut: Effect = {
-  shaders: [BLOCK, CLEAR, ...RIBBON_SHADERS],
+  shaders: [BLOCK, CLEAR, PACK, ...RIBBON_SHADERS],
   render(gpu, input) {
     const plan = carvingOf(gpu, input), { colours, size } = input, paper = colours.paper.map((v) => v / 255);
     const field = gpu.upload(plan.cols, plan.rows, "r32f", plan.block), block = gpu.target(size.width, size.height);

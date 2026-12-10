@@ -48,8 +48,8 @@ describe("specks", () => {
 describe("crumbs", () => {
   const W = 60, H = 40;
   const block = (pieces: [x: number, y: number, w: number, h: number, v?: number][]) => {
-    const ink = new Uint8Array(W * H * 4);
-    for (const [x0, y0, w, h, v = 255] of pieces) for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) ink[(y * W + x) * 4] = v;
+    const ink = new Uint8Array(W * H);
+    for (const [x0, y0, w, h, v = 255] of pieces) for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) ink[y * W + x] = v;
     return ink;
   };
   const light = () => false;

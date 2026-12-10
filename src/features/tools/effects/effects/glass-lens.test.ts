@@ -185,6 +185,7 @@ describe("the Glass and lens effects", () => {
     ["fogpane", {}, 4],
     ["reeded", { glass: "blinds", ribs: 26, depth: 0.3, frost: 0.2, split: 0.15, highlight: 0.3 }, 4],
     ["stained", {}, 4],
+    ["stained", { colours: 6 }, 4],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

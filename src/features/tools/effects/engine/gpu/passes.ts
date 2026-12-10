@@ -59,10 +59,10 @@ void main() {
   o_col = acc;
 }`;
 
-/** Three box blurs of radius r as one kernel: 6r + 1 weights, the box convolved with itself twice. */
-export function box3Kernel(r: number): Float64Array {
+/** `boxes` box blurs of radius r as one kernel: 2 × boxes × r + 1 weights, the box convolved with itself. */
+export function boxKernel(r: number, boxes: number): Float64Array {
   let k = Float64Array.from({ length: 2 * r + 1 }, () => 1 / (2 * r + 1));
-  for (let pass = 0; pass < 2; pass++) {
+  for (let pass = 1; pass < boxes; pass++) {
     const next = new Float64Array(k.length + 2 * r);
     for (let i = 0; i < k.length; i++) for (let j = 0; j <= 2 * r; j++) next[i + j] += k[i] / (2 * r + 1);
     k = next;
@@ -71,27 +71,27 @@ export function box3Kernel(r: number): Float64Array {
 }
 
 const kernels = new WeakMap<Gpu, Map<string, { surface: Surface; half: number }>>();
-function kernelFor(gpu: Gpu, radii: readonly number[]) {
+function kernelFor(gpu: Gpu, radii: readonly number[], boxes: number) {
   let byRadii = kernels.get(gpu);
   if (!byRadii) kernels.set(gpu, (byRadii = new Map()));
-  const key = radii.join(",");
+  const key = `${boxes}|${radii.join(",")}`;
   const found = byRadii.get(key);
   if (found) return found;
-  const half = 3 * Math.max(...radii), width = 2 * half + 1, data = new Float32Array(width * 4);
-  radii.forEach((r, c) => box3Kernel(r).forEach((w, i) => (data[(i - 3 * r + half) * 4 + c] = w)));
+  const half = boxes * Math.max(...radii), width = 2 * half + 1, data = new Float32Array(width * 4);
+  radii.forEach((r, c) => boxKernel(r, boxes).forEach((w, i) => (data[(i - boxes * r + half) * 4 + c] = w)));
   const kernel = { surface: gpu.upload(width, 1, "rgba32f", data), half };
   byRadii.set(key, kernel);
   return kernel;
 }
 
 /**
- * His three box blurs (a near-Gaussian of σ = √(r(r + 1))), each channel at its own radius when given four: two
- * passes with the exact combined kernel. Radii up to 66 (a kernel of 397 taps); past that, shrink the surface first.
+ * `boxes` box blurs of radius r, edges clamped, each channel at its own radius when given four: two passes with the
+ * exact combined kernel. Kernels up to 397 taps (three boxes of radius 66); past that, shrink the surface first.
  */
-export function blur3(gpu: Gpu, src: Surface, radius: number | readonly [number, number, number, number], format: Format = src.format): Surface {
+export function boxBlur(gpu: Gpu, src: Surface, radius: number | readonly [number, number, number, number], boxes: number, format: Format = src.format): Surface {
   const radii = (typeof radius === "number" ? [radius, radius, radius, radius] : radius).map((r) => Math.max(0, Math.round(r)));
-  if (Math.max(...radii) > 66) throw new Error("blur3: radius past 66; shrink the surface first");
-  const { surface: kernel, half } = kernelFor(gpu, radii);
+  if (boxes * Math.max(...radii) > 198) throw new Error("boxBlur: a kernel past 397 taps; shrink the surface first");
+  const { surface: kernel, half } = kernelFor(gpu, radii, boxes);
   // the pass between holds floats, so a byte result is rounded once, as his blurs on float arrays were
   const between: Format = format !== "rgba8" || gpu.float === "rgba8" ? format : "rgba16f";
   const across = gpu.target(src.width, src.height, between);
@@ -100,6 +100,11 @@ export function blur3(gpu: Gpu, src: Surface, radius: number | readonly [number,
   gpu.draw(CONVOLVE, out, { u_src: across, u_kernel: kernel, u_half: half, u_dir: [0, 1] });
   gpu.release(across);
   return out;
+}
+
+/** His three box blurs (a near-Gaussian of σ = √(r(r + 1))): `boxBlur` with three boxes, radii up to 66. */
+export function blur3(gpu: Gpu, src: Surface, radius: number | readonly [number, number, number, number], format: Format = src.format): Surface {
+  return boxBlur(gpu, src, radius, 3, format);
 }
 
 const PRESENT = `

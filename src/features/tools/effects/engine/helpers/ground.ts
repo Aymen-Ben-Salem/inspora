@@ -1,36 +1,10 @@
-import { blur, clamp01, smooth } from "../grid";
+import { blur, clamp01, kthSmallest, smooth } from "../grid";
 
 // A plain ground: a subject alone on a smooth, light backdrop (a product shot, a render on a soft gradient, a horse in
 // fog). When the frame's edge ring is smooth and not dark, the ground is modelled from that ring (a Coons patch of its
 // four sides, so a gradient or a vignette stays ground) and the subject is the tone's distance from it. Ported from
 // the model in his `groundLift` as his Nov 29 fixes copy it (`linoGround`, effects.js at dd71277). Letterpress and
 // Linocut read it here (aloneOnGround); Gooey halftone reads the ring's ground on each colour (ringGround).
-
-/**
- * The k-th smallest of `values` (from 0): what values.slice().sort()[k] reads, found in linear time (Hoare's
- * selection, the middle of three as each pivot) instead of sorting. Reorders `values`.
- */
-export function kthSmallest(values: Float32Array | Float64Array, k: number): number {
-  let lo = 0, hi = values.length - 1;
-  while (hi > lo) {
-    const a = values[lo], b = values[(lo + hi) >> 1], c = values[hi];
-    const pivot = a < b ? (b < c ? b : a < c ? c : a) : a < c ? a : b < c ? c : b;
-    let i = lo, j = hi;
-    while (i <= j) {
-      while (values[i] < pivot) i++;
-      while (values[j] > pivot) j--;
-      if (i <= j) {
-        const t = values[i];
-        values[i++] = values[j];
-        values[j--] = t;
-      }
-    }
-    if (k <= j) hi = j;
-    else if (k >= i) lo = i;
-    else return values[k];
-  }
-  return values[k];
-}
 
 /**
  * The ground a field's edge ring makes, a cell at a time: each side of the frame averaged over the `ring` cells along

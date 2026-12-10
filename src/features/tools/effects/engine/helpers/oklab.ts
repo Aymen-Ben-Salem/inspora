@@ -1,4 +1,5 @@
-// OKLab (Björn Ottosson's), where colour distances and blends look even, for effects that compare colours on the CPU.
+// OKLab (Björn Ottosson's), where colour distances and blends look even, for effects that compare colours on the CPU,
+// and its forward half in GLSL (OKLAB_GLSL) for those that compare them on the GPU.
 // The effects folder carries its own copy rather than importing the site's colour code: the Safari check builds the
 // engine from src/features/tools/effects alone.
 
@@ -10,29 +11,26 @@ export const LINEAR = Float32Array.from({ length: 256 }, (_, i) => {
 
 /** Linear RGB to OKLab: [L, a, b]. */
 export function oklab(r: number, g: number, b: number): [number, number, number] {
+  const out: [number, number, number] = [0, 0, 0];
+  oklabInto(r, g, b, out, 0);
+  return out;
+}
+
+/** oklab written into `out` at `at` (L, a, b), without a new array: for loops over every cell. */
+function oklabInto(r: number, g: number, b: number, out: { [i: number]: number }, at: number) {
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
   const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  return [
-    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
-  ];
+  out[at] = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  out[at + 1] = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  out[at + 2] = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
 }
 
 /** sRGB bytes to OKLab. */
 export const oklabOfBytes = (r: number, g: number, b: number) => oklab(LINEAR[r], LINEAR[g], LINEAR[b]);
 
 /** oklabOfBytes written into `out` at `at` (L, a, b), the same values without a new array: for loops over every cell. */
-export function oklabOfBytesInto(r: number, g: number, b: number, out: Float32Array | Float64Array, at: number) {
-  const R = LINEAR[r], G = LINEAR[g], B = LINEAR[b];
-  const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
-  const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
-  const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
-  out[at] = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
-  out[at + 1] = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
-  out[at + 2] = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
-}
+export const oklabOfBytesInto = (r: number, g: number, b: number, out: { [i: number]: number }, at: number) => oklabInto(LINEAR[r], LINEAR[g], LINEAR[b], out, at);
 
 const SRGB = Uint8ClampedArray.from({ length: 4097 }, (_, i) => {
   const v = i / 4096;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ghash } from "../random";
-import { aloneOnGround, groundModel, kthSmallest, ringGround } from "./ground";
+import { kthSmallest } from "../grid";
+import { aloneOnGround, groundModel, ringGround } from "./ground";
 
 // The plain-ground model: a subject alone on a smooth light ground (a product shot) is found as its distance from
 // that ground; a busy or dark frame edge means a photo, and nothing changes.

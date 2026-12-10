@@ -2,6 +2,7 @@ import type { EffectInput } from "../effect";
 import type { Gpu, Surface } from "../gpu/gpu";
 import { blur3 as blurSurface } from "../gpu/passes";
 import { blur3, toned } from "../grid";
+import { type Kept, keptFor } from "./kept";
 import { fieldOf, readGrid } from "./read";
 
 // Edges as an ink drawing finds them: his `xdog` (effects.js at dd71277), an extended difference of Gaussians on the
@@ -38,7 +39,7 @@ function gridFor(input: Pick<EffectInput, "full">, cap: number) {
   return { cols: Math.max(4, Math.round((W * rows) / H)), rows };
 }
 
-const kept = new WeakMap<Uint8Array, Map<string, Edges>>();
+const kept: Kept<Edges> = new WeakMap();
 
 /**
  * The picture's edges on a grid at most `cap` rows tall and no finer than the full render, worked out once per grid,
@@ -46,15 +47,7 @@ const kept = new WeakMap<Uint8Array, Map<string, Edges>>();
  */
 export function xdog(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone">, detail: number, thresh: number, cap = 900): Edges {
   const { cols, rows } = gridFor(input, cap), grid = readGrid(gpu, input.source, cols, rows);
-  let byKey = kept.get(grid);
-  if (!byKey) kept.set(grid, (byKey = new Map()));
-  const key = `${input.tone.contrast}|${input.tone.light}|${detail}|${thresh}`;
-  let found = byKey.get(key);
-  if (!found) {
-    if (byKey.size >= 4) byKey.delete(byKey.keys().next().value!);
-    byKey.set(key, (found = edgesOf(grid, cols, rows, input.tone, detail, thresh)));
-  }
-  return found;
+  return keptFor(kept, grid, `${input.tone.contrast}|${input.tone.light}|${detail}|${thresh}`, () => edgesOf(grid, cols, rows, input.tone, detail, thresh));
 }
 
 // The light field toned, twice over: a copy for each blur.

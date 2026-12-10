@@ -48,9 +48,9 @@ export function quantise(px: ArrayLike<number>, k: number, fixed: readonly Rgb[]
     let changed = false;
     if (bounded)
       for (let j = 0; j < K; j++) {
-        let m = Infinity;
-        for (let q = 0; q < K; q++) if (q !== j) m = Math.min(m, Math.hypot(C[j * 3] - C[q * 3], C[j * 3 + 1] - C[q * 3 + 1], C[j * 3 + 2] - C[q * 3 + 2]));
-        half[j] = m / 2;
+        let nearest = Infinity;
+        for (let q = 0; q < K; q++) if (q !== j) nearest = Math.min(nearest, Math.hypot(C[j * 3] - C[q * 3], C[j * 3 + 1] - C[q * 3 + 1], C[j * 3 + 2] - C[q * 3 + 2]));
+        half[j] = nearest / 2;
       }
     for (let u = 0, p = 0; u < M; u++, p += 3) {
       const x = P[p], y = P[p + 1], z = P[p + 2];

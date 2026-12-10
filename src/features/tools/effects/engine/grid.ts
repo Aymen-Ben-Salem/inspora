@@ -3,6 +3,32 @@
 // grid effect shares lives here, so each effect reads the picture's light the same way.
 
 export const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/**
+ * The k-th smallest of `values` (from 0): what values.slice().sort()[k] reads, found in linear time (Hoare's
+ * selection, the middle of three as each pivot) instead of sorting. Reorders `values`.
+ */
+export function kthSmallest(values: Float32Array | Float64Array, k: number): number {
+  let lo = 0, hi = values.length - 1;
+  while (hi > lo) {
+    const a = values[lo], b = values[(lo + hi) >> 1], c = values[hi];
+    const pivot = a < b ? (b < c ? b : a < c ? c : a) : a < c ? a : b < c ? c : b;
+    let i = lo, j = hi;
+    while (i <= j) {
+      while (values[i] < pivot) i++;
+      while (values[j] > pivot) j--;
+      if (i <= j) {
+        const t = values[i];
+        values[i++] = values[j];
+        values[j--] = t;
+      }
+    }
+    if (k <= j) hi = j;
+    else if (k >= i) lo = i;
+    else return values[k];
+  }
+  return values[k];
+}
 export const smooth = (a: number, b: number, v: number) => {
   const t = clamp01((v - a) / (b - a));
   return t * t * (3 - 2 * t);

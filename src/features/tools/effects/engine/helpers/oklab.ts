@@ -23,6 +23,17 @@ export function oklab(r: number, g: number, b: number): [number, number, number]
 /** sRGB bytes to OKLab. */
 export const oklabOfBytes = (r: number, g: number, b: number) => oklab(LINEAR[r], LINEAR[g], LINEAR[b]);
 
+/** oklabOfBytes written into `out` at `at` (L, a, b), the same values without a new array: for loops over every cell. */
+export function oklabOfBytesInto(r: number, g: number, b: number, out: Float32Array | Float64Array, at: number) {
+  const R = LINEAR[r], G = LINEAR[g], B = LINEAR[b];
+  const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
+  const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
+  const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
+  out[at] = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  out[at + 1] = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  out[at + 2] = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+}
+
 const SRGB = Uint8ClampedArray.from({ length: 4097 }, (_, i) => {
   const v = i / 4096;
   return 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
@@ -40,3 +51,25 @@ export function unlab(L: number, a: number, b: number): [number, number, number]
     srgbByte(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
   ];
 }
+
+/**
+ * GLSL: `oklabOfBytes(vec3)`, sRGB bytes (0..255, whole numbers) to OKLab, for shaders that compare colours as the CPU
+ * code does: the same sRGB curve and matrices, in 32-bit floats.
+ */
+export const OKLAB_GLSL = `
+float linearOf(float c) {
+  c /= 255.0;
+  return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+vec3 oklabOfBytes(vec3 c) {
+  vec3 v = vec3(linearOf(c.r), linearOf(c.g), linearOf(c.b));
+  vec3 lms = pow(max(vec3(
+    0.4122214708 * v.r + 0.5363325363 * v.g + 0.0514459929 * v.b,
+    0.2119034982 * v.r + 0.6806995451 * v.g + 0.1073969566 * v.b,
+    0.0883024619 * v.r + 0.2817188376 * v.g + 0.6299787005 * v.b), 0.0), vec3(1.0 / 3.0));
+  return vec3(
+    0.2104542553 * lms.x + 0.793617785 * lms.y - 0.0040720468 * lms.z,
+    1.9779984951 * lms.x - 2.428592205 * lms.y + 0.4505937099 * lms.z,
+    0.0259040371 * lms.x + 0.7827717662 * lms.y - 0.808675766 * lms.z);
+}
+`;

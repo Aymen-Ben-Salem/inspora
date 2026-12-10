@@ -1,6 +1,6 @@
 import type { Rgb } from "../colour";
 import { mulberry32 } from "../random";
-import { oklabOfBytes, unlab } from "./oklab";
+import { oklabOfBytes, oklabOfBytesInto, unlab } from "./oklab";
 
 // A few colours that stand for a picture's many, picked in OKLab where distances look even: his `quantise`
 // (effects.js at dd71277). Screen print and Comic print with them; the mosaic, pixel and stitch looks of other
@@ -16,60 +16,90 @@ export type Quantised = { readonly lab: Uint8Array; readonly cols: Rgb[] };
  * colours.
  */
 export function quantise(px: ArrayLike<number>, k: number, fixed: readonly Rgb[] = [], given: readonly Rgb[] | null = null): Quantised {
-  const n = px.length / 3, P = new Float32Array(n * 3), lab = new Uint8Array(n), F = fixed.length;
-  for (let i = 0; i < n; i++) P.set(oklabOfBytes(px[i * 3] | 0, px[i * 3 + 1] | 0, px[i * 3 + 2] | 0), i * 3);
-  const all = given ? [...fixed, ...given] : fixed;
+  // A cell's distances are its colour's, so they are worked out once a colour (whole bytes, as OKLab in P): a picture's
+  // cells repeat their colours 2 to 6 times. The sums and the seeding still run over the cells in order, so the
+  // result is as if every cell were measured.
+  const n = px.length / 3, bits = Math.max(4, Math.ceil(Math.log2(2 * n + 1))), mask = (1 << bits) - 1, slots = new Int32Array(mask + 1).fill(-1), slotColour = new Int32Array(mask + 1);
+  const colourOf = new Int32Array(n), P = new Float32Array(n * 3);
+  let m = 0; // colours
+  for (let i = 0; i < n; i++) {
+    const r = px[i * 3] | 0, g = px[i * 3 + 1] | 0, b = px[i * 3 + 2] | 0, key = (r << 16) | (g << 8) | b;
+    let h = Math.imul(key, 0x9e3779b1) >>> (32 - bits);
+    while (slots[h] !== -1 && slots[h] !== key) h = (h + 1) & mask;
+    if (slots[h] === -1) {
+      slots[h] = key;
+      slotColour[h] = m;
+      oklabOfBytesInto(r, g, b, P, m * 3);
+      m++;
+    }
+    colourOf[i] = slotColour[h];
+  }
+  const F = fixed.length, all = given ? [...fixed, ...given] : fixed;
   k = given ? all.length : Math.max(F + 1, Math.min(k, n));
-  const C = new Float32Array(k * 3), best = new Float32Array(n).fill(Infinity), random = mulberry32(99);
+  const C = new Float32Array(k * 3), best = new Float32Array(m).fill(Infinity), near = new Uint8Array(m), random = mulberry32(99);
   all.forEach((c, j) => C.set(oklabOfBytes(c[0], c[1], c[2]), j * 3));
-  const d2 = (i: number, j: number) => {
-    const a = P[i * 3] - C[j * 3], b = P[i * 3 + 1] - C[j * 3 + 1], c = P[i * 3 + 2] - C[j * 3 + 2];
-    return a * a + b * b + c * c;
-  };
+  /** Each colour to its nearest entry; whether any changed. */
   const assign = () => {
-    for (let i = 0; i < n; i++) {
+    let changed = false;
+    for (let u = 0, p = 0; u < m; u++, p += 3) {
+      const x = P[p], y = P[p + 1], z = P[p + 2];
       let bj = 0, bd = Infinity;
-      for (let j = 0; j < k; j++) {
-        const d = d2(i, j);
+      for (let j = 0, c = 0; j < k; j++, c += 3) {
+        const da = x - C[c], db = y - C[c + 1], dc = z - C[c + 2], d = da * da + db * db + dc * dc;
         if (d < bd) {
           bd = d;
           bj = j;
         }
       }
-      lab[i] = bj;
+      if (near[u] !== bj) changed = true;
+      near[u] = bj;
+    }
+    return changed;
+  };
+  /** Lowers each colour's distance to its nearest entry so far by entry j's. */
+  const nearer = (j: number) => {
+    const cx = C[j * 3], cy = C[j * 3 + 1], cz = C[j * 3 + 2];
+    for (let u = 0, p = 0; u < m; u++, p += 3) {
+      const da = P[p] - cx, db = P[p + 1] - cy, dc = P[p + 2] - cz, d = da * da + db * db + dc * dc;
+      if (d < best[u]) best[u] = d;
     }
   };
   if (!given) {
     let j = F;
     if (!j) {
-      const f = (random() * n) | 0;
+      const f = colourOf[(random() * n) | 0];
       C.set(P.subarray(f * 3, f * 3 + 3), 0);
       j = 1;
     }
-    for (let q = 0; q < j; q++) for (let i = 0; i < n; i++) best[i] = Math.min(best[i], d2(i, q));
+    for (let q = 0; q < j; q++) nearer(q);
     for (; j < k; j++) {
       // k-means++ seeding: far colours first, so a small accent still gets its own entry
       let sum = 0;
-      for (let i = 0; i < n; i++) sum += best[i];
+      for (let i = 0; i < n; i++) sum += best[colourOf[i]];
       let t = random() * sum, i = 0;
-      for (; i < n - 1 && (t -= best[i]) > 0; i++);
-      C.set(P.subarray(i * 3, i * 3 + 3), j * 3);
-      for (let q = 0; q < n; q++) best[q] = Math.min(best[q], d2(q, j));
+      for (; i < n - 1 && (t -= best[colourOf[i]]) > 0; i++);
+      const f = colourOf[i];
+      C.set(P.subarray(f * 3, f * 3 + 3), j * 3);
+      nearer(j);
     }
+    // eight rounds, or fewer once no colour changes entry: the entries are settled then, and more rounds change nothing
+    near.fill(255);
     for (let it = 0; it < 8; it++) {
-      assign();
+      if (!assign()) break;
       const acc = new Float64Array(k * 4);
       for (let i = 0; i < n; i++) {
-        const j = lab[i];
-        acc[j * 4] += P[i * 3];
-        acc[j * 4 + 1] += P[i * 3 + 1];
-        acc[j * 4 + 2] += P[i * 3 + 2];
-        acc[j * 4 + 3]++;
+        const u = colourOf[i], q = near[u] * 4;
+        acc[q] += P[u * 3];
+        acc[q + 1] += P[u * 3 + 1];
+        acc[q + 2] += P[u * 3 + 2];
+        acc[q + 3]++;
       }
       for (let j = F; j < k; j++) if (acc[j * 4 + 3]) for (let q = 0; q < 3; q++) C[j * 3 + q] = acc[j * 4 + q] / acc[j * 4 + 3];
     }
   }
   assign();
+  const lab = new Uint8Array(n);
+  for (let i = 0; i < n; i++) lab[i] = near[colourOf[i]];
   return { lab, cols: Array.from({ length: k }, (_, j): Rgb => (j < all.length ? all[j] : unlab(C[j * 3], C[j * 3 + 1], C[j * 3 + 2]))) };
 }
 

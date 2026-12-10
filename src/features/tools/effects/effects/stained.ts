@@ -21,8 +21,8 @@ import { ghash } from "../engine/random";
 // window: the Arch window, its room, its floor and its fixed light are not ported. His light sat at the upper right
 // as in the post it came from; ours is our own, from above. Fixed from his: the bloom's blocks cut by the frame's
 // right and bottom edges average the pixels they hold, where his divided by a whole block's, dimming the glow there;
-// and Colours' few colours are picked from about 4,000 of the grid's cells, where his searched every cell at every
-// step of a drag.
+// and Colours' few colours are picked from at most 4,096 of the grid's cells, spread over its rows and columns, where
+// his searched every cell at every step of a drag.
 
 /** The lead's colour, near-black (his default for the room's colour, which the Full window gives the lead). */
 const LEAD = [10, 9, 7].map((v) => LINEAR[v]);
@@ -199,11 +199,21 @@ function levelled(grid: Uint8Array, tone: EffectInput["tone"]): Float32Array {
  * picking them from all of a wide picture's 49,000 cells took 18–72 ms a step, holding drafts to 12 a second. */
 const PICKED_FROM = 4096;
 
-/** The grid's few colours, picked from cells spread evenly over it, then each cell's nearest of them. */
-function fewColours(T: Float32Array, k: number): Quantised {
-  const n = T.length / 3, step = Math.ceil(n / PICKED_FROM), some = new Float32Array(Math.ceil(n / step) * 3);
-  for (let i = 0, m = 0; i < n; i += step, m += 3) some.set(T.subarray(i * 3, i * 3 + 3), m);
-  return quantise(T, k, [], quantise(some, k).cols);
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+
+/**
+ * The grid's few colours, picked from cells spread over its rows and its columns, then each cell's nearest of them.
+ * The cells are every step-th in reading order, the step sharing no factor with the grid's width, so each row's picks
+ * fall a little along from the last's and a narrow upright accent is picked too (a step dividing the width would pick
+ * the same columns on every row).
+ */
+function fewColours(T: Float32Array, cols: number, k: number): Quantised {
+  const n = T.length / 3;
+  let step = Math.ceil(n / PICKED_FROM);
+  while (gcd(step, cols) > 1) step++;
+  const picked = new Float32Array(Math.ceil(n / step) * 3);
+  for (let i = 0, m = 0; i < n; i += step, m += 3) picked.set(T.subarray(i * 3, i * 3 + 3), m);
+  return quantise(T, k, [], quantise(picked, k).cols);
 }
 
 const glazes = new WeakMap<Uint8Array, Map<string, { T: Float32Array; Q: Quantised | null }>>();
@@ -212,7 +222,7 @@ const glazes = new WeakMap<Uint8Array, Map<string, { T: Float32Array; Q: Quantis
 const GLAZES_KEPT = 4;
 
 /** The levelled grid and, with Colours above 1, its few colours: worked out once per grid, tone and count. */
-function glazeOf(grid: Uint8Array, tone: EffectInput["tone"], colours: number): { T: Float32Array; Q: Quantised | null } {
+function glazeOf(grid: Uint8Array, cols: number, tone: EffectInput["tone"], colours: number): { T: Float32Array; Q: Quantised | null } {
   let byKey = glazes.get(grid);
   if (!byKey) glazes.set(grid, (byKey = new Map()));
   const k = colours > 1 ? Math.round(colours) : 0, key = `${tone.contrast}|${tone.light}|${tone.invert}|${k}`, hit = byKey.get(key);
@@ -221,7 +231,7 @@ function glazeOf(grid: Uint8Array, tone: EffectInput["tone"], colours: number): 
     byKey.set(key, hit);
     return hit;
   }
-  const T = levelled(grid, tone), glaze = { T, Q: k ? fewColours(T, k) : null };
+  const T = levelled(grid, tone), glaze = { T, Q: k ? fewColours(T, cols, k) : null };
   byKey.set(key, glaze);
   if (byKey.size > GLAZES_KEPT) byKey.delete(byKey.keys().next().value as string);
   return glaze;
@@ -231,7 +241,7 @@ function render(gpu: Gpu, input: EffectInput): Surface {
   const { width: W, height: H } = input.full, { values } = input, cells = num(values, "cells");
   // the picture on a grid of about three cells a piece, levelled
   const rows = Math.min(320, Math.round(cells * 3)), cols = Math.max(4, Math.round((rows * W) / H));
-  const { T, Q } = glazeOf(readGrid(gpu, input.source, cols, rows), input.tone, num(values, "colours"));
+  const { T, Q } = glazeOf(readGrid(gpu, input.source, cols, rows), cols, input.tone, num(values, "colours"));
   const colAt = (fx: number, fy: number): [number, number, number] => {
     const u = Math.max(0, Math.min(cols - 1.001, (fx / W) * cols - 0.5)), v = Math.max(0, Math.min(rows - 1.001, (fy / H) * rows - 0.5));
     if (Q) {

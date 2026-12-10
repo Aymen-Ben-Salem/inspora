@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bytesOf, type Harness, openHarness } from "../engine/testing/browser";
 import { difference, draftMatch, type Rgba, stored } from "../engine/testing/compare";
@@ -64,9 +65,9 @@ const CASES: Case[] = [
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
 let harness: Harness;
 
-async function draw(c: Case, draft = false, scale = 1): Promise<Rgba> {
+async function draw(c: Case, draft = false, scale = 1, page: Page = harness.page): Promise<Rgba> {
   const width = W * scale, height = H * scale;
-  const b64 = await harness.page.evaluate((args) => window.H.effect(args), { id: c.id, values: c.values, tone: c.tone, palette: c.palette, width, height, draft });
+  const b64 = await page.evaluate((args) => window.H.effect(args), { id: c.id, values: c.values, tone: c.tone, palette: c.palette, width, height, draft });
   return { width: draft ? width / 2 : width, height: draft ? height / 2 : height, data: bytesOf(b64) };
 }
 
@@ -74,6 +75,20 @@ beforeAll(async () => {
   harness = await openHarness();
 }, 120_000);
 afterAll(() => harness?.close());
+
+/** The harness in a context of its own, on a device without the WebGL extensions `hidden` (a pattern) names (as glass-lens.test.ts). */
+async function openDevice(hidden: string): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await harness.page.context().browser()!.newContext(), page = await context.newPage();
+  await page.addInitScript((pattern: string) => {
+    const named = new RegExp(pattern), get = WebGL2RenderingContext.prototype.getExtension as (this: WebGL2RenderingContext, name: string) => unknown;
+    WebGL2RenderingContext.prototype.getExtension = function (this: WebGL2RenderingContext, name: string) {
+      return named.test(name) ? null : get.call(this, name);
+    } as WebGL2RenderingContext["getExtension"];
+  }, hidden);
+  await page.goto(`${harness.url}/`);
+  await page.waitForFunction(() => "H" in window);
+  return { context, page };
+}
 
 describe("the Print effects", () => {
   it.each(CASES)("$name draws as stored", async (c) => {
@@ -117,5 +132,32 @@ describe("the Print effects", () => {
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);
+  });
+
+  // A device that can't draw into floats, or only into 16-bit ones, takes its own path (Inspora Tools spec,
+  // Robustness), and each effect draws much the same there. Only Letterpress draws into a float target (its plate's
+  // heights, for the walls); the others keep to bytes, which this holds them to.
+  describe.each([
+    { device: "can't draw into floats", hidden: "^EXT_color_buffer_(half_)?float$", floatTargets: "none" },
+    { device: "draws into 16-bit floats only", hidden: "^EXT_color_buffer_float$", floatTargets: "16f" },
+  ])("on a device that $device", ({ hidden, floatTargets }) => {
+    let context: BrowserContext, page: Page;
+    beforeAll(async () => {
+      ({ context, page } = await openDevice(hidden));
+    }, 120_000);
+    afterAll(() => context?.close());
+
+    it("takes that path", async () => {
+      expect((await page.evaluate(() => window.H.facts())).floatTargets).toBe(floatTargets);
+    });
+
+    it.each([
+      ...[...new Map(CASES.map((c) => [c.id, c])).values()].map((c) => [c.id, c.values ?? {}, c.scale ?? 1] as const),
+      ["letterpress", { detail: 50, mode: "blind", levels: 2, depth: 1, angle: 45 }, 1],
+      ["letterpress", { detail: 60, mode: "holo", soft: 1, angle: 200 }, 1],
+    ] as const)("%s (%j) draws much the same", async (id, values, scale) => {
+      const floats = await draw({ name: id, id, values }, false, scale), there = await draw({ name: id, id, values }, false, scale, page);
+      expect(difference(there, floats).mean).toBeLessThan(1);
+    });
   });
 });

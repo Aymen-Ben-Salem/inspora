@@ -7,6 +7,19 @@ import type { Format, Gpu, Surface } from "./gpu";
 /** What a layer works on: a surface (the picture, or the layers under it), the part of it the frame shows, and a name for caches. */
 export type Source = { readonly surface: Surface; readonly rect: FrameRect; readonly key: string };
 
+/**
+ * A part of a source, in fractions of its frame (x and y from the top left), as a source of its own: the picture in a
+ * window of a sheet (Receipt's roll, Stamp's stamp), sampled and cached like any source.
+ */
+export function windowOf(source: Source, part: FrameRect): Source {
+  const { rect } = source;
+  return {
+    surface: source.surface,
+    rect: { x: rect.x + part.x * rect.w, y: rect.y + part.y * rect.h, w: part.w * rect.w, h: part.h * rect.h },
+    key: `${source.key}|${part.x},${part.y},${part.w},${part.h}`,
+  };
+}
+
 const SAMPLE = `
 uniform sampler2D u_src;
 uniform vec4 u_rect;

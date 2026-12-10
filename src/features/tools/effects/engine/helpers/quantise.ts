@@ -34,32 +34,66 @@ export function quantise(px: ArrayLike<number>, k: number, fixed: readonly Rgb[]
     }
     colourOf[i] = slotColour[h];
   }
-  const F = fixed.length, all = given ? [...fixed, ...given] : fixed;
-  k = given ? all.length : Math.max(F + 1, Math.min(k, n));
-  const C = new Float32Array(k * 3), best = new Float32Array(m).fill(Infinity), near = new Uint8Array(m), random = mulberry32(99);
+  // the loops below read these as constants (a closure's mutable variable is read from memory at every step)
+  const F = fixed.length, all = given ? [...fixed, ...given] : fixed, K = given ? all.length : Math.max(F + 1, Math.min(k, n)), M = m;
+  const C = new Float32Array(K * 3), best = new Float32Array(M).fill(Infinity), near = new Uint8Array(M), random = mulberry32(99);
   all.forEach((c, j) => C.set(oklabOfBytes(c[0], c[1], c[2]), j * 3));
+  // Bounds that let a round skip a colour that can't have changed entry (Hamerly's k-means): `upper` is at least its
+  // distance to its own entry, `lower` at most its distance to any other. A colour is measured again unless its own
+  // entry is nearer by a clear margin, so it takes the entry measuring every distance would give, ties included.
+  const upper = new Float64Array(M), lower = new Float64Array(M), half = new Float64Array(K), MARGIN = 1e-9;
+  let bounded = false;
   /** Each colour to its nearest entry; whether any changed. */
   const assign = () => {
     let changed = false;
-    for (let u = 0, p = 0; u < m; u++, p += 3) {
+    if (bounded)
+      for (let j = 0; j < K; j++) {
+        let m = Infinity;
+        for (let q = 0; q < K; q++) if (q !== j) m = Math.min(m, Math.hypot(C[j * 3] - C[q * 3], C[j * 3 + 1] - C[q * 3 + 1], C[j * 3 + 2] - C[q * 3 + 2]));
+        half[j] = m / 2;
+      }
+    for (let u = 0, p = 0; u < M; u++, p += 3) {
       const x = P[p], y = P[p + 1], z = P[p + 2];
-      let bj = 0, bd = Infinity;
-      for (let j = 0, c = 0; j < k; j++, c += 3) {
+      if (bounded && upper[u] + MARGIN < Math.max(lower[u], half[near[u]])) continue;
+      let bj = 0, bd = Infinity, second = Infinity;
+      for (let j = 0, c = 0; j < K; j++, c += 3) {
         const da = x - C[c], db = y - C[c + 1], dc = z - C[c + 2], d = da * da + db * db + dc * dc;
         if (d < bd) {
+          second = bd;
           bd = d;
           bj = j;
-        }
+        } else if (d < second) second = d;
       }
+      upper[u] = Math.sqrt(bd);
+      lower[u] = Math.sqrt(second);
       if (near[u] !== bj) changed = true;
       near[u] = bj;
     }
+    bounded = true;
     return changed;
+  };
+  /** Moves the bounds by how far each entry moved from `was`: its own entry's move out, the largest other move in. */
+  const moved = (was: Float32Array) => {
+    const step = new Float64Array(K);
+    let top = 0, topAt = -1, next = 0;
+    for (let j = 0; j < K; j++) {
+      step[j] = Math.hypot(C[j * 3] - was[j * 3], C[j * 3 + 1] - was[j * 3 + 1], C[j * 3 + 2] - was[j * 3 + 2]);
+      if (step[j] > top) {
+        next = top;
+        top = step[j];
+        topAt = j;
+      } else if (step[j] > next) next = step[j];
+    }
+    for (let u = 0; u < M; u++) {
+      const a = near[u];
+      upper[u] += step[a];
+      lower[u] -= a === topAt ? next : top;
+    }
   };
   /** Lowers each colour's distance to its nearest entry so far by entry j's. */
   const nearer = (j: number) => {
     const cx = C[j * 3], cy = C[j * 3 + 1], cz = C[j * 3 + 2];
-    for (let u = 0, p = 0; u < m; u++, p += 3) {
+    for (let u = 0, p = 0; u < M; u++, p += 3) {
       const da = P[p] - cx, db = P[p + 1] - cy, dc = P[p + 2] - cz, d = da * da + db * db + dc * dc;
       if (d < best[u]) best[u] = d;
     }
@@ -72,7 +106,7 @@ export function quantise(px: ArrayLike<number>, k: number, fixed: readonly Rgb[]
       j = 1;
     }
     for (let q = 0; q < j; q++) nearer(q);
-    for (; j < k; j++) {
+    for (; j < K; j++) {
       // k-means++ seeding: far colours first, so a small accent still gets its own entry
       let sum = 0;
       for (let i = 0; i < n; i++) sum += best[colourOf[i]];
@@ -86,7 +120,7 @@ export function quantise(px: ArrayLike<number>, k: number, fixed: readonly Rgb[]
     near.fill(255);
     for (let it = 0; it < 8; it++) {
       if (!assign()) break;
-      const acc = new Float64Array(k * 4);
+      const acc = new Float64Array(K * 4);
       for (let i = 0; i < n; i++) {
         const u = colourOf[i], q = near[u] * 4;
         acc[q] += P[u * 3];
@@ -94,13 +128,15 @@ export function quantise(px: ArrayLike<number>, k: number, fixed: readonly Rgb[]
         acc[q + 2] += P[u * 3 + 2];
         acc[q + 3]++;
       }
-      for (let j = F; j < k; j++) if (acc[j * 4 + 3]) for (let q = 0; q < 3; q++) C[j * 3 + q] = acc[j * 4 + q] / acc[j * 4 + 3];
+      const was = C.slice();
+      for (let j = F; j < K; j++) if (acc[j * 4 + 3]) for (let q = 0; q < 3; q++) C[j * 3 + q] = acc[j * 4 + q] / acc[j * 4 + 3];
+      moved(was);
     }
   }
   assign();
   const lab = new Uint8Array(n);
   for (let i = 0; i < n; i++) lab[i] = near[colourOf[i]];
-  return { lab, cols: Array.from({ length: k }, (_, j): Rgb => (j < all.length ? all[j] : unlab(C[j * 3], C[j * 3 + 1], C[j * 3 + 2]))) };
+  return { lab, cols: Array.from({ length: K }, (_, j): Rgb => (j < all.length ? all[j] : unlab(C[j * 3], C[j * 3 + 1], C[j * 3 + 2]))) };
 }
 
 /** How far apart two colours look: their distance in OKLab. */

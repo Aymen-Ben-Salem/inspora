@@ -10,7 +10,7 @@ import { blur, clamp01, smooth } from "../grid";
  * The k-th smallest of `values` (from 0): what values.slice().sort()[k] reads, found in linear time (Hoare's
  * selection, the middle of three as each pivot) instead of sorting. Reorders `values`.
  */
-export function kthSmallest(values: Float32Array, k: number): number {
+export function kthSmallest(values: Float32Array | Float64Array, k: number): number {
   let lo = 0, hi = values.length - 1;
   while (hi > lo) {
     const a = values[lo], b = values[(lo + hi) >> 1], c = values[hi];

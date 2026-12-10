@@ -44,12 +44,17 @@ export const srgbByte = (v: number) => SRGB[v >= 1 ? 4096 : v > 0 ? (v * 4096) |
 
 /** OKLab to sRGB bytes, out-of-gamut channels clamped: oklab's inverse. */
 export function unlab(L: number, a: number, b: number): [number, number, number] {
+  const out: [number, number, number] = [0, 0, 0];
+  unlabInto(L, a, b, out, 0);
+  return out;
+}
+
+/** unlab written into `out` at `at` (r, g, b), without a new array: for loops over every cell. */
+export function unlabInto(L: number, a: number, b: number, out: { [i: number]: number }, at: number) {
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
-  return [
-    srgbByte(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
-    srgbByte(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
-    srgbByte(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
-  ];
+  out[at] = srgbByte(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s);
+  out[at + 1] = srgbByte(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s);
+  out[at + 2] = srgbByte(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s);
 }
 
 /**

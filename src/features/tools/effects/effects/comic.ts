@@ -6,6 +6,7 @@ import { blur, smooth, tunedColours } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
 import { OKLAB_GLSL, oklabOfBytes, oklabOfBytesInto, unlab } from "../engine/helpers/oklab";
+import { type Kept, keptFor } from "../engine/helpers/kept";
 import { quantise } from "../engine/helpers/quantise";
 import { fieldOf, readGrid } from "../engine/helpers/read";
 import { xdog, SHADERS as XDOG_SHADERS, xdogOnGpu } from "../engine/helpers/xdog";
@@ -32,20 +33,25 @@ const POP_HUES = POP.map((c) => {
 const POP_CLUSTERS = 3;
 const MAX_INKS = 5;
 
-/** Colours pushed 1.6 times further from their grey, in place: a comic's inks are louder than the photo. */
+/** How much louder a comic's colours are than the photo's: this many times further from their grey. */
+const LIFT = 1.6;
+/** Darker than this (OKLab lightness), or nearer grey than this (OKLab chroma), a colour prints in black. */
+const DARK = 0.25, DULL = 0.032;
+
+/** Colours pushed LIFT times further from their grey, in place. */
 function lift(px: Float32Array) {
   for (let i = 0; i < px.length; i += 3) {
     const m = (px[i] + px[i + 1] + px[i + 2]) / 3;
-    for (let c = 0; c < 3; c++) px[i + c] = Math.max(0, Math.min(255, m + (px[i + c] - m) * 1.6));
+    for (let c = 0; c < 3; c++) px[i + c] = Math.max(0, Math.min(255, m + (px[i + c] - m) * LIFT));
   }
   return px;
 }
 
 /** Near-black and grey print in black: the inks are for the colours. */
-const grey = (L: number, a: number, b: number) => L < 0.25 || Math.hypot(a, b) < 0.032;
+const grey = (L: number, a: number, b: number) => L < DARK || Math.hypot(a, b) < DULL;
 
 /** A comic's inks: the colours k-means found in the picture (OKLab), each with the ink it prints in (an index into `inks`). */
-export type ComicInks = { readonly inks: Rgb[]; readonly found: readonly (readonly [number, number, number])[]; readonly inkOf: readonly number[] };
+export type ComicInks = { readonly inks: Rgb[]; readonly centres: readonly (readonly [number, number, number])[]; readonly inkOf: readonly number[] };
 
 /**
  * The inks for a grid of the picture 160 rows tall (RGBA bytes), so a preview and its export pick the same: k-means of
@@ -61,9 +67,9 @@ export function comicInks(small: Uint8Array, tone: Tone, pop: boolean, inkCount:
     keep[coloured++] = sm[i + 1];
     keep[coloured++] = sm[i + 2];
   }
-  const found = coloured >= 90 ? quantise(keep.subarray(0, coloured), inkCount).cols.map((c) => oklabOfBytes(...c)) : [];
+  const centres = coloured >= 90 ? quantise(keep.subarray(0, coloured), inkCount).cols.map((c) => oklabOfBytes(...c)) : [];
   const inks: Rgb[] = [];
-  const inkOf = found.map(([L, a, b]) => {
+  const inkOf = centres.map(([L, a, b]) => {
     let c: Rgb;
     if (!pop) {
       const f = Math.max(1, 0.15 / Math.hypot(a, b));
@@ -85,22 +91,14 @@ export function comicInks(small: Uint8Array, tone: Tone, pop: boolean, inkCount:
     const at = inks.findIndex((d) => d[0] === c[0] && d[1] === c[1] && d[2] === c[2]);
     return at < 0 ? inks.push(c) - 1 : at;
   });
-  return { inks, found, inkOf };
+  return { inks, centres, inkOf };
 }
 
-const kept = new WeakMap<Uint8Array, Map<string, ComicInks>>();
+const kept: Kept<ComicInks> = new WeakMap();
 
 /** A grid's inks, kept for the grid's life: a drag of Dot size, Outline or Register redraws without picking them again. */
 function inksOf(small: Uint8Array, tone: Tone, pop: boolean, inkCount: number) {
-  let byKey = kept.get(small);
-  if (!byKey) kept.set(small, (byKey = new Map()));
-  const key = `${tone.contrast}|${tone.light}|${tone.invert}|${pop}|${inkCount}`;
-  let found = byKey.get(key);
-  if (!found) {
-    if (byKey.size >= 4) byKey.delete(byKey.keys().next().value!);
-    byKey.set(key, (found = comicInks(small, tone, pop, inkCount)));
-  }
-  return found;
+  return keptFor(kept, small, `${tone.contrast}|${tone.light}|${tone.invert}|${pop}|${inkCount}`, () => comicInks(small, tone, pop, inkCount));
 }
 
 // The plates, a cell at a time: near-black and grey cells print in black, each coloured cell in the ink of the colour
@@ -110,7 +108,7 @@ const PLATES = `
 uniform sampler2D u_grid;
 uniform sampler2D u_field; // the grid's light field
 uniform vec3 u_tone; // Contrast, Light, Invert
-uniform int u_found;
+uniform int u_centres;
 uniform vec3 u_lab[${MAX_INKS}];
 uniform int u_ink[${MAX_INKS}];
 uniform int u_part;
@@ -121,15 +119,15 @@ void main() {
   if (u_tone.z > 0.5) v = 1.0 - v;
   v *= 255.0;
   float m = (v.r + v.g + v.b) / 3.0;
-  vec3 o = oklabOfBytes(floor(clamp(m + (v - m) * 1.6, 0.0, 255.0)));
+  vec3 o = oklabOfBytes(floor(clamp(m + (v - m) * ${LIFT}, 0.0, 255.0)));
   float black = 1.0;
   int ink = -1;
-  if (u_found > 0 && o.x >= 0.25 && length(o.yz) >= 0.032) {
+  if (u_centres > 0 && o.x >= ${DARK} && length(o.yz) >= ${DULL}) {
     black = 0.0;
     int near = 0;
     float best = 9.0;
     for (int j = 0; j < ${MAX_INKS}; j++) {
-      if (j >= u_found) break;
+      if (j >= u_centres) break;
       vec3 d = o - u_lab[j];
       float d2 = dot(d, d);
       if (d2 < best) {
@@ -149,15 +147,15 @@ void main() {
  * The plates on a grid of cols × rows, blurred so their cuts are smooth: `a` black, the light and the first two inks,
  * `b` the other three (null with two inks or fewer). The caller releases them.
  */
-function plates(gpu: Gpu, input: EffectInput, cols: number, rows: number, found: ComicInks): { a: Surface; b: Surface | null } {
+function plates(gpu: Gpu, input: EffectInput, cols: number, rows: number, plan: ComicInks): { a: Surface; b: Surface | null } {
   const { source, tone } = input, grid = sample(gpu, source, cols, rows), field = gpu.upload(cols, rows, "r32f", fieldOf(readGrid(gpu, source, cols, rows), cols, rows));
   const lab: number[] = [], ink: number[] = [];
   for (let j = 0; j < MAX_INKS; j++) {
-    lab.push(...(found.found[j] ?? [0, 0, 0]));
-    ink.push(found.inkOf[j] ?? -1);
+    lab.push(...(plan.centres[j] ?? [0, 0, 0]));
+    ink.push(plan.inkOf[j] ?? -1);
   }
-  const uniforms = { u_grid: grid, u_field: field, u_tone: [tone.contrast, tone.light, tone.invert ? 1 : 0], u_found: found.found.length, u_lab: lab, u_ink: Int32Array.from(ink) };
-  const rb = Math.max(1, Math.round(rows / 140)), parts = found.inks.length > 2 ? [0, 1] : [0];
+  const uniforms = { u_grid: grid, u_field: field, u_tone: [tone.contrast, tone.light, tone.invert ? 1 : 0], u_centres: plan.centres.length, u_lab: lab, u_ink: Int32Array.from(ink) };
+  const rb = Math.max(1, Math.round(rows / 140)), parts = plan.inks.length > 2 ? [0, 1] : [0];
   const drawn = parts.map((part) => {
     const t = gpu.target(cols, rows, gpu.float);
     gpu.draw(PLATES, t, { ...uniforms, u_part: part });
@@ -276,9 +274,9 @@ const comic: Effect = {
     const { width: W, height: H } = input.full, { values, colours, tone } = input, pop = choice(values, "colour") !== "image";
     const rows = Math.max(16, Math.min(360, Math.round(H / 2.5))), cols = Math.max(16, Math.round((W * rows) / H));
     const small = readGrid(gpu, input.source, Math.max(16, Math.round((160 * W) / H)), 160);
-    const found = inksOf(small, tone, pop, pop ? POP_CLUSTERS : Math.round(num(values, "inks"))), { inks } = found;
+    const plan = inksOf(small, tone, pop, pop ? POP_CLUSTERS : Math.round(num(values, "inks"))), { inks } = plan;
     if (inks.length > MAX_INKS) throw new Error(`comic: ${inks.length} inks, past ${MAX_INKS}`);
-    const { a: ta, b: tb } = plates(gpu, input, cols, rows, found), outline = num(values, "outline"), line = outline > 0 ? lineOf(gpu, input, outline) : null;
+    const { a: ta, b: tb } = plates(gpu, input, cols, rows, plan), outline = num(values, "outline"), line = outline > 0 ? lineOf(gpu, input, outline) : null;
     const pitch = H / num(values, "detail"), sh = num(values, "shift") * H * 0.012, ink: number[] = [];
     for (let i = 0; i < MAX_INKS; i++) ink.push(...(inks[i] ?? [0, 0, 0]).map((v) => v / 255));
     const out = gpu.target(input.size.width, input.size.height);

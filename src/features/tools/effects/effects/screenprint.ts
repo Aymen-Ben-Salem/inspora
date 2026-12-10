@@ -2,13 +2,13 @@ import type { Rgb } from "../engine/colour";
 import { type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { boxBlur } from "../engine/gpu/passes";
-import { blur, tunedColours } from "../engine/grid";
+import { blur, kthSmallest, tunedColours } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL, softNoise } from "../engine/helpers/fields";
 import { oklabOfBytes, oklabOfBytesInto, unlab, unlabInto } from "../engine/helpers/oklab";
+import { type Kept, keptFor } from "../engine/helpers/kept";
 import { labGap, quantise } from "../engine/helpers/quantise";
 import { readGrid } from "../engine/helpers/read";
-import { kthSmallest } from "../engine/helpers/ground";
 import { guidedEach } from "../engine/helpers/tone-ea";
 import { mulberry32 } from "../engine/random";
 
@@ -365,19 +365,12 @@ function printOrder(plan: InkPlan) {
   return { inks: order.map((c) => inks[c]), ranks: Uint8Array.from(lab, (l) => rank[l]) };
 }
 
-const kept = new WeakMap<Uint8Array, Map<string, ReturnType<typeof printOrder>>>();
+const kept: Kept<ReturnType<typeof printOrder>> = new WeakMap();
 
 /** A grid's inks in print order, kept for the grid's life: a drag of Register or a new seed redraws without picking inks again. */
 function printOrderOf(grid: Uint8Array, cols: number, rows: number, tone: Tone, paper: Rgb, palette: readonly Rgb[], levels: number) {
-  let byKey = kept.get(grid);
-  if (!byKey) kept.set(grid, (byKey = new Map()));
   const key = `${cols}|${tone.contrast}|${tone.light}|${tone.invert}|${paper.join()}|${palette.join(";")}|${levels}`;
-  let found = byKey.get(key);
-  if (!found) {
-    if (byKey.size >= 4) byKey.delete(byKey.keys().next().value!);
-    byKey.set(key, (found = printOrder(screenInks(grid, cols, rows, tone, paper, palette, levels))));
-  }
-  return found;
+  return keptFor(kept, grid, key, () => printOrder(screenInks(grid, cols, rows, tone, paper, palette, levels)));
 }
 
 // The stencils from each cell's rank: stencil i covers rank i or more. Part 0 holds stencils 1 to 4, part 1 5 to 7.
@@ -404,16 +397,16 @@ function stencils(gpu: Gpu, ranks: Uint8Array, cols: number, rows: number, count
   return { a, b };
 }
 
-/** An ink's mottle and each ink's turn off register, from one seeded stream as his: kept for the grid and seed. */
-const streams = new Map<string, { mottle: Float32Array; turns: number[] }>();
+/** An ink's mottle and each ink's turn off register, from one seeded stream as his: kept for the grid's size and the seed, the four last made. */
+const mottles = new Map<string, { mottle: Float32Array; turns: number[] }>();
 function mottleOf(cols: number, rows: number, seed: number) {
   const key = `${cols}x${rows}|${seed}`;
-  let found = streams.get(key);
+  let found = mottles.get(key);
   if (!found) {
     const random = mulberry32(seed * 211 + 9), mottle = softNoise(cols, rows, Math.round(rows * 0.03), random);
     found = { mottle, turns: Array.from({ length: MAX_INKS }, () => random() * Math.PI * 2) };
-    if (streams.size >= 4) streams.delete(streams.keys().next().value!);
-    streams.set(key, found);
+    if (mottles.size >= 4) mottles.delete(mottles.keys().next().value!);
+    mottles.set(key, found);
   }
   return found;
 }

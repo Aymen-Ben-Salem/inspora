@@ -47,6 +47,8 @@ const CASES: Case[] = [
   { name: "linocut-flat", id: "linocut", values: { detail: 40, carve: "flat" } },
   { name: "linocut-fine-inverted", id: "linocut", values: { detail: 64 }, tone: { invert: true } },
   { name: "linocut-light-ink", id: "linocut", values: { detail: 30, ink: "#f2ece1", paper: "#161413" } },
+  { name: "linocut-busy-fine", id: "linocut", values: { detail: 110 } }, // the flow lines on a grid coarser than the carving's
+  { name: "linocut-coarse-large", id: "linocut", values: { detail: 20 }, scale: 2 }, // crumbs on a raster smaller than the render
   { name: "typewriter", id: "typewriter", values: { detail: 40 }, scale: 3 },
   { name: "typewriter-two-fewer-marks", id: "typewriter", values: { detail: 50, ribbon: "two", tones: 5, field: 0.6 }, scale: 3 },
   { name: "typewriter-red-even-inverted", id: "typewriter", values: { detail: 40, ribbon: "red", strike: 0 }, tone: { invert: true }, scale: 3 },
@@ -135,8 +137,9 @@ describe("the Print effects", () => {
   });
 
   // A device that can't draw into floats, or only into 16-bit ones, takes its own path (Inspora Tools spec,
-  // Robustness), and each effect draws much the same there. Only Letterpress draws into a float target (its plate's
-  // heights, for the walls); the others keep to bytes, which this holds them to.
+  // Robustness), and each effect draws much the same there. Letterpress draws its plate's heights into a float target,
+  // Comic its plates and Screen print its stencils (bytes where there are no float targets, blurred masks whose cut
+  // lands within a hair); Comic's line is drawn on the CPU there.
   describe.each([
     { device: "can't draw into floats", hidden: "^EXT_color_buffer_(half_)?float$", floatTargets: "none" },
     { device: "draws into 16-bit floats only", hidden: "^EXT_color_buffer_float$", floatTargets: "16f" },

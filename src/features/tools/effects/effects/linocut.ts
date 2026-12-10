@@ -6,6 +6,7 @@ import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL, softNoise } from "../engine/helpers/fields";
 import { flowField, streams } from "../engine/helpers/flow";
 import { aloneOnGround } from "../engine/helpers/ground";
+import { keptFor } from "../engine/helpers/kept";
 import { drawRibbons, type Point, type Ribbon, SHADERS as RIBBON_SHADERS } from "../engine/helpers/lines";
 import { readGrid } from "../engine/helpers/read";
 import { fieldEAOf } from "../engine/helpers/tone-ea";
@@ -238,15 +239,8 @@ void main() {
   o_col = vec4(inkAt(x, y, w), inkAt(x + 1, y, w), inkAt(x + 2, y, w), inkAt(x + 3, y, w));
 }`;
 
-/**
- * The fewest pixels a gouge spacing on the raster crumbs are found on: fine enough to judge a crumb. The raster's scale
- * steps by quarter octaves, so a drag of Detail draws on one raster for a dozen steps or so, and an export twice or four
- * times the size clears what the editor did.
- */
+/** Pixels a gouge spacing on the raster crumbs are found on: fine enough to judge a crumb, and the same raster for any size of the full render, so an export clears what the editor did. */
 const CRUMB_RASTER = 8;
-
-/** The crumbs raster's scale for a gouge spacing of `sp` pixels: the smallest step of a quarter octave that keeps CRUMB_RASTER pixels a spacing or more, at most 1. */
-const crumbScale = (sp: number) => Math.min(1, 2 ** (Math.ceil(Math.log2(CRUMB_RASTER / sp) * 4 - 1e-9) / 4));
 
 type Carving = {
   readonly cols: number;
@@ -263,7 +257,7 @@ type Carving = {
 
 /** The gouges cut from the base block on the crumbs' raster, read back: the crumbs left, where the picture is light. */
 function crumbsOf(gpu: Gpu, full: Size, block: Float32Array, cols: number, rows: number, sp: number, gouges: readonly Ribbon[], inkAt: (x: number, y: number) => number): Carving["crumbs"] {
-  const ps = crumbScale(sp), width = Math.max(1, Math.round(full.width * ps)), height = Math.max(1, Math.round(full.height * ps));
+  const ps = Math.min(1, CRUMB_RASTER / sp), width = Math.max(1, Math.round(full.width * ps)), height = Math.max(1, Math.round(full.height * ps));
   const field = gpu.upload(cols, rows, "r32f", block), cut = gpu.target(width, height);
   gpu.draw(BLOCK, cut, { u_block: field, u_full: [width, height], u_spacing: sp * ps, u_ink: [1, 1, 1], u_paper: [0, 0, 0] });
   gpu.release(field);
@@ -276,18 +270,6 @@ function crumbsOf(gpu: Gpu, full: Size, block: Float32Array, cols: number, rows:
   for (let y = 0; y < height; y++) ink.set(bytes.subarray(y * quarter * 4, y * quarter * 4 + width), y * width);
   const s = sp * ps, mask = crumbs(ink, width, height, Math.round(2.6 * s * s), Math.round(14 * s * s), 0.35 * s, (x, y) => inkAt(x / ps, y / ps) > 0.5);
   return mask && { width, height, mask };
-}
-
-/** A grid's values kept by key for its life, the four last used. */
-function keptFor<T>(store: WeakMap<Uint8Array, Map<string, T>>, grid: Uint8Array, key: string, make: () => T): T {
-  let byKey = store.get(grid);
-  if (!byKey) store.set(grid, (byKey = new Map()));
-  let found = byKey.get(key);
-  if (found) byKey.delete(key);
-  else found = make();
-  byKey.set(key, found);
-  if (byKey.size > 4) byKey.delete(byKey.keys().next().value!);
-  return found;
 }
 
 /**

@@ -15,15 +15,15 @@ const bands = new Uint8Array(COLS * ROWS * 4);
 for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) bands.set([...[GREY, RED, BLUE][Math.floor(x / 20)], 255], (y * COLS + x) * 4);
 describe("Comic's inks", () => {
   it("are the nearest pop inks to the picture's colours, none for its grey", () => {
-    const { inks, found, inkOf } = comicInks(bands, TONE, true, 3);
+    const { inks, centres, inkOf } = comicInks(bands, TONE, true, 3);
     expect(inks).toHaveLength(2);
     const red = inks.findIndex((c) => c[0] === 0xff && c[1] === 0x2d), blue = inks.findIndex((c) => c[0] === 0x1f && c[1] === 0x6b);
     expect(red).toBeGreaterThanOrEqual(0);
     expect(blue).toBeGreaterThanOrEqual(0);
     // each colour found prints in the ink of its hue; none was found in the grey band
     const hueOf = ([, a, b]: readonly number[]) => Math.atan2(b, a), redHue = hueOf(oklabOfBytes(...RED)), blueHue = hueOf(oklabOfBytes(...BLUE));
-    found.forEach((lab, j) => expect(inkOf[j]).toBe(Math.abs(hueOf(lab) - redHue) < Math.abs(hueOf(lab) - blueHue) ? red : blue));
-    for (const lab of found) expect(Math.hypot(lab[1], lab[2])).toBeGreaterThan(0.032);
+    centres.forEach((lab, j) => expect(inkOf[j]).toBe(Math.abs(hueOf(lab) - redHue) < Math.abs(hueOf(lab) - blueHue) ? red : blue));
+    for (const lab of centres) expect(Math.hypot(lab[1], lab[2])).toBeGreaterThan(0.032);
   });
 
   it("in Image, are the picture's own hues made bold", () => {
@@ -45,8 +45,8 @@ describe("Comic's inks", () => {
 
   it("are none for a picture with no colour, which prints all in black", () => {
     const greys = Uint8Array.from(bands, (v, i) => (i % 4 === 3 ? 255 : 90 + (Math.floor(i / 4) % COLS)));
-    const { inks, found } = comicInks(greys, TONE, true, 3);
+    const { inks, centres } = comicInks(greys, TONE, true, 3);
     expect(inks).toEqual([]);
-    expect(found).toEqual([]);
+    expect(centres).toEqual([]);
   });
 });

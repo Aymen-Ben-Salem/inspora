@@ -12,13 +12,15 @@ import { ghash } from "../engine/random";
 // across the frame's height) are leaded in fine came, and heavy iron bars on a coarse grid of their own cut straight
 // across them, each casting a shadow. Each piece takes one colour, the picture's at its middle, a touch more saturated,
 // in a shade of its own, a few pale or opal, and mottled like cathedral glass; the subject's outline is leaded as
-// heavily as the bars, and a piece it crosses is cut along it, each side its own glass. The light goes through a soft
-// shoulder and burns to white as film does, hottest at the upper right, and blooms over the lead. The picture's
-// colours are levelled first, so a misty photo still has dark and light glass; Colours above 1 limit the glass to
-// that many.
+// heavily as the bars, and a piece it crosses is cut along it, each side its own glass. The light comes from above,
+// brightest in a broad glow over the frame's middle; it goes through a soft shoulder, burns to white as film does,
+// and blooms over the lead. The picture's colours are levelled first, so a misty photo still has dark and light
+// glass; Colours above 1 limit the glass to that many.
 //
 // Ported from his `drawStained` at its final version (the Nov 29 fix, effects.js at dd71277), with only its Full
-// window: the Arch window, its room, its floor and its fixed light are not ported.
+// window: the Arch window, its room, its floor and its fixed light are not ported. His light sat at the upper right
+// as in the post it came from; ours is our own, from above. Fixed from his: the bloom's blocks cut by the frame's
+// right and bottom edges average the pixels they hold, where his divided by a whole block's, dimming the glow there.
 
 /** The lead's colour, near-black (his default for the room's colour, which the Full window gives the lead). */
 const LEAD = [10, 9, 7].map((v) => LINEAR[v]);
@@ -36,8 +38,8 @@ uniform int u_sd;
 uniform vec2 u_maskScale;
 uniform float u_conf;
 uniform int u_quantised;
-uniform vec4 u_light; // Light, exposure, the hot spot's size, the bars
-uniform vec2 u_hot;
+uniform vec4 u_light; // Light, exposure, the glow's size, the bars
+uniform vec2 u_glow;
 uniform vec3 u_lead; // the came's width, the bars' width, the smoothing
 uniform vec2 u_shadow;
 uniform vec2 u_noiseScale;
@@ -50,12 +52,15 @@ float voronoi(vec2 p, vec3 v, int salt, out ivec2 near, out ivec2 across) {
   ivec2 c = ivec2(floor(p / v.x));
   float best = 1e18;
   near = c;
-  vec2 ns = vec2(0.0);
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
     ivec2 k = c + ivec2(i, j);
     vec2 s = site(k, v, salt), d = s - p;
-    if (dot(d, d) < best) { best = dot(d, d); near = k; ns = s; }
+    if (dot(d, d) < best) { best = dot(d, d); near = k; }
   }
+  // the nearest site and its distance worked out again, not kept from the loop: Chrome's Direct3D 11 compiler can
+  // mangle a value set conditionally in a loop (see glass.ts)
+  vec2 ns = site(near, v, salt), dn = ns - p;
+  best = dot(dn, dn);
   float e = 1e18;
   across = near;
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
@@ -95,8 +100,8 @@ void main() {
   float es = voronoi(P + u_shadow, u_v2, u_salt.y, n3, a3);
   float mot = 1.0 + 0.5 * (N(P.x * u_noiseScale.x + float(k1 % 97) * 7.3, P.y * u_noiseScale.x + float(k1 % 89) * 5.1) - 0.5) + 0.2 * (N(P.x * u_noiseScale.y + 31.0, P.y * u_noiseScale.y + 17.0) - 0.5);
   float edge = 1.0 - 0.1 * (1.0 - smooth01(0.0, 0.16 * p1, e1));
-  vec2 dh = (P - u_hot) / u_light.z;
-  float lit = (0.6 + 0.3 * (0.6 * P.x / u_full.x + 0.4 * (1.0 - P.y / u_full.y)) + u_light.x * 3.4 * exp(-0.5 * dot(dh, dh))) * u_light.y * mot * edge;
+  vec2 dh = (P - u_glow) / u_light.z;
+  float lit = (0.62 + 0.26 * (1.0 - P.y / u_full.y) + u_light.x * 1.2 * exp(-0.5 * dot(dh, dh))) * u_light.y * mot * edge;
   float w2 = u_lead.y * wv, shd = 1.0 - 0.5 * u_light.w * (1.0 - smooth01(w2 * 0.8 - aa, w2 * 0.8 + aa * 2.0, es));
   vec4 piece = texelFetch(u_pieces, n1 + 2, 0); // its colour, and its shade (negative: its middle lies on the subject)
   vec3 pc = piece.rgb;
@@ -189,14 +194,22 @@ function levelled(grid: Uint8Array, tone: EffectInput["tone"]): Float32Array {
 
 const glazes = new WeakMap<Uint8Array, Map<string, { T: Float32Array; Q: Quantised | null }>>();
 
+/** How many tones and counts a grid keeps worked out: each holds up to a megabyte, and a drag of Contrast makes one a step. */
+const GLAZES_KEPT = 4;
+
 /** The levelled grid and, with Colours above 1, its few colours: worked out once per grid, tone and count. */
 function glazeOf(grid: Uint8Array, tone: EffectInput["tone"], colours: number): { T: Float32Array; Q: Quantised | null } {
   let byKey = glazes.get(grid);
   if (!byKey) glazes.set(grid, (byKey = new Map()));
   const k = colours > 1 ? Math.round(colours) : 0, key = `${tone.contrast}|${tone.light}|${tone.invert}|${k}`, hit = byKey.get(key);
-  if (hit) return hit;
+  if (hit) {
+    byKey.delete(key); // the latest used goes last, so the oldest is let go first
+    byKey.set(key, hit);
+    return hit;
+  }
   const T = levelled(grid, tone), glaze = { T, Q: k ? quantise(T, k) : null };
   byKey.set(key, glaze);
+  if (byKey.size > GLAZES_KEPT) byKey.delete(byKey.keys().next().value as string);
   return glaze;
 }
 
@@ -259,8 +272,8 @@ function render(gpu: Gpu, input: EffectInput): Surface {
     u_maskScale: [S.cols / W, S.rows / H],
     u_conf: conf,
     u_quantised: Q ? 1 : 0,
-    u_light: [L, 0.85 + 0.45 * L, 0.11 * H, Math.min(1, bars * 2.5)],
-    u_hot: [0.8 * W, 0.08 * H],
+    u_light: [L, 0.85 + 0.45 * L, 0.4 * H, Math.min(1, bars * 2.5)],
+    u_glow: [0.5 * W, -0.1 * H], // above the frame's middle
     u_lead: [H * (0.0004 + 0.0024 * lead), H * (0.0012 + 0.0036 * lead) * (0.6 + 0.7 * bars), 0.7 * fs],
     u_shadow: [-0.006 * H, 0.008 * H],
     u_noiseScale: [1 / (0.3 * p1), 1 / (0.09 * p1)],

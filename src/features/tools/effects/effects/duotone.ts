@@ -33,6 +33,8 @@ export function toneMap(paper: Rgb, ink: Rgb, palette: readonly Rgb[]): Uint8Arr
 /** His edgeNoise's octaves: [frequency, amount]. Each side of the sheet draws frequency + 2 random points an octave. */
 const OCTAVES = [[6, 0.5], [23, 0.3], [97, 0.2]] as const;
 const SIDE_POINTS = OCTAVES.reduce((n, [f]) => n + f + 2, 0);
+/** The shader's sum of the octaves, each reading its own points along the side's row of `u_edges`. */
+const RAGGED = OCTAVES.map(([f, amount], o) => `${amount.toFixed(1)} * octave(side, ${OCTAVES.slice(0, o).reduce((n, [g]) => n + g + 2, 0)}, ${f.toFixed(1)}, u)`).join(" + ");
 
 /** The brushed edge's random points: four rows (top, bottom, left, right), in the order his stream drew them. */
 export function edgePoints(seed: number): Float32Array {
@@ -60,7 +62,7 @@ float octave(int side, int first, float f, float u) {
   int i = first + int(i0);
   return mix(texelFetch(u_edges, ivec2(i, side), 0).r, texelFetch(u_edges, ivec2(i + 1, side), 0).r, w);
 }
-float ragged(int side, float u) { return 0.5 * octave(side, 0, 6.0, u) + 0.3 * octave(side, 8, 23.0, u) + 0.2 * octave(side, 33, 97.0, u); }
+float ragged(int side, float u) { return ${RAGGED}; }
 void main() {
   // at: the pixel's index in the full render (in a draft, between the indices it stands for)
   vec2 k = u_full / u_size, at = gl_FragCoord.xy * k - 0.5;

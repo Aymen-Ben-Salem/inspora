@@ -29,6 +29,11 @@ export const PITCH = 0.8;
 export const VARIANTS = 6;
 /** One strike's ink on white. */
 const INK = 0.5;
+/**
+ * How far a line drifts along the carriage, and a key lands off its place across and down, at full Strike: the most,
+ * end to end, as shares of the pitch. A cell's marks reach half that past their sprite's half (u_reach).
+ */
+const DRIFT = 0.08, OFF_X = 0.09, OFF_Y = 0.05;
 
 /**
  * The ladder of marks, lightest first: [glyph, strikes]. The first is lighter than the field, the second is the
@@ -119,12 +124,12 @@ export function cellsOf(marks: Uint8Array, sheet: Sheet, W: number, sprite: { re
     return a + (b - a) * su + (c - a) * sw + (a - b - c + e) * su * sw;
   };
   for (let j = 0; j < rows; j++) {
-    const cy = (j + 0.5) * ph, line = (ghash(j, 3, seed) - 0.5) * 0.08 * pc * st;
+    const cy = (j + 0.5) * ph, line = (ghash(j, 3, seed) - 0.5) * DRIFT * pc * st;
     for (let i = 0; i < cols; i++) {
       const cx = ox + i * pc, mark = marks[j * sc + Math.min(sc - 1, Math.max(0, Math.floor((cx / W) * sc)))];
       const h1 = ghash(i, j, seed + 1), h2 = ghash(i, j, seed + 2), h3 = ghash(i, j, seed + 3), k = (j * cols + i) * 4;
-      out[k] = Math.round(cx - sprite.width / 2 + line + (h3 - 0.5) * 0.09 * pc * st);
-      out[k + 1] = Math.round(cy - sprite.height / 2 + (h2 - 0.5) * 0.05 * ph * st);
+      out[k] = Math.round(cx - sprite.width / 2 + line + (h3 - 0.5) * OFF_X * pc * st);
+      out[k + 1] = Math.round(cy - sprite.height / 2 + (h2 - 0.5) * OFF_Y * ph * st);
       out[k + 2] = mark * VARIANTS + ((h1 * VARIANTS) | 0) + (two && mark <= 1 ? 64 : 0); // two-colour ribbon: the field in red
       out[k + 3] = Math.min(1, (0.86 + 0.14 * h2) * (1 - 0.18 * st * fadeAt(cx, cy)) + 0.1 * (1 - st));
     }
@@ -245,7 +250,7 @@ const typewriter: Effect = {
       u_pitch: [sheet.pc, sheet.ph],
       u_ox: sheet.ox,
       u_sprite: [sprite.width, sprite.height],
-      u_reach: [reachOf(sprite.width / 2, 0.085 * sheet.pc, sheet.pc), reachOf(sprite.height / 2, 0.025 * sheet.ph, sheet.ph)],
+      u_reach: [reachOf(sprite.width / 2, ((DRIFT + OFF_X) / 2) * sheet.pc, sheet.pc), reachOf(sprite.height / 2, (OFF_Y / 2) * sheet.ph, sheet.ph)],
       u_cells: cells,
       u_marks: marked,
       u_paper: colours.paper.map((v) => v / 255),

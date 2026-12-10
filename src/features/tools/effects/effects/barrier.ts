@@ -1,4 +1,4 @@
-import { choice, type Effect, num, type Size } from "../engine/effect";
+import { choice, type Effect, type EffectInput, num, type Size } from "../engine/effect";
 import { bilinear, blur, clamp01 } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { fieldOf, readGrid } from "../engine/helpers/read";
@@ -144,7 +144,7 @@ function subjectWeights(subject: Subject, cols: number, rows: number): Float32Ar
   return weights;
 }
 
-type Tone = { readonly contrast: number; readonly light: number; readonly invert: boolean };
+type Tone = EffectInput["tone"];
 
 /**
  * The print's tone grid from the picture's light field: Contrast, Light and Invert, softened by `radius` cells so the

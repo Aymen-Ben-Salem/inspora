@@ -1,18 +1,20 @@
 import type { Rgb } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
-import { blur, blur3, smooth, toned, tunedColours } from "../engine/grid";
+import type { Gpu, Surface } from "../engine/gpu/gpu";
+import { blur3, boxBlur, sample } from "../engine/gpu/passes";
+import { blur, smooth, tunedColours } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
-import { oklabOfBytes, unlab } from "../engine/helpers/oklab";
+import { OKLAB_GLSL, oklabOfBytes, oklabOfBytesInto, unlab } from "../engine/helpers/oklab";
 import { quantise } from "../engine/helpers/quantise";
 import { fieldOf, readGrid } from "../engine/helpers/read";
-import { xdog } from "../engine/helpers/xdog";
+import { xdog, SHADERS as XDOG_SHADERS, xdogOnGpu } from "../engine/helpers/xdog";
 
 // Comic: a few flat inks multiplied on the paper, dots in the mid tones and solid ink in the shadows, a bold line round
 // the shapes, the colour plate a touch off register. Ported from his `drawComic` as his Nov 29 fix left it (effects.js
-// at dd71277): the line fades in over the first steps of Outline. The inks and plates are worked out on the CPU from
-// coarse grids and kept while only the dots, the line or the register change; the dots, cuts and line are drawn per
-// pixel on the GPU.
+// at dd71277): the line fades in over the first steps of Outline. The inks are picked on the CPU from a coarse grid
+// and kept while only the dots, the line or the register change; the plates, the line and the print are drawn on the
+// GPU, so a drag of Contrast or Light redraws them without the CPU.
 
 type Tone = EffectInput["tone"];
 
@@ -42,20 +44,26 @@ function lift(px: Float32Array) {
 /** Near-black and grey print in black: the inks are for the colours. */
 const grey = (L: number, a: number, b: number) => L < 0.25 || Math.hypot(a, b) < 0.032;
 
-/** A comic's inks and its plates on a grid: how much of each cell takes black, its light, and each ink's plate. */
-export type ComicPlates = { readonly inks: Rgb[]; readonly black: Float32Array; readonly light: Float32Array; readonly plates: Float32Array[] };
+/** A comic's inks: the colours k-means found in the picture (OKLab), each with the ink it prints in (an index into `inks`). */
+export type ComicInks = { readonly inks: Rgb[]; readonly found: readonly (readonly [number, number, number])[]; readonly inkOf: readonly number[] };
 
 /**
- * The plates for a grid of the picture (RGBA bytes, cols × rows). The inks are k-means of the coloured cells of
- * `small`, a grid of the picture 160 rows tall, so a preview and its export pick the same; in pop the nearest pop ink
- * stands for each, otherwise its own hue made bold.
+ * The inks for a grid of the picture 160 rows tall (RGBA bytes), so a preview and its export pick the same: k-means of
+ * its coloured cells; in pop the nearest pop ink stands for each, otherwise its own hue made bold.
  */
-export function comicPlates(grid: Uint8Array, cols: number, rows: number, small: Uint8Array, tone: Tone, pop: boolean, inkCount: number): ComicPlates {
-  const sm = lift(tunedColours(small, tone)), keep: number[] = [];
-  for (let i = 0; i < sm.length; i += 3) if (!grey(...oklabOfBytes(sm[i] | 0, sm[i + 1] | 0, sm[i + 2] | 0))) keep.push(sm[i], sm[i + 1], sm[i + 2]);
-  const pal = keep.length >= 90 ? quantise(Float32Array.from(keep), inkCount).cols.map((c) => oklabOfBytes(...c)) : [];
+export function comicInks(small: Uint8Array, tone: Tone, pop: boolean, inkCount: number): ComicInks {
+  const sm = lift(tunedColours(small, tone)), keep = new Float32Array(sm.length), o = new Float64Array(3);
+  let coloured = 0;
+  for (let i = 0; i < sm.length; i += 3) {
+    oklabOfBytesInto(sm[i] | 0, sm[i + 1] | 0, sm[i + 2] | 0, o, 0);
+    if (grey(o[0], o[1], o[2])) continue;
+    keep[coloured++] = sm[i];
+    keep[coloured++] = sm[i + 1];
+    keep[coloured++] = sm[i + 2];
+  }
+  const found = coloured >= 90 ? quantise(keep.subarray(0, coloured), inkCount).cols.map((c) => oklabOfBytes(...c)) : [];
   const inks: Rgb[] = [];
-  const inkOf = pal.map(([L, a, b]) => {
+  const inkOf = found.map(([L, a, b]) => {
     let c: Rgb;
     if (!pop) {
       const f = Math.max(1, 0.15 / Math.hypot(a, b));
@@ -77,43 +85,116 @@ export function comicPlates(grid: Uint8Array, cols: number, rows: number, small:
     const at = inks.findIndex((d) => d[0] === c[0] && d[1] === c[1] && d[2] === c[2]);
     return at < 0 ? inks.push(c) - 1 : at;
   });
-  const n = cols * rows, px = lift(tunedColours(grid, tone)), black = new Float32Array(n), plates = inks.map(() => new Float32Array(n)), rb = Math.max(1, Math.round(rows / 140));
-  for (let i = 0; i < n; i++) {
-    const o = oklabOfBytes(px[i * 3] | 0, px[i * 3 + 1] | 0, px[i * 3 + 2] | 0);
-    if (grey(...o) || !pal.length) {
-      black[i] = 1;
-      continue;
-    }
-    let bj = 0, bd = 9;
-    for (let j = 0; j < pal.length; j++) {
-      const d = (o[0] - pal[j][0]) ** 2 + (o[1] - pal[j][1]) ** 2 + (o[2] - pal[j][2]) ** 2;
-      if (d < bd) {
-        bd = d;
-        bj = j;
-      }
-    }
-    plates[inkOf[bj]][i] = 1;
-  }
-  return {
-    inks,
-    black: blur3(black, cols, rows, rb),
-    light: blur3(toned(fieldOf(grid, cols, rows), tone.contrast, tone.light), cols, rows, 1), // his tone: Invert turns the inks, not the light
-    plates: plates.map((p) => blur3(p, cols, rows, rb)),
-  };
+  return { inks, found, inkOf };
 }
 
-const kept = new WeakMap<Uint8Array, Map<string, ComicPlates>>();
+const kept = new WeakMap<Uint8Array, Map<string, ComicInks>>();
 
-function platesOf(grid: Uint8Array, cols: number, rows: number, small: Uint8Array, tone: Tone, pop: boolean, inkCount: number) {
-  let byKey = kept.get(grid);
-  if (!byKey) kept.set(grid, (byKey = new Map()));
+/** A grid's inks, kept for the grid's life: a drag of Dot size, Outline or Register redraws without picking them again. */
+function inksOf(small: Uint8Array, tone: Tone, pop: boolean, inkCount: number) {
+  let byKey = kept.get(small);
+  if (!byKey) kept.set(small, (byKey = new Map()));
   const key = `${tone.contrast}|${tone.light}|${tone.invert}|${pop}|${inkCount}`;
   let found = byKey.get(key);
   if (!found) {
     if (byKey.size >= 4) byKey.delete(byKey.keys().next().value!);
-    byKey.set(key, (found = comicPlates(grid, cols, rows, small, tone, pop, inkCount)));
+    byKey.set(key, (found = comicInks(small, tone, pop, inkCount)));
   }
   return found;
+}
+
+// The plates, a cell at a time: near-black and grey cells print in black, each coloured cell in the ink of the colour
+// nearest it, read as comicInks reads the picture (toned, made louder, in whole bytes). Part 0 holds black, the toned
+// light (his tone: Invert turns the inks, not the light) and inks 0 and 1; part 1 inks 2 to 4.
+const PLATES = `
+uniform sampler2D u_grid;
+uniform sampler2D u_field; // the grid's light field
+uniform vec3 u_tone; // Contrast, Light, Invert
+uniform int u_found;
+uniform vec3 u_lab[${MAX_INKS}];
+uniform int u_ink[${MAX_INKS}];
+uniform int u_part;
+${OKLAB_GLSL}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 v = clamp((floor(texelFetch(u_grid, p, 0).rgb * 255.0 + 0.5) / 255.0 - 0.5) * u_tone.x + 0.5 + u_tone.y, 0.0, 1.0);
+  if (u_tone.z > 0.5) v = 1.0 - v;
+  v *= 255.0;
+  float m = (v.r + v.g + v.b) / 3.0;
+  vec3 o = oklabOfBytes(floor(clamp(m + (v - m) * 1.6, 0.0, 255.0)));
+  float black = 1.0;
+  int ink = -1;
+  if (u_found > 0 && o.x >= 0.25 && length(o.yz) >= 0.032) {
+    black = 0.0;
+    int near = 0;
+    float best = 9.0;
+    for (int j = 0; j < ${MAX_INKS}; j++) {
+      if (j >= u_found) break;
+      vec3 d = o - u_lab[j];
+      float d2 = dot(d, d);
+      if (d2 < best) {
+        best = d2;
+        near = j;
+      }
+    }
+    ink = u_ink[near];
+  }
+  if (u_part == 0) {
+    float light = clamp((texelFetch(u_field, p, 0).r - 0.5) * u_tone.x + 0.5 + u_tone.y, 0.0, 1.0);
+    o_col = vec4(black, light, ink == 0 ? 1.0 : 0.0, ink == 1 ? 1.0 : 0.0);
+  } else o_col = vec4(ink == 2 ? 1.0 : 0.0, ink == 3 ? 1.0 : 0.0, ink == 4 ? 1.0 : 0.0, 0.0);
+}`;
+
+/**
+ * The plates on a grid of cols × rows, blurred so their cuts are smooth: `a` black, the light and the first two inks,
+ * `b` the other three (null with two inks or fewer). The caller releases them.
+ */
+function plates(gpu: Gpu, input: EffectInput, cols: number, rows: number, found: ComicInks): { a: Surface; b: Surface | null } {
+  const { source, tone } = input, grid = sample(gpu, source, cols, rows), field = gpu.upload(cols, rows, "r32f", fieldOf(readGrid(gpu, source, cols, rows), cols, rows));
+  const lab: number[] = [], ink: number[] = [];
+  for (let j = 0; j < MAX_INKS; j++) {
+    lab.push(...(found.found[j] ?? [0, 0, 0]));
+    ink.push(found.inkOf[j] ?? -1);
+  }
+  const uniforms = { u_grid: grid, u_field: field, u_tone: [tone.contrast, tone.light, tone.invert ? 1 : 0], u_found: found.found.length, u_lab: lab, u_ink: Int32Array.from(ink) };
+  const rb = Math.max(1, Math.round(rows / 140)), parts = found.inks.length > 2 ? [0, 1] : [0];
+  const drawn = parts.map((part) => {
+    const t = gpu.target(cols, rows, gpu.float);
+    gpu.draw(PLATES, t, { ...uniforms, u_part: part });
+    return t;
+  });
+  gpu.release(grid, field);
+  const a = blur3(gpu, drawn[0], [rb, 1, rb, rb]), b = drawn[1] ? blur3(gpu, drawn[1], rb) : null;
+  gpu.release(...drawn);
+  return { a, b };
+}
+
+// The line's strength: the blurred edges pushed up by Outline's gain, never past full.
+const GAIN = `
+uniform sampler2D u_src;
+uniform float u_gain;
+void main() { o_col = vec4(min(1.0, texelFetch(u_src, ivec2(gl_FragCoord.xy), 0).r * u_gain), 0.0, 0.0, 1.0); }`;
+
+/** The rows the line's edges are found on, at most. */
+const LINE_ROWS = 560;
+
+/**
+ * The line: the picture's edges, thickened with Outline and pushed to full strength, a field on xdog's grid. Drawn on
+ * the GPU, or on the CPU on a device that draws only into bytes. The caller releases it.
+ */
+function lineOf(gpu: Gpu, input: EffectInput, outline: number): Surface {
+  const r = Math.max(1, Math.round((Math.min(input.full.height, LINE_ROWS) / 700) * (0.5 + 1.5 * outline))), gain = outline < 0.6 ? 0.9 + 3.5 * outline : 1.5 + 2.5 * outline;
+  const edges = xdogOnGpu(gpu, input, 0.25, 0.55, LINE_ROWS);
+  if (!edges) {
+    const X = xdog(gpu, input, 0.25, 0.55, LINE_ROWS), A = blur(X.C, X.cols, X.rows, r);
+    for (let k = 0; k < A.length; k++) A[k] = Math.min(1, A[k] * gain);
+    return gpu.upload(X.cols, X.rows, "r32f", A);
+  }
+  const thick = boxBlur(gpu, edges, r, 1), line = gpu.target(edges.width, edges.height, gpu.floatOne);
+  gpu.release(edges);
+  gpu.draw(GAIN, line, { u_src: thick, u_gain: gain });
+  gpu.release(thick);
+  return line;
 }
 
 const PRINT = `
@@ -190,38 +271,20 @@ vec3 shade(vec2 at) {
 ${averagedMain("shade")}`;
 
 const comic: Effect = {
-  shaders: [PRINT],
+  shaders: [PLATES, GAIN, PRINT, ...XDOG_SHADERS],
   render(gpu, input) {
     const { width: W, height: H } = input.full, { values, colours, tone } = input, pop = choice(values, "colour") !== "image";
-    const rows = Math.max(16, Math.min(360, Math.round(H / 2.5))), cols = Math.max(16, Math.round((W * rows) / H)), n = cols * rows;
+    const rows = Math.max(16, Math.min(360, Math.round(H / 2.5))), cols = Math.max(16, Math.round((W * rows) / H));
     const small = readGrid(gpu, input.source, Math.max(16, Math.round((160 * W) / H)), 160);
-    const { inks, black, light, plates } = platesOf(readGrid(gpu, input.source, cols, rows), cols, rows, small, tone, pop, pop ? POP_CLUSTERS : Math.round(num(values, "inks")));
+    const found = inksOf(small, tone, pop, pop ? POP_CLUSTERS : Math.round(num(values, "inks"))), { inks } = found;
     if (inks.length > MAX_INKS) throw new Error(`comic: ${inks.length} inks, past ${MAX_INKS}`);
-    const a = new Float32Array(n * 4), b = new Float32Array(n * 4);
-    for (let p = 0; p < n; p++) {
-      a[p * 4] = black[p];
-      a[p * 4 + 1] = light[p];
-    }
-    plates.forEach((f, i) => {
-      const t = i < 2 ? a : b, c = i < 2 ? i + 2 : i - 2;
-      for (let p = 0; p < n; p++) t[p * 4 + c] = f[p];
-    });
-    const ta = gpu.upload(cols, rows, "rgba32f", a), tb = gpu.upload(cols, rows, "rgba32f", b);
-    // the line: the picture's edges, thickened with Outline and pushed to full strength
-    const outline = num(values, "outline");
-    let line = null;
-    if (outline > 0) {
-      const X = xdog(gpu, input, 0.25, 0.55, 560), r = Math.max(1, Math.round((X.rows / 700) * (0.5 + 1.5 * outline))), A = blur(X.C, X.cols, X.rows, r);
-      const gain = outline < 0.6 ? 0.9 + 3.5 * outline : 1.5 + 2.5 * outline;
-      for (let k = 0; k < A.length; k++) A[k] = Math.min(1, A[k] * gain);
-      line = gpu.upload(X.cols, X.rows, "r32f", A);
-    }
+    const { a: ta, b: tb } = plates(gpu, input, cols, rows, found), outline = num(values, "outline"), line = outline > 0 ? lineOf(gpu, input, outline) : null;
     const pitch = H / num(values, "detail"), sh = num(values, "shift") * H * 0.012, ink: number[] = [];
     for (let i = 0; i < MAX_INKS; i++) ink.push(...(inks[i] ?? [0, 0, 0]).map((v) => v / 255));
     const out = gpu.target(input.size.width, input.size.height);
     gpu.draw(PRINT, out, {
       u_a: ta,
-      u_b: tb,
+      u_b: tb ?? ta,
       u_o: line ?? ta,
       u_count: inks.length,
       u_inks: ink,

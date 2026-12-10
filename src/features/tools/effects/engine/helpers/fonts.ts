@@ -1,15 +1,19 @@
+import { RenderError } from "../errors";
+
 // The effects' own type: DM Mono (SIL Open Font License 1.1), its Latin cut at weights 400 and 500, the face
-// Typewriter types in and Receipt prints in. The site serves the files with their licence beside them
+// Typewriter types in and Receipt and Stamp print in. The site serves the files with their licence beside them
 // (public/tools/effects/fonts); the engine's worker loads them the first time an effect asks, under a family
-// name of its own, so a copy installed on the computer never stands in for them.
+// name of its own, so a copy installed on the computer never stands in for them. Nor does any other face: an
+// effect draws the same picture everywhere, so while the files can't load, a render fails with words for the
+// person instead, and the next render tries again.
 
 /** The font files, by weight. */
 export const MONO_FILES = { 400: "/tools/effects/fonts/dm-mono-400.woff2", 500: "/tools/effects/fonts/dm-mono-500.woff2" } as const;
 
 const FAMILY = "Inspora Effects Mono";
-/** Drawn in when the files can't load or are late. */
-export const MONO_FALLBACK = 'ui-monospace, Menlo, Consolas, "Liberation Mono", monospace';
-/** How long a render waits for the files before it draws with the fallback (later renders get the font once it lands). */
+/** Draws what DM Mono's Latin cut doesn't hold: text in other scripts uses the device's own font. */
+const BEYOND_LATIN = 'ui-monospace, Menlo, Consolas, "Liberation Mono", monospace';
+/** How long a render waits for the files before it fails (the next render waits on the same load). */
 const WAIT_MS = 8000;
 
 type Load = { state: "loading" | "ready" | "failed"; done: Promise<void> };
@@ -20,9 +24,10 @@ function fontSet(): FontFaceSet | null {
   return (globalThis as { fonts?: FontFaceSet }).fonts ?? null;
 }
 
-function start(): Load {
+/** Starts loading both weights, or null where the worker can't load fonts. */
+function start(): Load | null {
   const fonts = fontSet();
-  if (typeof FontFace === "undefined" || !fonts) return { state: "failed", done: Promise.resolve() };
+  if (typeof FontFace === "undefined" || !fonts) return null;
   const entry: Load = { state: "loading", done: Promise.resolve() };
   const faces = Object.entries(MONO_FILES).map(([weight, url]) => new FontFace(FAMILY, `url(${JSON.stringify(url)})`, { weight }));
   entry.done = Promise.all(faces.map((face) => face.load())).then(
@@ -36,16 +41,18 @@ function start(): Load {
 }
 
 /**
- * The CSS font family list to draw the effects' type in: DM Mono once both weights are in, the system's
- * monospace if they can't load, or while they are later than `wait` milliseconds. Cache anything drawn with it
- * under this name, so a picture drawn with the fallback is drawn again once the font lands.
+ * The CSS font family list to draw the effects' type in: DM Mono, and the device's monospace for characters
+ * beyond its Latin cut. Throws a RenderError where the worker can't load fonts, when the files can't load (the
+ * next call loads them again) and while they are later than `wait` milliseconds.
  */
 export async function monoFamily(wait = WAIT_MS): Promise<string> {
-  load ??= start();
+  if (!load || load.state === "failed") load = start();
+  if (!load) throw new RenderError("This browser can’t load the font this effect sets its type in. Try another effect.");
   if (load.state === "loading") {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([load.done, new Promise<void>((resolve) => (timer = setTimeout(resolve, wait)))]);
     clearTimeout(timer);
   }
-  return load.state === "ready" ? `"${FAMILY}", ${MONO_FALLBACK}` : MONO_FALLBACK;
+  if (load.state === "ready") return `"${FAMILY}", ${BEYOND_LATIN}`;
+  throw new RenderError(load.state === "failed" ? "This effect’s font didn’t load. Try again in a moment." : "This effect’s font is still loading. Try again in a moment.");
 }

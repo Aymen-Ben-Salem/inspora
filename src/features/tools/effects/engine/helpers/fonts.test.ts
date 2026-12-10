@@ -31,7 +31,11 @@ function stubFonts(settle: Settle) {
   return { added, land: () => land() };
 }
 
-const load = async () => (await import("./fonts")).monoFamily;
+/** The module, fresh, with the RenderError class it throws (each test loads its own copy). */
+const load = async () => {
+  const [{ monoFamily }, { RenderError }] = await Promise.all([import("./fonts"), import("../errors")]);
+  return { monoFamily, RenderError };
+};
 
 describe("monoFamily", () => {
   afterEach(() => {
@@ -42,7 +46,7 @@ describe("monoFamily", () => {
 
   it("draws in DM Mono once both weights are in, loading the files once", async () => {
     const { added } = stubFonts("load");
-    const monoFamily = await load();
+    const { monoFamily } = await load();
     const family = await monoFamily();
     expect(family.startsWith('"Inspora Effects Mono", ')).toBe(true);
     expect(family.endsWith("monospace")).toBe(true);
@@ -51,25 +55,29 @@ describe("monoFamily", () => {
     expect(added).toHaveLength(2);
   });
 
-  it("falls back to the system's monospace when a file can't load", async () => {
+  it("fails the render with words for the person when a file can't load, and loads the files again next time", async () => {
     stubFonts("fail");
-    const family = await (await load())();
-    expect(family.startsWith("ui-monospace")).toBe(true);
+    const { monoFamily, RenderError } = await load();
+    await expect(monoFamily()).rejects.toBeInstanceOf(RenderError);
+    const { added } = stubFonts("load");
+    expect((await monoFamily()).startsWith('"Inspora Effects Mono", ')).toBe(true);
+    expect(added).toHaveLength(2);
   });
 
-  it("falls back to the system's monospace where there is no font set", async () => {
+  it("fails the render where the worker has no font set", async () => {
+    stubFonts("load");
     vi.stubGlobal("fonts", undefined);
-    const family = await (await load())();
-    expect(family.startsWith("ui-monospace")).toBe(true);
+    const { monoFamily, RenderError } = await load();
+    await expect(monoFamily()).rejects.toBeInstanceOf(RenderError);
   });
 
-  it("draws with the fallback while the font is late, then in DM Mono once it lands", async () => {
+  it("fails the render while the files are late, then draws in DM Mono once they land", async () => {
     vi.useFakeTimers();
     const { land } = stubFonts("never");
-    const monoFamily = await load();
-    const late = monoFamily(1000);
+    const { monoFamily, RenderError } = await load();
+    const late = expect(monoFamily(1000)).rejects.toBeInstanceOf(RenderError);
     await vi.advanceTimersByTimeAsync(1000);
-    expect((await late).startsWith("ui-monospace")).toBe(true);
+    await late;
     land();
     await vi.advanceTimersByTimeAsync(0);
     expect((await monoFamily(1000)).startsWith('"Inspora Effects Mono"')).toBe(true);

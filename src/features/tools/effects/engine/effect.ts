@@ -11,7 +11,9 @@ import type { Source } from "./gpu/passes";
 // An effect is pure: the same input draws the same picture, on any device, in the editor, an export or a test. It
 // never reads the page, the clock or Math.random (randomness comes from `seed` through engine/random.ts and its GLSL
 // twins), and it draws only through the Gpu it is given (ADR 0001: WebGL2 in the engine's worker; the CPU only for
-// serial work, such as error diffusion, on small grids).
+// serial work, such as error diffusion, on small grids). Type is the exception, since WebGL can't set it: an effect
+// that sets type draws it on a 2D canvas in the worker, in the effects' own font (helpers/fonts.ts), and hands it to
+// the Gpu as an image.
 
 /** A size in pixels. */
 export type Size = { readonly width: number; readonly height: number };

@@ -10,8 +10,8 @@ import { ghash, mulberry32 } from "../engine/random";
 // ribbon ink. Ported from his effects.js (drawTypewriter as its Nov 29 fix left it) on a sheet of our own: his grid,
 // glyph boxes and ladder of marks were measured from one artist's typed portrait. Ours is a typewriter's fifteen
 // characters an inch at half-line spacing (columns 0.8 of a row apart), DM Mono at its own proportions on one
-// baseline, and a ladder that climbs the marks a typed ramp is made of, from a full stop to letters struck over
-// letters until the cell is near black.
+// baseline, and a ladder that hatches: a full stop, a field of slashes that run into long diagonals, then X for a
+// cross-hatch and letters struck over it until the cell is near black.
 //
 // From his: the tone per cell (edge-aware local contrast at 1.2, lightly evened); the field, the tones round the
 // ground tone at the frame's edge typed as one mark, lighter tones as a lighter one and darker ones up the ladder,
@@ -32,12 +32,12 @@ const INK = 0.5;
 
 /**
  * The ladder of marks, lightest first: [glyph, strikes]. The first is lighter than the field, the second is the
- * field, the rest the shadows. In DM Mono 500 on this sheet each puts down about .03 .09 .17 .25 .34 .49 .64 .79
+ * field, the rest the shadows. In DM Mono 500 on this sheet each puts down about .03 .10 .17 .25 .34 .49 .64 .79
  * of its cell.
  */
 export const MARKS: readonly (readonly (readonly [string, number])[])[] = [
   [[".", 1]],
-  [["+", 1]],
+  [["/", 1]],
   [["X", 1]],
   [["X", 1], ["+", 1]],
   [["X", 1], ["#", 1]],

@@ -4,7 +4,7 @@ import { blur3, sample } from "../gpu/passes";
 import { tonedPicture } from "./toned";
 
 // The picture softened, for effects that see it through mist or glass: his `softCopy` (effects.js at dd71277). Lens,
-// Foggy window and Glass's Blinds use it, and Veil (Light and colour) will, so no effect keeps its own copy.
+// Foggy window and Glass's Blinds use it, so no effect keeps its own copy.
 
 /**
  * The toned picture softened by about `q` pixels of the full render, as his `softCopy`: shrunk to three cells per q

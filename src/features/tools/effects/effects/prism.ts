@@ -139,8 +139,8 @@ void main() { o_col = vec4(smooth01(0.006, 0.045, texelFetch(u_spread, ivec2(gl_
 
 /**
  * How textured the picture is round each point, 0 (plain) to 1, on a grid of 4-pixel cells of the full render: the
- * local spread of light over about 1.5% of the short side. His worked it out on the CPU; this is the same sums in
- * GPU passes, so nothing is read back.
+ * local spread of light over about 1.5% of the short side. His worked it out on the CPU; these GPU passes do the
+ * same sums, so nothing is read back.
  */
 function textureOf(gpu: Gpu, input: EffectInput, pic: Surface): Surface {
   const { width: W, height: H } = input.full, w = Math.ceil(W / 4), h = Math.ceil(H / 4), f = gpu.floatOne;

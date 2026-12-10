@@ -5,7 +5,7 @@ import { bilinear, blur, blur3, clamp01, smooth, toned } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL, softNoise } from "../engine/helpers/fields";
 import { flowField, streams } from "../engine/helpers/flow";
-import { groundModel } from "../engine/helpers/ground";
+import { aloneOnGround } from "../engine/helpers/ground";
 import { drawRibbons, type Point, type Ribbon, SHADERS as RIBBON_SHADERS } from "../engine/helpers/lines";
 import { readGrid } from "../engine/helpers/read";
 import { fieldEAOf } from "../engine/helpers/tone-ea";
@@ -33,16 +33,10 @@ const CLEARED = 0.2;
 export function blockInk(grid: Uint8Array, cols: number, rows: number, tone: Tone, light: boolean, band: number): Float32Array {
   const L = toned(fieldEAOf(grid, cols, rows), tone.contrast, tone.light);
   if (!light) for (let i = 0; i < L.length; i++) L[i] = 1 - L[i];
-  const { k, distance } = groundModel(L.map((v) => 1 - v), cols, rows);
-  let kk = k;
-  if (distance && kk > 0) {
-    let far = 0;
-    for (const d of distance) if (d > 0.45) far++;
-    kk *= smooth(0.17, 0.135, far / distance.length); // a subject alone on its ground, not one filling the frame
-  }
-  if (distance && kk > 0) {
+  const { k, distance } = aloneOnGround(L.map((v) => 1 - v), cols, rows);
+  if (distance && k > 0) {
     const r = Math.max(1, Math.round(band)), Mk = blur3(distance.map((v) => smooth(0.2, 0.45, v)), cols, rows, r), Mb = blur3(Mk, cols, rows, r);
-    for (let i = 0; i < L.length; i++) L[i] = Math.max(L[i], kk * clamp01(4 * Mb[i] * (1 - Mb[i]) * 1.6 - 0.5));
+    for (let i = 0; i < L.length; i++) L[i] = Math.max(L[i], k * clamp01(4 * Mb[i] * (1 - Mb[i]) * 1.6 - 0.5));
   }
   return L;
 }

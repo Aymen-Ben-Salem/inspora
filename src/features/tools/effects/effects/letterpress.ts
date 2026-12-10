@@ -4,7 +4,7 @@ import { blur3 as blurSurface } from "../engine/gpu/passes";
 import { blur, blur3, smooth, toned } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
-import { groundModel } from "../engine/helpers/ground";
+import { aloneOnGround } from "../engine/helpers/ground";
 import { readGrid } from "../engine/helpers/read";
 import { fieldEAOf } from "../engine/helpers/tone-ea";
 
@@ -20,17 +20,11 @@ const CUTS = [[0.5], [0.5, 0.74], [0.3, 0.5, 0.74]];
 /** How deep each cell is pressed, 0..1, on a grid of the picture: the dark tones in, a subject alone on a plain ground pressed whole. */
 export function plateField(grid: Uint8Array, cols: number, rows: number, contrast: number, light: number, invert: boolean): Float32Array {
   const T0 = toned(fieldEAOf(grid, cols, rows), contrast, light), c0 = T0.map((v) => (invert ? v : 1 - v)); // ink where the picture is dark
-  const { k, distance } = groundModel(T0, cols, rows);
-  let kk = k;
-  if (distance && kk > 0) {
-    let far = 0;
-    for (const d of distance) if (d > 0.45) far++;
-    kk *= smooth(0.17, 0.135, far / distance.length); // a subject alone on its ground, not a portrait filling the frame
-  }
-  if (distance && kk > 0) {
+  const { k, distance } = aloneOnGround(T0, cols, rows);
+  if (distance && k > 0) {
     // the ground blank, the whole subject pressed at the middle depth at least
     const M = blur3(distance.map((d) => smooth(0.15, 0.35, d)), cols, rows, 1);
-    for (let i = 0; i < c0.length; i++) c0[i] += (M[i] * Math.max(c0[i], 0.72) - c0[i]) * kk;
+    for (let i = 0; i < c0.length; i++) c0[i] += (M[i] * Math.max(c0[i], 0.72) - c0[i]) * k;
   }
   return blur(blur(c0, cols, rows, 1), cols, rows, 1);
 }

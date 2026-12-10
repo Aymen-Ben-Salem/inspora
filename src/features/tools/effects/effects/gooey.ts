@@ -2,6 +2,7 @@ import { lightMarks, lum } from "../engine/colour";
 import { type Effect, num } from "../engine/effect";
 import { bilinear, blur, clamp01, smooth, toned } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
+import { ringGround } from "../engine/helpers/ground";
 import { fieldOf, readGrid } from "../engine/helpers/read";
 
 // Gooey halftone: halftone dots on a hexagonal screen that run together into soft, inky blobs. Each pixel takes a
@@ -40,34 +41,8 @@ export function plainGround(grid: ArrayLike<number>, cols: number, rows: number)
   if (!(k > 0)) return null;
   const D = new Float32Array(n);
   Bc.forEach((B, ch) => {
-    const top = new Float32Array(cols), bot = new Float32Array(cols), lef = new Float32Array(rows), rig = new Float32Array(rows);
-    for (let x = 0; x < cols; x++) {
-      let a = 0, c = 0;
-      for (let y = 0; y < ring; y++) {
-        a += B[y * cols + x];
-        c += B[(rows - 1 - y) * cols + x];
-      }
-      top[x] = a / ring;
-      bot[x] = c / ring;
-    }
-    for (let y = 0; y < rows; y++) {
-      let a = 0, c = 0;
-      for (let x = 0; x < ring; x++) {
-        a += B[y * cols + x];
-        c += B[y * cols + cols - 1 - x];
-      }
-      lef[y] = a / ring;
-      rig[y] = c / ring;
-    }
-    const c00 = top[0], c10 = top[cols - 1], c01 = bot[0], c11 = bot[cols - 1], own = C[ch];
-    for (let y = 0; y < rows; y++) {
-      const v = y / Math.max(1, rows - 1);
-      for (let x = 0; x < cols; x++) {
-        const u = x / Math.max(1, cols - 1), i = y * cols + x;
-        const g = (1 - v) * top[x] + v * bot[x] + (1 - u) * lef[y] + u * rig[y] - ((1 - u) * (1 - v) * c00 + u * (1 - v) * c10 + (1 - u) * v * c01 + u * v * c11);
-        D[i] += (own[i] - g) ** 2;
-      }
-    }
+    const G = ringGround(B, cols, rows, ring), own = C[ch];
+    for (let i = 0; i < n; i++) D[i] += (own[i] - G[i]) ** 2;
   });
   for (let i = 0; i < n; i++) D[i] = Math.sqrt(D[i]);
   const Ds = blur(D, cols, rows, 1);

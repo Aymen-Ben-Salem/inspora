@@ -12,7 +12,8 @@ import { softened } from "../engine/helpers/soft";
 // squeezed (Depth), so an edge comes back in the slats beside it as tapering teeth while a flat colour shows nothing;
 // Frost rounds off the drop at each seam, Split parts red and blue with the shift, Highlight is a thin light line
 // after each seam. Ported from his `drawPane`, `drawReeded`, `drawGlass` and `drawBlinds` at their final versions
-// (effects.js at dd71277).
+// (effects.js at dd71277). Blinds' wave and the slats it opens with are our own: his wave and slat count were
+// measured from the post it came from.
 
 /** Per glass: its cell's scale against Ribs, how far the slope bends the picture, how much it shades, how much light it catches. */
 const TYPES: Readonly<Record<string, readonly [number, number, number, number]>> = {
@@ -236,8 +237,8 @@ function blinds(gpu: Gpu, input: EffectInput): Surface {
     u_full: [W, H],
     u_n: [Math.cos(a), Math.sin(a)],
     u_p: (1.3 * H) / num(values, "ribs"),
-    u_amp: 0.045 * H,
-    u_kw: (2 * Math.PI) / (0.5 * H),
+    u_amp: 0.035 * H, // the wave's swing and length
+    u_kw: (2 * Math.PI) / (0.7 * H),
     u_c: 8 * depth,
     u_z: 0.02 + 0.3 * num(values, "frost"),
     u_split: num(values, "split"),

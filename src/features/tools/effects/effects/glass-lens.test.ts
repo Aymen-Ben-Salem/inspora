@@ -44,7 +44,7 @@ const CASES: Case[] = [
   { name: "fogpane", id: "fogpane" },
   { name: "fogpane-stroke-placed", id: "fogpane", values: { wipe: "stroke", cx: 0.3, cy: 0.6, size: 0.5, fog: 1, drops: 1, drips: 1, seed: 40 } },
   { name: "fogpane-no-wipe", id: "fogpane", values: { wipe: "none", fog: 0.2, drops: 0.2, drips: 0 }, tone: { invert: true } },
-  { name: "blinds", id: "reeded", values: { glass: "blinds", depth: 0.3, frost: 0.2, split: 0.15, highlight: 0.3 } }, // the kind's own defaults
+  { name: "blinds", id: "reeded", values: { glass: "blinds", ribs: 26, depth: 0.3, frost: 0.2, split: 0.15, highlight: 0.3 } }, // the kind's own defaults
   { name: "blinds-deep-split", id: "reeded", values: { glass: "blinds", ribs: 18, angle: 120, depth: 0.9, frost: 0.6, split: 1, highlight: 1 }, tone: { contrast: 1.3 } },
   { name: "blinds-shallow", id: "reeded", values: { glass: "blinds", ribs: 90, depth: 0.05, split: 0 }, tone: { invert: true } },
   { name: "stained", id: "stained" },
@@ -122,7 +122,7 @@ describe("the Glass and lens effects", () => {
     ["shatter", {}, 4],
     ["lens", { back: "blur", frost: 0.4 }, 4],
     ["fogpane", {}, 4],
-    ["reeded", { glass: "blinds", depth: 0.3, frost: 0.2, split: 0.15, highlight: 0.3 }, 4],
+    ["reeded", { glass: "blinds", ribs: 26, depth: 0.3, frost: 0.2, split: 0.15, highlight: 0.3 }, 4],
     ["stained", {}, 4],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);

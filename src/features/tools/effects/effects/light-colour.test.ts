@@ -44,6 +44,9 @@ const CASES: Case[] = [
   { name: "light-bokeh", id: "light", values: { mode: "bokeh", length: 0.8, seed: 3, thresh: 0.2 } },
   { name: "light-bloom", id: "light", values: { mode: "bloom", tint: "white" } },
   { name: "light-bloom-dispersed", id: "light", values: { mode: "bloom", disperse: 1, length: 1, amount: 0.9 }, tone: { contrast: 1.2 } },
+  { name: "fog", id: "fog" },
+  { name: "fog-thick-drifted", id: "fog", values: { amount: 1, cover: 0.8, smoke: 1, shine: 1, size: 0.8, angle: -30, drift: 0.7, seed: 11 } },
+  { name: "fog-thin-inverted", id: "fog", values: { cover: 0.2, smoke: 0, shine: 0 }, tone: { invert: true, contrast: 1.2 } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -125,6 +128,8 @@ describe("the Light and colour effects", () => {
       ["light", {}],
       ["light", { mode: "star" }],
       ["light", { mode: "bloom", disperse: 1 }],
+      ["fog", {}],
+      ["fog", { cover: 1, shine: 1 }],
     ] as const)("%s (%j) draws much the same", async (id, values) => {
       const floats = await draw({ name: id, id, values }, false, 2), there = await draw({ name: id, id, values }, false, 2, page);
       expect(difference(there, floats).mean).toBeLessThan(1);
@@ -159,6 +164,9 @@ describe("the Light and colour effects", () => {
     ["light", { mode: "streak" }, 4],
     ["light", { mode: "bokeh" }, 4],
     ["light", { mode: "bloom", disperse: 1 }, 2],
+    ["fog", {}, 4],
+    ["fog", { cover: 0.9, smoke: 1, shine: 1 }, 4],
+    ["fog", { drift: 1 }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

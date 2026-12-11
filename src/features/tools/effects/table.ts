@@ -1316,7 +1316,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "fog",
     name: "Luminous fog",
     category: "light",
-    unbuilt: true,
     description: "A glowing haze drifting through the picture.",
     settings: [
       { type: "number", key: "amount", label: "Fog", min: 0, max: 1, step: 0.01, value: 0.9 },

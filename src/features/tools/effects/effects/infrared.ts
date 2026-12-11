@@ -2,6 +2,7 @@ import { choice, type Effect, num } from "../engine/effect";
 import { OWN_PAPER, rgbOf } from "../engine/colour";
 import { post } from "../engine/gpu/tone";
 import { averagedMain } from "../engine/helpers/averaged";
+import { HIGH_PASS_GLSL, lightRows, SHADERS as HIGH_PASS_SHADERS } from "../engine/helpers/highpass";
 import { TONED_SHADERS, tonedPicture } from "../engine/helpers/toned";
 
 // Infrared: the picture seen past visible light, pixel by pixel. False colour estimates how brightly leaves would glow
@@ -40,48 +41,34 @@ void main() {
 }`;
 
 // X-ray, drawn pixel by pixel of the full render (a draft averages them): the negative in a cold cyan, its edges (the
-// light against a box blur of it) glowing. The blur runs along the rows in ROWS and down the columns here, so its
-// only rounding is the rows' (on a device with no float targets, bytes): his blur was in floats, and the edges
-// multiply its error by nine.
+// light against a box blur of it, multiplied by nine) glowing.
 const XRAY = `
 uniform sampler2D u_pic;
 uniform sampler2D u_rows;
 uniform vec2 u_full;
 uniform int u_r;
 uniform float u_amount;
+${HIGH_PASS_GLSL}
 vec3 xray(vec2 at) {
-  ivec2 p = ivec2(at), last = textureSize(u_rows, 0) - 1;
+  ivec2 p = ivec2(at);
   vec3 c = texelFetch(u_pic, p, 0).rgb * 255.0;
-  float l = dot(c, LUMA) / 255.0, b = 0.0;
-  for (int t = -u_r; t <= u_r; t++) b += texelFetch(u_rows, ivec2(p.x, clamp(p.y + t, 0, last.y)), 0).r;
-  float e = min(1.0, abs(l - b / float(2 * u_r + 1)) * 9.0);
+  float l = dot(c, LUMA) / 255.0, e = min(1.0, abs(highPass(u_pic, u_rows, p, u_r)) * 9.0);
   vec3 o = vec3((1.0 - l) * 0.55 + e * 0.6, (1.0 - l) * 0.88 + e * 0.8, (1.0 - l) + e * 0.9) * 255.0;
   return roundEven(clamp(c + (o - c) * u_amount, 0.0, 255.0)) / 255.0;
 }
 ${averagedMain("xray")}`;
 
-const ROWS = `
-uniform sampler2D u_pic;
-uniform int u_r;
-void main() {
-  ivec2 p = ivec2(gl_FragCoord.xy), last = textureSize(u_pic, 0) - 1;
-  float sum = 0.0;
-  for (int t = -u_r; t <= u_r; t++) sum += dot(texelFetch(u_pic, ivec2(clamp(p.x + t, 0, last.x), p.y), 0).rgb, LUMA);
-  o_col = vec4(sum / float(2 * u_r + 1), 0.0, 0.0, 1.0);
-}`;
-
 const MODES: Readonly<Record<string, number>> = { aero: 0, night: 1, xray: 2, solar: 3 };
 const NO_PAPER = rgbOf(OWN_PAPER);
 
 const infrared: Effect = {
-  shaders: [INFRARED, XRAY, ROWS, ...TONED_SHADERS],
+  shaders: [INFRARED, XRAY, ...HIGH_PASS_SHADERS, ...TONED_SHADERS],
   render(gpu, input) {
     const { values } = input, mode = MODES[choice(values, "mode")] ?? 0, amount = num(values, "amount");
     const out = gpu.target(input.size.width, input.size.height), full = [input.full.width, input.full.height];
     if (mode === 2) { // laid out on the full render: the light's blur is a box about a 400th of its height across
       const pic = tonedPicture(gpu, input, input.full.width, input.full.height), r = Math.max(1, Math.round(input.full.height / 400));
-      const rows = gpu.target(input.full.width, input.full.height, gpu.floatOne);
-      gpu.draw(ROWS, rows, { u_pic: pic, u_r: r });
+      const rows = lightRows(gpu, pic, r);
       gpu.draw(XRAY, out, { u_pic: pic, u_rows: rows, u_full: full, u_r: r, u_amount: amount });
       gpu.release(pic, rows);
       return out;

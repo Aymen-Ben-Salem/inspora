@@ -1,6 +1,6 @@
 import { type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
-import { bilinear, blur, clamp01, smooth } from "../engine/grid";
+import { bilinearAt, blur, clamp01, smooth, steadyTone, taps } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { TONED_SHADERS, tonedPicture } from "../engine/helpers/toned";
 import { ghash, mulberry32 } from "../engine/random";
@@ -66,7 +66,8 @@ function surroundings(L: Float32Array, w: number, h: number): Float32Array {
   for (let i = 0; i < S.length; i++) S[i] = C[i] ? S[i] / C[i] : 0;
   const r = Math.max(2, Math.round(Math.min(sw, sh) * 0.06)), B = blur(blur(S, sw, sh, r), sw, sh, r), o = new Float32Array(w * h);
 
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) o[y * w + x] = bilinear(B, sw, sh, x / q, y / q);
+  const X = taps(sw, w, (x) => x / q), Y = taps(sh, h, (y) => y / q);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) o[y * w + x] = bilinearAt(B, sw, X, x, Y, y);
   return o;
 }
 
@@ -110,6 +111,15 @@ type Wind = { length: number; thresh: number; streaks: number; seed: number; lon
  */
 type Streams = { n: number; w: number; acc: Float32Array; rowC: Float64Array; rowL: Float64Array; rowF: Float64Array };
 
+/**
+ * A stream's light as a byte: 255 (1 − e^−x), rounded. Under 0.0019 it rounds to 0 and past 6.25 to 255 (with room to
+ * spare either side), so most of a frame skips the exponential.
+ */
+const streamByte = (a: number, g: number) => {
+  const x = a * g;
+  return x < 0.0019 ? 0 : x > 6.25 ? 255 : Math.round(255 * (1 - Math.exp(-x)));
+};
+
 /** The streaks in the wind's frame at Strength `amount`: RGBA bytes, w × h. */
 function shone({ n, w, acc, rowC, rowL, rowF }: Streams, amount: number): Uint8Array {
   const gain = amount * 2.6, out = new Uint8Array(n * 4);
@@ -117,9 +127,9 @@ function shone({ n, w, acc, rowC, rowL, rowF }: Streams, amount: number): Uint8A
     const g = gain * rowC[y] * rowL[y] * 0.45 * rowF[y];
     for (let x = 0, k = y * w; x < w; x++, k++) {
       const o = k * 4;
-      out[o] = Math.round(255 * (1 - Math.exp(-acc[k * 3] * g)));
-      out[o + 1] = Math.round(255 * (1 - Math.exp(-acc[k * 3 + 1] * g)));
-      out[o + 2] = Math.round(255 * (1 - Math.exp(-acc[k * 3 + 2] * g)));
+      out[o] = streamByte(acc[k * 3], g);
+      out[o + 1] = streamByte(acc[k * 3 + 1], g);
+      out[o + 2] = streamByte(acc[k * 3 + 2], g);
       out[o + 3] = 255;
     }
   }
@@ -151,7 +161,9 @@ function streamsOf(lit: Lights, s: Wind): Streams {
       O[k] = smooth(0.05, 0.16, g) * (1 - smooth(lo * 0.7, lo, l));
     }
   }
-  const Ob = blur(O, w, h, Math.max(1, Math.round(h * 0.004))), n0 = h * 0.04, n1 = h * 0.12, acc = new Float32Array(n * 3);
+  const Ob = blur(O, w, h, Math.max(1, Math.round(h * 0.004))), n0 = h * 0.04, n1 = h * 0.12, acc = new Float32Array(n * 3), past = Math.ceil(n1) + 1;
+  const run = new Float64Array(past + 1); // smooth(n0, n1, far) by the whole number far; 1 from past on
+  for (let f = 0; f <= past; f++) run[f] = smooth(n0, n1, f);
   const rowC = new Float64Array(h), rowL = new Float64Array(h), rowF = new Float64Array(h);
   for (let y = 0; y < h; y++) {
     const rv = (1 - st) * 0.6 + st * (0.55 * rows[y] + 0.45 * ghash(y, s.seed, 3) ** 1.5) * 1.3, len = Math.max(2, base * (0.15 + 1.25 * rv)), dec = Math.exp(-1 / len);
@@ -159,7 +171,7 @@ function streamsOf(lit: Lights, s: Wind): Streams {
     let ar = 0, ag = 0, ab = 0, far = 1e9;
     for (let x = 0, k = y * w; x < w; x++, k++) {
       far = E[k * 3] + E[k * 3 + 1] + E[k * 3 + 2] > 0.15 ? 0 : far + 1; // a stream leaving its own light is not stopped by that light's far rim
-      const dk = dec * (1 - Math.min(0.5, Ob[k] * 1.3) * smooth(n0, n1, far));
+      const dk = dec * (1 - Math.min(0.5, Ob[k] * 1.3) * run[far < past ? far : past]);
       ar = ar * dk + E[k * 3];
       ag = ag * dk + E[k * 3 + 1];
       ab = ab * dk + E[k * 3 + 2];
@@ -187,14 +199,14 @@ function keptStreams(lit: Lights, s: Wind): Streams {
 
 const kept = new Map<string, Lights>(); // a drag of anything but the tone and Direction streams from the same lights
 function keptLights(gpu: Gpu, input: EffectInput, q: number, A: number): Lights {
-  const { width: W, height: H } = input.full, { contrast, light, invert } = input.tone;
+  const { width: W, height: H } = input.full, tone = steadyTone(input.tone), { contrast, light, invert } = tone;
   const key = `${input.source.key}|${W}x${H}|${contrast}|${light}|${invert}|${A}`;
   let found = kept.get(key);
   if (found) kept.delete(key);
   else {
     const ca = Math.cos(A), sa = Math.sin(A);
     const w = Math.ceil((Math.abs(W * ca) + Math.abs(H * sa)) * q) + 2, h = Math.ceil((Math.abs(W * sa) + Math.abs(H * ca)) * q) + 2;
-    const pic = tonedPicture(gpu, input, Math.max(1, Math.round(W * q)), Math.max(1, Math.round(H * q))), turned = gpu.target(w, h);
+    const pic = tonedPicture(gpu, { ...input, tone }, Math.max(1, Math.round(W * q)), Math.max(1, Math.round(H * q))), turned = gpu.target(w, h);
     gpu.draw(TURN, turned, { u_pic: pic, u_turn: [ca, sa] });
     found = lightsOf(gpu.read(turned) as Uint8Array, w, h);
     gpu.release(pic, turned);

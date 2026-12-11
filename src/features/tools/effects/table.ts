@@ -639,7 +639,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "burn",
     name: "Burn",
     category: "glitch",
-    unbuilt: true,
     description: "The picture catching fire: scorched, charred and edged with embers.",
     settings: [
       { type: "number", key: "at", label: "Position", min: 0, max: 1, step: 0.01, value: 0.7, when: [{ key: "aim", is: ["point"] }] },

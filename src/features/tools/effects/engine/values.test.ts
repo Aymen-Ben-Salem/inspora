@@ -23,8 +23,11 @@ describe("a layer's values as the engine draws them", () => {
   it("keeps only options the effect has and the engine can draw", () => {
     expect(settleValues(dither, { method: "floyd" }).method).toBe("floyd");
     expect(settleValues(dither, { method: "magic" }).method).toBe("bayer");
-    expect(settleValues(dither, { method: "blue" }).method).toBe("bayer"); // ticket 08 builds it
-    expect(settleValues(dither, { retro: "eink" }).retro).toBe("inks");
+    expect(settleValues(dither, { method: "blue" }).method).toBe("blue");
+    expect(settleValues(dither, { retro: "eink" }).retro).toBe("eink");
+    // a kind marked unbuilt is the setting's default until a ticket builds it
+    const unbuiltBlue = { ...dither, settings: dither.settings.map((s) => (s.type === "choice" && s.key === "method" ? { ...s, options: s.options.map((o) => (o.value === "blue" ? { ...o, unbuilt: true as const } : o)) } : s)) };
+    expect(settleValues(unbuiltBlue, { method: "blue" }).method).toBe("bayer");
   });
 
   it("cuts text to its length in characters, never through one", () => {

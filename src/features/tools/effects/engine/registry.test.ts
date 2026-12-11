@@ -19,12 +19,8 @@ describe("the effect registry", () => {
     }
   });
 
-  it("leaves to ticket 08 only the kinds it compares with its posts", () => {
-    const unbuilt = EFFECTS.flatMap((e) => allSettings(e).flatMap((s) => (s.type === "choice" ? s.options.filter((o) => o.unbuilt).map((o) => `${e.id}.${s.key}.${o.value}`) : [])));
-    expect(unbuilt).toEqual([
-      "dither.method.blue", // ticket 08
-      "dither.shape.sized", // ticket 08
-      "dither.retro.eink", // ticket 08
-    ]);
+  it("leaves no kind unbuilt in an effect that is built", () => {
+    const unbuilt = EFFECTS.filter((e) => !e.unbuilt).flatMap((e) => allSettings(e).flatMap((s) => (s.type === "choice" ? s.options.filter((o) => o.unbuilt).map((o) => `${e.id}.${s.key}.${o.value}`) : [])));
+    expect(unbuilt).toEqual([]);
   });
 });

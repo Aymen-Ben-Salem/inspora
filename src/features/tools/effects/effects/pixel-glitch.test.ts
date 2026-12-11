@@ -16,6 +16,12 @@ const CASES: Case[] = [
   { name: "pixel-few-round-gap", id: "pixel", values: { detail: 30, colours: 4, gap: 0.3, shape: "round" } },
   { name: "pixel-palette-square-gap", id: "pixel", values: { detail: 20, gap: 0.15, paper: "#f2efe6" }, palette: "#1d3557,#e63946,#f1c453" },
   { name: "pixel-inverted", id: "pixel", values: { detail: 24, colours: 6 }, tone: { invert: true, contrast: 1.3 } },
+  { name: "dither-blue", id: "dither", values: { method: "blue", detail: 80 } },
+  { name: "dither-blue-sized", id: "dither", values: { method: "blue", detail: 30, levels: 4, gap: 0.1, shape: "sized" }, scale: 2 },
+  { name: "dither-floyd-sized-light-ink", id: "dither", values: { method: "floyd", detail: 24, levels: 5, gap: 0.3, shape: "sized", ink: "#f4efe2", paper: "#1c2430" }, scale: 2 },
+  { name: "dither-eink-floyd", id: "dither", values: { retro: "eink", method: "floyd", detail: 80 } },
+  { name: "dither-eink-blue-gap", id: "dither", values: { retro: "eink", method: "blue", detail: 40, gap: 0.2, shape: "sized" }, scale: 2 },
+  { name: "dither-sweetie-blue-inverted", id: "dither", values: { retro: "sweetie", method: "blue", detail: 80 }, tone: { invert: true } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -64,7 +70,12 @@ describe("the Pixel and Glitch effects", () => {
 
   // A draft is the full render made smaller (effects.test.ts says why): each of its pixels lies between the darkest
   // and lightest of the four it stands for.
-  it.each([["pixel", { detail: 24 }, 2]] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
+  it.each([
+    ["pixel", { detail: 24 }, 2],
+    ["dither", { method: "blue", detail: 40 }, 2],
+    ["dither", { method: "blue", detail: 30, gap: 0.1, shape: "sized" }, 4],
+    ["dither", { retro: "eink", method: "floyd", detail: 40 }, 2],
+  ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);
   });
@@ -89,5 +100,13 @@ describe("the Pixel and Glitch effects", () => {
       const floats = await draw({ name: id, id, values }, false, scale), there = await draw({ name: id, id, values }, false, scale, page);
       expect(difference(there, floats).mean).toBeLessThan(1);
     });
+  });
+});
+
+describe("Dither's kinds from ticket 08", () => {
+  it("opens Blue noise on plain cells, not the post's sized dots on a fine gap", async () => {
+    const { effectById } = await import("../table");
+    const method = effectById("dither")!.settings.find((s) => s.key === "method");
+    expect(method?.type === "choice" && method.brings?.blue).toBeUndefined();
   });
 });

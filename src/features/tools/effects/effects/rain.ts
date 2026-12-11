@@ -1,0 +1,344 @@
+import { choice, type Effect, num } from "../engine/effect";
+import { averagedMain } from "../engine/helpers/averaged";
+import { monoFamily } from "../engine/helpers/fonts";
+import { groundModel } from "../engine/helpers/ground";
+import { readGrid } from "../engine/helpers/read";
+import { bilinear, blur, clamp01, smooth, tunedColours } from "../engine/grid";
+import { boxBlur, resize } from "../engine/gpu/passes";
+import { ghash, mulberry32 } from "../engine/random";
+
+// Digital rain: the picture rewritten as falling code. The picture is graded to one dark hue and dimmed, mottled like
+// thinned-out points of light; over it fall columns of glyphs, only where the picture has light. Every column carries
+// drops: a drop's lowest glyph is its head (near white, haloed), the glyphs above it fade back into the tint, and the
+// column below a head stays dark until the next drop. Three glyph sizes interleave, as if some stood nearer. All of it
+// is light added into one buffer, softened a little, and the sum of picture and glyph light runs through one ramp:
+// paper, tint, heads. Ported from his `drawRain` with its Nov 29 fix (effects.js at dd71277). The katakana are drawn
+// from his strokes, so no font on the device has to hold them; digits and letters are set in DM Mono. The CPU plays his
+// seeded sequences out into the glyphs, the specks and the sparkles; the GPU lays them on as sprites and grades.
+
+/** Katakana as strokes on a 10 × 10 box, y down: polylines of [x, y] points. */
+const KANA: readonly (readonly (readonly [number, number])[])[][] = [
+  [[[1, 1.5], [9, 1.5], [8, 3.5], [6, 5]], [[5.5, 3.5], [5.5, 6.5], [3, 9.5]]],
+  [[[8.5, 1], [5, 4.5], [1.5, 6.5]], [[6, 3.5], [6, 9.5]]],
+  [[[5, 0.3], [5, 2]], [[1.5, 2], [1.5, 4]], [[1.5, 2], [8.5, 2], [8.5, 4.5], [6, 8], [3, 9.5]]],
+  [[[2, 2], [8, 2]], [[5, 2], [5, 8.5]], [[1, 8.5], [9, 8.5]]],
+  [[[1, 3.5], [9, 3.5]], [[6, 1], [6, 9], [4.5, 8.5]], [[6, 4], [3, 7.5], [1, 8.5]]],
+  [[[1.5, 3], [8.5, 3], [8.5, 7], [7.5, 9], [6, 8.5]], [[5, 1], [4.5, 5.5], [1.5, 9]]],
+  [[[1.5, 3], [8.5, 2.5]], [[1, 6], [9, 5.5]], [[4.5, 0.8], [5.5, 9.5]]],
+  [[[4, 0.8], [1.5, 4]], [[3, 2.5], [8.5, 2.5], [7, 6], [3, 9.5]]],
+  [[[3.5, 0.8], [1, 4.5]], [[2.5, 3], [9, 3]], [[6.5, 3], [6, 6.5], [3.5, 9.5]]],
+  [[[1.5, 2], [8.5, 2], [8.5, 8.5], [1.5, 8.5]]],
+  [[[1, 3.5], [9, 3.5]], [[3, 1], [3, 6]], [[7, 1], [7, 6.5], [4.5, 9.5]]],
+  [[[1.5, 1.5], [3, 2.5]], [[1, 4.5], [2.5, 5.5]], [[1.5, 9], [5.5, 7], [8.5, 2.5]]],
+  [[[2, 1.5], [8, 1.5], [5, 6], [1.5, 9.5]], [[5.5, 6], [8.5, 9]]],
+  [[[1, 4.5], [9, 3.5], [7, 6]], [[3.5, 1], [3.5, 8.5], [4.5, 9], [8.5, 9]]],
+  [[[1.5, 2.5], [3, 5]], [[8.5, 1.5], [7, 6], [3.5, 9.5]]],
+  [[[4, 0.8], [1.5, 4]], [[3, 2.5], [8.5, 2.5], [7, 6], [3, 9.5]], [[3.5, 5], [7, 6.5]]],
+  [[[8, 1], [2, 2.5]], [[1, 5], [9, 5]], [[5, 2.2], [5, 7], [3, 9.5]]],
+  [[[1, 2], [2, 4]], [[4, 1.5], [5, 3.5]], [[8.5, 1.5], [7, 6], [3.5, 9.5]]],
+  [[[2, 1.5], [8, 1.5]], [[1, 4.5], [9, 4.5]], [[5, 4.5], [5, 7], [3, 9.5]]],
+  [[[3.5, 0.8], [3.5, 9.5]], [[3.5, 4.5], [8, 6.5]]],
+  [[[1, 3.5], [9, 3.5]], [[5.5, 1], [5.5, 6], [3, 9.5]]],
+  [[[2, 2.5], [8, 2.5]], [[1, 8], [9, 8]]],
+  [[[1.5, 1.5], [8, 1.5], [6, 6], [1.5, 9.5]], [[3, 4.5], [8, 8.5]]],
+  [[[5, 0.3], [5, 2]], [[1.5, 2], [8, 2], [1.5, 7]], [[5, 4.5], [5, 9.5]], [[6.5, 5.5], [8.5, 7.5]]],
+  [[[3.5, 2], [1, 8]], [[6, 2], [9, 8.5]]],
+  [[[2, 1], [2, 8.5], [8.5, 8.5]], [[2, 5], [7.5, 3.5]]],
+  [[[1.5, 2], [8.5, 2], [7, 6], [3, 9.5]]],
+  [[[1, 6], [3.5, 3], [9, 8]]],
+  [[[1, 3.5], [9, 3.5]], [[5, 1], [5, 9], [4, 8.5]], [[3, 5.5], [1, 8]], [[7, 5.5], [9, 8]]],
+  [[[1, 2], [9, 2], [5.5, 6.5]], [[3.5, 5], [6.5, 9]]],
+  [[[2.5, 1.5], [7.5, 2.5]], [[2.5, 4.5], [7, 5.5]], [[1.5, 7.5], [8, 9]]],
+  [[[4.5, 1], [1.5, 8.5], [8, 7.5]], [[6.5, 5.5], [8.5, 9]]],
+  [[[7.5, 1], [6, 5.5], [2, 9]], [[2.5, 3.5], [8, 8]]],
+  [[[2, 2], [8, 2]], [[1, 5], [9, 5]], [[4.5, 2], [4.5, 8.5], [5.5, 9], [8.5, 9]]],
+  [[[1, 4], [9, 3], [7, 5.5]], [[3, 1], [5, 9.5]]],
+  [[[2, 3], [7.5, 3], [7, 8.5]], [[1, 8.5], [9, 8.5]]],
+  [[[1.5, 1.5], [8.5, 1.5], [8.5, 9], [1.5, 9]], [[2, 5], [8.5, 5]]],
+  [[[2, 1.5], [8, 1.5]], [[1.5, 4], [8.5, 4], [7, 7], [3.5, 9.5]]],
+  [[[2.5, 1.5], [2.5, 6]], [[7.5, 1], [7.5, 6], [5, 9.5]]],
+  [[[3.5, 1.5], [3, 6], [1, 9]], [[6, 1], [6, 9], [9, 6.5]]],
+  [[[2.5, 1], [2.5, 9], [9, 5]]],
+  [[[1.5, 2], [8.5, 2], [8.5, 8.5], [1.5, 8.5], [1.5, 2]]],
+  [[[1.5, 1.5], [1.5, 4]], [[1.5, 2], [8.5, 2], [8, 5.5], [4, 9.5]]],
+  [[[1.5, 2], [3.5, 3.5]], [[1.5, 9], [5.5, 7], [8.5, 2.5]]],
+];
+
+/** The characters set in DM Mono for each choice of Glyphs. */
+const TYPE: Record<string, string> = { matrix: "0123456789ZTEXNA:=*+<", latin: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", digits: "0123456789" };
+
+/** A glyph of the atlas: a kana (by index, maybe mirrored) or a character. */
+type Glyph = { kana: number; mirrored: boolean } | { char: string };
+
+/** The glyphs a choice of Glyphs draws from, in his order: with Code, each kana twice and once mirrored, then the type. */
+export function glyphsOf(set: string): Glyph[] {
+  const out: Glyph[] = [];
+  if (set === "matrix") for (let i = 0; i < KANA.length; i++) out.push({ kana: i, mirrored: false }, { kana: i, mirrored: false }, { kana: i, mirrored: true });
+  for (const char of TYPE[set] ?? TYPE.matrix) out.push({ char });
+  return out;
+}
+
+export type RainLayer = {
+  /** The glyphs' size, full-render pixels. */
+  gpx: number;
+  /** Four numbers a glyph: its centre, its index among the glyphs, its opacity. */
+  glyphs: number[];
+};
+
+export type Rain = {
+  layers: RainLayer[];
+  /** Four numbers a light: its centre, radius and opacity, full-render pixels. Dots have a solid core; halos are soft. */
+  dots: number[];
+  halos: number[];
+};
+
+type Settings = { size: number; density: number; tail: number; depth: number };
+
+/**
+ * The rain on a W × H render: which glyph falls where and how bright, and the specks and sparkles, from the seed and
+ * the light at a point (0..1). His sequences, played out in his order, so a seed gives his rain.
+ */
+export function rainOf(seed: number, s: Settings, count: number, W: number, H: number, lightAt: (x: number, y: number) => number): Rain {
+  const dep = s.depth, dens = s.density, layers: RainLayer[] = [], dots: number[] = [], halos: number[] = [];
+  const LAYERS = [
+    { k: 0.3, on: dep, a: 0.75, id: 1 }, // far dots
+    { k: 0.55, on: 0.95 * dep, a: 0.85, id: 2 },
+    { k: 1, on: 0.85 + 0.15 * (1 - dep), a: 1, id: 3 }, // near
+  ];
+  for (const Ly of LAYERS) {
+    if (Ly.on <= 0.001) continue;
+    const gpx = Math.max(3, s.size * H * Ly.k), pitch = gpx * (Ly.k < 0.5 ? 0.95 : 0.85), rp = gpx * (Ly.k < 0.5 ? 0.95 : 1.08), cols = Math.ceil(W / pitch) + 1, R = Math.ceil(H / rp) + 2;
+    const T = Math.max(2, (s.tail * H * (0.45 + 0.55 * Ly.k)) / rp), random = mulberry32(seed * 977 + Ly.id * 31), far = Ly.id === 1;
+    const B = new Float32Array(R), head = new Uint8Array(R), glyphs: number[] = [];
+    for (let i = 0; i < cols; i++) {
+      const cr = random(), ph = random(), jit = random();
+      if (cr >= Ly.on) continue;
+      const cx0 = (i + 0.5 + (jit - 0.5) * 0.35) * pitch, y0 = -ph * rp;
+      // drops down this column: a head, its tail above, a dark gap below, the next drop
+      B.fill(0.08);
+      head.fill(0);
+      for (let j = -Math.floor(random() * T * 1.5); j < R; ) {
+        const len = Math.max(2, T * (0.45 + 1.1 * random())), h = Math.round(j + len);
+        for (let q = Math.max(0, Math.ceil(j)); q <= h && q < R; q++) B[q] = Math.max(B[q], 0.12 + 0.88 * ((q - j) / len) ** 1.1);
+        if (h >= 0 && h < R) head[h] = 1;
+        const gap = Math.max(1, len * (0.1 + 0.85 * random()));
+        for (let q = h + 1; q <= h + gap && q < R; q++) if (q >= 0) B[q] = Math.min(B[q], 0.02);
+        j = h + 1 + gap;
+      }
+      for (let q = 0; q < R; q++) {
+        const py = y0 + q * rp;
+        if (py < -rp || py > H + rp) continue;
+        const l = lightAt(cx0, py), b = B[q], dark = far && b > 0.3 ? 0.3 : 0; // the far columns keep a sparse, dim streak in the dark
+        const pres = Math.max(smooth(0.06, 0.55, l), dark);
+        if (ghash(i * 7 + Ly.id, q, seed) >= pres * Math.min(1, dens * (0.55 + 3 * b))) continue;
+        const lit = far ? Math.max(dark, 0.22 + 0.78 * smooth(0.04, 0.6, l)) : 0.06 + 0.94 * smooth(0.06, 0.9, l) ** 1.5; // far dots stay bright points on dim surfaces
+        const a = Math.min(1, head[q] ? 0.2 + 1.1 * lit : (0.3 + 0.7 * b) * lit * Ly.a);
+        if (a < 0.02) continue;
+        glyphs.push(cx0, py, Math.floor(ghash(i, q * 3 + Ly.id, seed + 5) * count), a);
+        if (head[q]) halos.push(cx0, py, gpx * (0.7 + 0.3 * Ly.k), Math.min(1, 0.55 * lit));
+      }
+    }
+    layers.push({ gpx, glyphs });
+  }
+  {
+    // specks: the points of light that did not become glyphs, more of them where the picture is lit
+    const random = mulberry32(seed * 59 + 3), m = Math.round((W / H) * 14000 * (0.3 + dens)), sp = Math.max(0.3, H * 0.0016);
+    for (let q = 0; q < m; q++) {
+      const px = random() * W, py = random() * H, l = lightAt(px, py), t = random();
+      if (random() > 0.03 + l ** 1.5) continue;
+      const z = sp * (0.6 + 1.4 * t * t), a = Math.min(1, (0.3 + 0.9 * random() ** 4) * (0.3 + 0.7 * l));
+      dots.push(px, py, z * 1.7, a);
+    }
+  }
+  {
+    // sparkles: a few big bright points, only on the lit parts
+    const random = mulberry32(seed * 83 + 11), m = Math.round((W / H) * 60 * (0.3 + dens));
+    for (let q = 0; q < m; q++) {
+      const px = random() * W, py = random() * H, l = lightAt(px, py), t = random();
+      if (random() > smooth(0.25, 0.8, l)) continue;
+      const z = H * (0.004 + 0.008 * t * t);
+      dots.push(px, py, z, 0.6 + 0.4 * l);
+      halos.push(px, py, z * 3, 0.35);
+    }
+  }
+  return { layers, dots, halos };
+}
+
+/**
+ * The light under the rain, a grid about 420 rows tall: the toned picture's luma stretched between its 1st and 99th
+ * percentiles, and on a plain ground (unless inverted) turned into the distance from the ground, so the subject rains
+ * and the ground goes dark.
+ */
+export function rainLight(grid: ArrayLike<number>, cols: number, rows: number, tone: { contrast: number; light: number; invert: boolean }): Float32Array {
+  const n = cols * rows, c = tunedColours(grid, tone), L = new Float32Array(n), hist = new Uint32Array(256);
+  for (let i = 0; i < n; i++) {
+    const l = (0.2126 * c[i * 3] + 0.7152 * c[i * 3 + 1] + 0.0722 * c[i * 3 + 2]) / 255;
+    L[i] = l;
+    hist[Math.min(255, (l * 255) | 0)]++;
+  }
+  let lo = 0, hi = 255;
+  for (let k = 0; lo < 255 && (k += hist[lo]) < n * 0.01; ) lo++;
+  for (let k = 0; hi > 0 && (k += hist[hi]) < n * 0.01; ) hi--;
+  const span = Math.max(0.2, (hi - lo) / 255), a0 = Math.min(lo / 255, 1 - span);
+  for (let i = 0; i < n; i++) L[i] = clamp01((L[i] - a0) / span);
+  if (tone.invert) return L;
+  const { k, distance } = groundModel(L, cols, rows);
+  if (distance) for (let i = 0; i < n; i++) L[i] += (distance[i] - L[i]) * k;
+  return L;
+}
+
+/** Every glyph once at `gpx` pixels, white on clear, in cells 16 to a row: bytes with white in every texel, coverage in alpha. */
+function glyphAtlas(glyphs: readonly Glyph[], gpx: number, family: string) {
+  const cw = Math.ceil(gpx * 0.78) + 4, ch = Math.ceil(gpx * 1.05) + 4, per = 16, width = cw * per, height = ch * Math.ceil(glyphs.length / per);
+  const canvas = new OffscreenCanvas(width, height), g = canvas.getContext("2d", { willReadFrequently: true });
+  if (!g) throw new Error("No 2D canvas to draw the glyphs on.");
+  g.fillStyle = "#fff";
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.font = `500 ${(gpx * 1.08).toFixed(2)}px ${family}`;
+  const bw = gpx * 0.6, bh = gpx * 0.8, lw = gpx * 0.095;
+  g.lineWidth = Math.max(0.8, lw);
+  g.strokeStyle = lw < 0.8 ? `rgba(255,255,255,${(lw / 0.8).toFixed(3)})` : "#fff"; // a hairline keeps its ink by alpha, not width: a small preview is no brighter than a large export
+  glyphs.forEach((glyph, q) => {
+    g.save();
+    g.translate((q % per) * cw + cw / 2, Math.floor(q / per) * ch + ch / 2);
+    if ("kana" in glyph) {
+      if (glyph.mirrored) g.scale(-1, 1);
+      g.beginPath();
+      for (const stroke of KANA[glyph.kana])
+        stroke.forEach(([px, py], k) => {
+          const X = (px / 10 - 0.5) * bw, Y = (py / 10 - 0.5) * bh;
+          if (k) g.lineTo(X, Y);
+          else g.moveTo(X, Y);
+        });
+      g.stroke();
+    } else g.fillText(glyph.char, 0, gpx * 0.02);
+    g.restore();
+  });
+  const data = g.getImageData(0, 0, width, height).data;
+  for (let i = 0; i < data.length; i += 4) data[i] = data[i + 1] = data[i + 2] = 255;
+  return { data, width, height, cw, ch, per };
+}
+
+/** Two round lights, 128 texels across, in one atlas: the dot (a solid core, a soft edge), then the halo. */
+function lightsAtlas(): Uint8Array {
+  const S = 128, out = new Uint8Array(S * 2 * S * 4);
+  const stops = [
+    [[0, 1], [0.35, 0.9], [0.6, 0.25], [1, 0]],
+    [[0, 1], [0.15, 0.55], [0.45, 0.12], [1, 0]],
+  ];
+  for (let y = 0; y < S; y++)
+    for (let x = 0; x < S * 2; x++) {
+      const st = stops[x < S ? 0 : 1], r = Math.hypot((x % S) + 0.5 - S / 2, y + 0.5 - S / 2) / (S / 2);
+      let a = 0;
+      for (let k = 1; k < st.length; k++)
+        if (r <= st[k][0]) {
+          a = st[k - 1][1] + ((st[k][1] - st[k - 1][1]) * (r - st[k - 1][0])) / (st[k][0] - st[k - 1][0]);
+          break;
+        }
+      const o = (y * S * 2 + x) * 4;
+      out[o] = out[o + 1] = out[o + 2] = 255;
+      out[o + 3] = Math.round(a * 255);
+    }
+  return out;
+}
+
+const BLACK = `
+void main() { o_col = vec4(0.0, 0.0, 0.0, 1.0); }`;
+
+const GRADE = `
+uniform vec2 u_full;
+uniform sampler2D u_light;   // the light grid, a cell u_gq pixels
+uniform float u_gq;
+uniform sampler2D u_speck;   // the mottle's noise, a cell u_sq pixels; the coarse mottle reads a part of it enlarged
+uniform float u_sq;
+uniform vec4 u_coarse;
+uniform sampler2D u_glyphs;  // the glyphs' light, at the size drawn
+uniform sampler2D u_soft;    // and softened, at half that
+uniform float u_pic;
+uniform vec3 u_paper;
+uniform vec3 u_tint;
+uniform vec3 u_heads;
+vec3 ramp(float v) {
+  vec3 a = mix(u_paper, u_tint, clamp(v / 0.5, 0.0, 1.0));
+  vec3 b = mix(u_tint, u_heads, pow(clamp((v - 0.5) / 0.5, 0.0, 1.0), 1.15));
+  vec3 c = mix(u_heads, vec3(255.0), clamp((v - 1.0) / 0.25, 0.0, 1.0) * 0.25);
+  return (v < 0.5 ? a : v < 1.0 ? b : c) / 255.0;
+}
+vec3 shade(vec2 at) {
+  vec2 P = at + 0.5, d = P * u_size / u_full;
+  float lb = max(bilin(u_light, P / u_gq).r, 0.0);
+  float nv = mix(bilin(u_speck, P / u_sq).r, bilin(u_speck, u_coarse.xy + P * u_coarse.zw).r, 0.55);
+  float gd = texelFetch(u_glyphs, ivec2(min(floor(d), u_size - 1.0)), 0).r;
+  float sg = bilin(u_soft, P * vec2(textureSize(u_soft, 0)) / u_full).r;
+  return ramp(min(1.25, u_pic * 0.7 * pow(lb, 1.7) * (0.3 + 1.2 * nv) + gd * 0.85 + 0.9 * sg));
+}
+${averagedMain("shade")}`;
+
+const rainEffect: Effect = {
+  shaders: [BLACK, GRADE],
+  async render(gpu, input) {
+    const { width: W, height: H } = input.full, { values, colours } = input, w = input.size.width, h = input.size.height, kx = w / W, ky = h / H;
+    // the light, on a grid about 420 rows tall
+    const gq = Math.max(1, H / 420), gw = Math.max(2, Math.round(W / gq)), gh = Math.max(2, Math.round(H / gq));
+    const G = rainLight(readGrid(gpu, input.source, gw, gh), gw, gh, input.tone), LG = blur(G, gw, gh, 1);
+    const lightAt = (x: number, y: number) => Math.max(0, bilinear(LG, gw, gh, x / gq, y / gq)) ** 0.8; // a little lift: a face in mid tone still rains
+    const glyphs = glyphsOf(choice(values, "glyphs"));
+    const rain = rainOf(input.seed, { size: num(values, "size"), density: num(values, "density"), tail: num(values, "tail"), depth: num(values, "depth") }, glyphs.length, W, H, lightAt);
+
+    // the glyphs' light: white sprites added on black
+    const light = gpu.target(w, h);
+    gpu.draw(BLACK, light, {});
+    const family = await monoFamily();
+    for (const layer of rain.layers) {
+      if (!layer.glyphs.length) continue;
+      // set at the full size; a draft reads the atlas averaged down (its mipmaps), so its glyphs are the full ones made smaller
+      const atlas = glyphAtlas(glyphs, layer.gpx, family), cells = gpu.upload(atlas.width, atlas.height, "rgba8", atlas.data), n = layer.glyphs.length / 4, marks = new Float32Array(n * 9);
+      if (kx < 1 || ky < 1) gpu.mipmaps(cells);
+      for (let i = 0; i < n; i++) marks.set([layer.glyphs[i * 4] * kx, layer.glyphs[i * 4 + 1] * ky, atlas.cw * kx, atlas.ch * ky, layer.glyphs[i * 4 + 2], layer.glyphs[i * 4 + 3], 255, 255, 255], i * 9);
+      gpu.marks(light, "sprites", marks, "add", { surface: cells, cell: [atlas.cw, atlas.ch], per: atlas.per });
+      gpu.release(cells);
+    }
+    const lights = gpu.upload(256, 128, "rgba8", lightsAtlas()), round = (list: number[], cell: number) => {
+      const n = list.length / 4, marks = new Float32Array(n * 9);
+      for (let i = 0; i < n; i++) {
+        const r = list[i * 4 + 2];
+        marks.set([list[i * 4] * kx, list[i * 4 + 1] * ky, 2 * r * kx, 2 * r * ky, cell, list[i * 4 + 3], 255, 255, 255], i * 9);
+      }
+      gpu.marks(light, "sprites", marks, "add", { surface: lights, cell: [128, 128], per: 2 });
+    };
+    gpu.mipmaps(lights); // a light 128 texels across is often drawn a few pixels across
+    round(rain.dots, 0);
+    round(rain.halos, 1);
+    gpu.release(lights);
+
+    // their own soft light, from half the full size (a draft's own size), so they read lit, not printed
+    const half = resize(gpu, light, Math.ceil(W / 2), Math.ceil(H / 2)), soft = boxBlur(gpu, half, Math.max(1, Math.round(H * 0.0016)), 3);
+    gpu.release(half);
+
+    // the mottle: a seeded noise a cell about 0.5% of the height across, and a coarser read of it over it
+    const random = mulberry32(input.seed * 131 + 17), sq = Math.max(1.5, H * 0.005), nw = Math.ceil(W / sq) + 2, nh = Math.ceil(H / sq) + 2, noise = new Uint8Array(nw * nh);
+    for (let i = 0; i < noise.length; i++) noise[i] = Math.round(random() ** 1.3 * 255);
+    const speck = gpu.upload(nw, nh, "r8", noise), grid = gpu.upload(gw, gh, "r32f", G), out = gpu.target(w, h);
+    gpu.draw(GRADE, out, {
+      u_full: [W, H],
+      u_light: grid,
+      u_gq: gq,
+      u_speck: speck,
+      u_sq: sq,
+      u_coarse: [nw * 0.37, nh * 0.21, nw / 3 / (W * 1.02), nh / 3 / (H * 1.02)],
+      u_glyphs: light,
+      u_soft: soft,
+      u_pic: num(values, "picture"),
+      u_paper: [...colours.paper],
+      u_tint: [...colours.ink],
+      u_heads: [...colours.ink2],
+    });
+    gpu.release(light, soft, speck, grid);
+    return out;
+  },
+};
+
+export default rainEffect;

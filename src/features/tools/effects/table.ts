@@ -443,7 +443,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "rain",
     name: "Digital rain",
     category: "pixel",
-    unbuilt: true,
     description: "Trails of falling glyphs that light up the picture.",
     kind: "glyphs",
     settings: [
@@ -454,7 +453,7 @@ export const EFFECTS: readonly EffectEntry[] = [
       { type: "number", key: "picture", label: "Picture", min: 0, max: 1, step: 0.01, value: 0.55 },
       { type: "choice", key: "glyphs", label: "Glyphs", options: [{ value: "matrix", label: "Code" }, { value: "latin", label: "Letters" }, { value: "digits", label: "Digits" }], value: "matrix" },
     ],
-    colours: { roles: [{ key: "ink", label: "Tint", value: "#4cc38a" }, { key: "ink2", label: "Heads", value: "#dcfffe" }, { key: "paper", label: "Paper", value: "#010d0e" }] },
+    colours: { roles: [{ key: "ink", label: "Tint", value: "#4cc38a" }, { key: "ink2", label: "Heads", value: "#e6fff1" }, { key: "paper", label: "Paper", value: "#030c08" }] },
     ownColours: false,
     tone: { contrast: 1, light: 0, grain: 0.05, glow: 0.3, chroma: 0, vignette: 0, invert: false },
     invert: true,

@@ -31,6 +31,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   vhs: () => import("../effects/vhs"),
   glitch: () => import("../effects/glitch"),
   stretch: () => import("../effects/stretch"),
+  photocopy: () => import("../effects/photocopy"),
   // Drawn (ticket 09)
   paint: () => import("../effects/paint"),
   // Glass and lens (ticket 10)

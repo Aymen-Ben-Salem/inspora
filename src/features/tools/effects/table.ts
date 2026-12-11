@@ -601,7 +601,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "photocopy",
     name: "Photocopy",
     category: "glitch",
-    unbuilt: true,
     description: "A copy of a copy: toner, streaks and hard edges.",
     settings: [
       { type: "number", key: "gens", label: "Copies", min: 1, max: 6, step: 1, value: 1 },

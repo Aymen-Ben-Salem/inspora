@@ -1,4 +1,5 @@
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
+import { type Kept, keptFor } from "../engine/helpers/kept";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { blur3 as blurOnGpu, boxBlur } from "../engine/gpu/passes";
 import { DISPERSION } from "../engine/gpu/tone";
@@ -169,84 +170,112 @@ function subjectMask(gpu: Gpu, input: EffectInput, w: number, h: number): Float3
   return blur3(Ms, w, h, Math.max(1, Math.round(h * 0.012)));
 }
 
+/**
+ * The light's work on the CPU, for one picture and the settings that shape it (not Amount, Tint or Dispersion): the
+ * frame's mean light, the bright pass (four a cell), the rays' lit cells and source, the subject they keep off, the
+ * bokeh and the anamorphic streak. Kept, so a drag of Amount, Tint or Dispersion draws from it.
+ */
+type Shapes = { mean: number; P: Float32Array; lit: Float32Array | null; px: number; py: number; Ms: Float32Array | null; bokeh: Float32Array | null; St: Float32Array | null };
+
+function shapesOf(gpu: Gpu, input: EffectInput, D: Uint8Array, w: number, h: number): Shapes {
+  const { values, seed } = input, mode = choice(values, "mode"), bm = mode === "bloom", thresh = num(values, "thresh"), L = num(values, "length"), n = w * h;
+  // From: the brightest few per cent, whatever the picture
+  const Ls = new Float32Array(n), hist = new Uint32Array(256);
+  let mean = 0;
+  for (let k = 0; k < n; k++) {
+    Ls[k] = (0.2126 * D[k * 4] + 0.7152 * D[k * 4 + 1] + 0.0722 * D[k * 4 + 2]) / 255;
+    hist[Math.min(255, (Ls[k] * 255) | 0)]++;
+    mean += Ls[k];
+  }
+  mean /= n;
+  let q = 255;
+  for (let c = 0, want = n * (0.02 + 0.28 * (1 - thresh)); q > 0 && (c += hist[q]) < want; ) q--;
+  const t0 = Math.max(thresh * 0.85 * 0.6, q / 255), span = Math.max(0.05, 1 - t0);
+  // the bright pass: in Bloom per channel, from the light's strongest channel as well as its luma, so a saturated neon blooms too
+  const Bp = new Float32Array(n), P = new Float32Array(n * 4);
+  for (let k = 0; k < n; k++) {
+    Bp[k] = Math.max(0, (Ls[k] - t0) / span) ** 1.5;
+    if (bm) {
+      const r = D[k * 4], g = D[k * 4 + 1], b = D[k * 4 + 2], mx = Math.max(r, g, b, 1), v = Math.max(0, (Math.max(Ls[k], (0.8 * mx) / 255) - t0) / span);
+      P[k * 4] = (v * r) / mx;
+      P[k * 4 + 1] = (v * g) / mx;
+      P[k * 4 + 2] = (v * b) / mx;
+    } else P[k * 4] = P[k * 4 + 1] = P[k * 4 + 2] = Bp[k];
+    P[k * 4 + 3] = Bp[k];
+  }
+  const r1 = Math.max(1, Math.round(h * 0.01)), r2 = Math.max(1, Math.round(h * 0.04)), r3 = Math.max(1, Math.round(h * 0.07));
+  const out: Shapes = { mean, P, lit: null, px: 0, py: 0, Ms: null, bokeh: null, St: null };
+  if (mode === "rays") {
+    const aimed = choice(values, "aim") !== "point", Ms = aimed ? subjectMask(gpu, input, w, h) : null;
+    let px = num(values, "cx") * w, py = num(values, "cy") * h;
+    if (Ms) { // the brightest region with room round it, a little higher up (light falls from above), and off the subject: a face is not the sun
+      const B2 = blur3(Bp, w, h, r2), B3 = blur3(B2, w, h, r3), Md = blur3(Ms, w, h, Math.max(1, Math.round(h * 0.035)));
+      let b = -1, b0 = -1, qx = px;
+      for (let j = 0, k = 0; j < h; j++) {
+        for (let i = 0; i < w; i++, k++) {
+          const v0 = (B3[k] + B2[k] * 0.5 + Ls[k] * 1e-3) * (1.15 - (0.3 * j) / h), v = v0 * (1 - Math.min(0.95, Md[k] * 2.2));
+          if (v > b) [b, px, py] = [v, i + 0.5, j + 0.5];
+          if (v0 > b0) [b0, qx] = [v0, i + 0.5];
+        }
+      }
+      if (b < 0.45 * b0) [px, py] = [qx, -h * 0.08]; // nothing bright beside the subject: the light comes from over the frame's top edge, above its brightest part
+    }
+    // light only where the picture is light: a dark subject blocks it
+    const sg = 2 * (h * (0.05 + 0.08 * L)) ** 2, lo = t0 * 0.45, hi = t0 * 0.9 + 0.03, lit = new Float32Array(n);
+    for (let j = 0, k = 0; j < h; j++) for (let i = 0; i < w; i++, k++) lit[k] = (Bp[k] * 0.9 + Math.exp(-((i + 0.5 - px) ** 2 + (j + 0.5 - py) ** 2) / sg) * 0.35) * smooth(lo, hi, Ls[k]);
+    Object.assign(out, { lit, px, py, Ms });
+  } else if (mode === "bokeh") out.bokeh = bokehOf(Bp, w, h, L, seed);
+  // the anamorphic streak through the hottest lights (in Streaks the kind itself carries it; Bloom has none)
+  if (!bm) {
+    const B1 = blur3(Bp, w, h, r1);
+    for (let k = 0; k < n; k++) B1[k] *= B1[k];
+    out.St = rowGlow(B1, w, h, w * (0.12 + 0.3 * L));
+  }
+  return out;
+}
+
+const kept: Kept<Shapes> = new WeakMap();
+
 const light: Effect = {
   shaders: [RAYS, GLINTS, CELLS, LIGHT, ...TONED_SHADERS],
   render(gpu, input) {
     const { width: W, height: H } = input.full, { values, seed } = input, mode = choice(values, "mode"), bm = mode === "bloom";
-    const amount = num(values, "amount"), thresh = num(values, "thresh"), L = num(values, "length"), tn = TINTS[choice(values, "tint")] ?? TINTS.warm;
-    const h = Math.min(H, 360), w = Math.max(8, Math.round((W * h) / H)), n = w * h, D = readGrid(gpu, input.source, w, h);
-    // From: the brightest few per cent, whatever the picture
-    const Ls = new Float32Array(n), hist = new Uint32Array(256);
-    let mean = 0;
-    for (let k = 0; k < n; k++) {
-      Ls[k] = (0.2126 * D[k * 4] + 0.7152 * D[k * 4 + 1] + 0.0722 * D[k * 4 + 2]) / 255;
-      hist[Math.min(255, (Ls[k] * 255) | 0)]++;
-      mean += Ls[k];
-    }
-    mean /= n;
-    let q = 255;
-    for (let c = 0, want = n * (0.02 + 0.28 * (1 - thresh)); q > 0 && (c += hist[q]) < want; ) q--;
-    const t0 = Math.max(thresh * 0.85 * 0.6, q / 255), span = Math.max(0.05, 1 - t0);
-    // the bright pass: in Bloom per channel, from the light's strongest channel as well as its luma, so a saturated neon blooms too
-    const Bp = new Float32Array(n), P = new Float32Array(n * 4);
-    for (let k = 0; k < n; k++) {
-      Bp[k] = Math.max(0, (Ls[k] - t0) / span) ** 1.5;
-      if (bm) {
-        const r = D[k * 4], g = D[k * 4 + 1], b = D[k * 4 + 2], mx = Math.max(r, g, b, 1), v = Math.max(0, (Math.max(Ls[k], (0.8 * mx) / 255) - t0) / span);
-        P[k * 4] = (v * r) / mx;
-        P[k * 4 + 1] = (v * g) / mx;
-        P[k * 4 + 2] = (v * b) / mx;
-      } else P[k * 4] = P[k * 4 + 1] = P[k * 4 + 2] = Bp[k];
-      P[k * 4 + 3] = Bp[k];
-    }
-    const fmt = gpu.float, pass = gpu.upload(w, h, "rgba32f", P), r1 = Math.max(1, Math.round(h * 0.01)), r2 = Math.max(1, Math.round(h * 0.04)), r3 = Math.max(1, Math.round(h * 0.07));
-    const c1 = blurOnGpu(gpu, pass, r1, fmt), c2 = blurOnGpu(gpu, pass, r2, fmt);
+    const amount = num(values, "amount"), L = num(values, "length"), tn = TINTS[choice(values, "tint")] ?? TINTS.warm;
+    const h = Math.min(H, 360), w = Math.max(8, Math.round((W * h) / H)), D = readGrid(gpu, input.source, w, h);
+    const key = `${W}x${H}|${mode}|${num(values, "thresh")}|${L}|${choice(values, "aim")}|${num(values, "cx")}|${num(values, "cy")}|${seed}`;
+    const { mean, P, lit, px, py, Ms, bokeh, St } = keptFor(kept, D, key, () => shapesOf(gpu, input, D, w, h));
+    const fmt = gpu.float, pass = gpu.uploadKept(w, h, "rgba32f", P), r1 = Math.max(1, Math.round(h * 0.01)), r2 = Math.max(1, Math.round(h * 0.04)), r3 = Math.max(1, Math.round(h * 0.07));
+    // the halos and shapes hang on the kept shapes and the settings below, not on Amount or Tint: kept on the GPU too
+    const keep = (tag: string, make: () => Surface) => gpu.kept(P, `${w}x${h}|${fmt}|${tag}`, make);
+    const c1 = keep(`c1|${r1}`, () => blurOnGpu(gpu, pass, r1, fmt)), c2 = keep(`c2|${r2}`, () => blurOnGpu(gpu, pass, r2, fmt));
     // Bloom's halos: the wide one per channel at its own width (red widest, blue tightest), and a wider warm ring, both widened by Length
     const dp = bm ? Math.min(1, Math.max(0, num(values, "disperse"))) : 0, big = 1 + 0.6 * L;
     const m = DISPERSION.widths(dp).map((v) => v * big), radii = (k: number) => [...m.map((v) => Math.max(1, Math.round(h * k * v))), r3] as [number, number, number, number];
-    const h3 = blurOnGpu(gpu, c2, bm ? radii(0.07) : r3, fmt), h4 = bm ? blurOnGpu(gpu, h3, radii(0.06), fmt) : null;
+    const r4 = bm ? radii(0.07) : r3, h3 = keep(`h3|${r2}|${r4}`, () => blurOnGpu(gpu, c2, r4, fmt)), h4 = bm ? keep(`h4|${r2}|${r4}|${radii(0.06)}`, () => blurOnGpu(gpu, h3, radii(0.06), fmt)) : null;
     const g3 = bm ? DISPERSION.wideGain(dp) : [1, 1, 1], w4 = bm ? DISPERSION.ringWeight(dp).map((v) => v + 0.05) : [0, 0, 0];
     // the shapes
-    let G: Surface, Ms: Float32Array = new Float32Array(1);
-    const aimed = mode === "rays" && choice(values, "aim") !== "point";
-    if (mode === "rays") {
-      if (aimed) Ms = subjectMask(gpu, input, w, h);
-      let px = num(values, "cx") * w, py = num(values, "cy") * h;
-      if (aimed) { // the brightest region with room round it, a little higher up (light falls from above), and off the subject: a face is not the sun
-        const B2 = blur3(Bp, w, h, r2), B3 = blur3(B2, w, h, r3), Md = blur3(Ms, w, h, Math.max(1, Math.round(h * 0.035)));
-        let b = -1, b0 = -1, qx = px;
-        for (let j = 0, k = 0; j < h; j++) {
-          for (let i = 0; i < w; i++, k++) {
-            const v0 = (B3[k] + B2[k] * 0.5 + Ls[k] * 1e-3) * (1.15 - (0.3 * j) / h), v = v0 * (1 - Math.min(0.95, Md[k] * 2.2));
-            if (v > b) [b, px, py] = [v, i + 0.5, j + 0.5];
-            if (v0 > b0) [b0, qx] = [v0, i + 0.5];
-          }
-        }
-        if (b < 0.45 * b0) [px, py] = [qx, -h * 0.08]; // nothing bright beside the subject: the light comes from over the frame's top edge, above its brightest part
-      }
-      // light only where the picture is light: a dark subject blocks it
-      const sg = 2 * (h * (0.05 + 0.08 * L)) ** 2, lo = t0 * 0.45, hi = t0 * 0.9 + 0.03, lit = new Float32Array(n);
-      for (let j = 0, k = 0; j < h; j++) for (let i = 0; i < w; i++, k++) lit[k] = (Bp[k] * 0.9 + Math.exp(-((i + 0.5 - px) ** 2 + (j + 0.5 - py) ** 2) / sg) * 0.35) * smooth(lo, hi, Ls[k]);
-      const litPass = gpu.upload(w, h, "r32f", lit), raw = gpu.target(w, h, gpu.floatOne);
-      gpu.draw(RAYS, raw, { u_pass: litPass, u_noise: gpu.noise, u_src: [px, py], u_dec: 0.935 + L * 0.055, u_reach: 0.35 + L * 0.65, u_seed: seed });
-      G = boxBlur(gpu, raw, 1, 1);
-      gpu.release(litPass, raw);
+    let G: Surface;
+    if (lit) {
+      G = keep(`rays|${px}|${py}|${L}|${seed}`, () => {
+        const litPass = gpu.uploadKept(w, h, "r32f", lit), raw = gpu.target(w, h, gpu.floatOne);
+        gpu.draw(RAYS, raw, { u_pass: litPass, u_noise: gpu.noise, u_src: [px, py], u_dec: 0.935 + L * 0.055, u_reach: 0.35 + L * 0.65, u_seed: seed });
+        const rays = boxBlur(gpu, raw, 1, 1);
+        gpu.release(litPass, raw);
+        return rays;
+      });
     } else if (mode === "star" || mode === "streak") {
-      const raw = gpu.target(w, h, gpu.floatOne);
-      gpu.draw(GLINTS, raw, { u_pass: pass, u_star: mode === "star" ? 1 : 0, u_len: Math.round(h * (mode === "star" ? 0.04 + L * 0.12 : 0.15 + L * 0.6)) });
-      G = boxBlur(gpu, raw, 1, 1);
-      gpu.release(raw);
-    } else if (mode === "bokeh") G = gpu.upload(w, h, "r32f", bokehOf(Bp, w, h, L, seed));
+      const len = Math.round(h * (mode === "star" ? 0.04 + L * 0.12 : 0.15 + L * 0.6));
+      G = keep(`glints|${mode}|${len}`, () => {
+        const raw = gpu.target(w, h, gpu.floatOne);
+        gpu.draw(GLINTS, raw, { u_pass: pass, u_star: mode === "star" ? 1 : 0, u_len: len });
+        const glints = boxBlur(gpu, raw, 1, 1);
+        gpu.release(raw);
+        return glints;
+      });
+    } else if (bokeh) G = gpu.uploadKept(w, h, "r32f", bokeh);
     else G = gpu.upload(1, 1, "r32f", new Float32Array(1)); // never read: Bloom: no shapes, the halo is the whole of it
-    // the anamorphic streak through the hottest lights (in Streaks the kind itself carries it; Bloom has none)
-    const sk = bm ? 0 : mode === "streak" ? 9 : 4;
-    let St: Float32Array = new Float32Array(1);
-    if (sk) {
-      const B1 = blur3(Bp, w, h, r1);
-      for (let k = 0; k < n; k++) B1[k] *= B1[k];
-      St = rowGlow(B1, w, h, w * (0.12 + 0.3 * L));
-    }
-    const streak = gpu.upload(sk ? w : 1, sk ? h : 1, "r32f", St), subject = gpu.upload(aimed ? w : 1, aimed ? h : 1, "r32f", Ms), cells = gpu.target(w, h);
+    const sk = bm ? 0 : mode === "streak" ? 9 : 4, aimed = Ms !== null;
+    const streak = St ? gpu.uploadKept(w, h, "r32f", St) : gpu.upload(1, 1, "r32f", new Float32Array(1)), subject = Ms ? gpu.uploadKept(w, h, "r32f", Ms) : gpu.upload(1, 1, "r32f", new Float32Array(1)), cells = gpu.target(w, h);
     gpu.draw(CELLS, cells, {
       u_g: G,
       u_c1: c1,

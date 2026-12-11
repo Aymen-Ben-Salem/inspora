@@ -112,6 +112,14 @@ export function stretchOf(rgba: ArrayLike<number>, n: number): { from: number; s
   return { from: Math.min(lo / 255, 1 - span), span };
 }
 
+/**
+ * Contrast and Light rounded to 1e-4, far finer than their sliders' steps of 0.01: what an effect's analysis on the
+ * CPU reads and is kept under, so a change too small to show (a layer drawn again a hair apart) reuses it.
+ */
+export function steadyTone<T extends { readonly contrast: number; readonly light: number }>(tone: T): T {
+  return { ...tone, contrast: Math.round(tone.contrast * 1e4) / 1e4, light: Math.round(tone.light * 1e4) / 1e4 };
+}
+
 /** Contrast and Light on a light field: a new field. */
 export function toned(field: ArrayLike<number>, contrast: number, light: number): Float32Array {
   const out = new Float32Array(field.length);

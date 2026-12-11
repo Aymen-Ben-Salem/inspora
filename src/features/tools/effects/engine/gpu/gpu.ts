@@ -48,6 +48,33 @@ precision mediump float;
 out vec4 o_col;
 void main() { o_col = vec4(1.0); }`;
 
+// Squares laid over a surface: a quad round the pixels each one touches, a pixel taking the share of it the square covers
+const SQUARE_VERTEX = `#version 300 es
+in vec2 a_corner;
+in vec4 a_square; // centre x, y (pixels, y down), side, opacity
+in vec3 a_rgb;
+uniform vec2 u_size;
+out vec4 v_square;
+out vec3 v_rgb;
+void main() {
+  float h = a_square.z * 0.5;
+  vec2 p = mix(floor(a_square.xy - h), ceil(a_square.xy + h), a_corner);
+  v_square = a_square;
+  v_rgb = a_rgb;
+  gl_Position = vec4(p / u_size * 2.0 - 1.0, 0.0, 1.0);
+}`;
+const SQUARE_FRAGMENT = `#version 300 es
+precision highp float;
+in vec4 v_square;
+in vec3 v_rgb;
+out vec4 o_col;
+void main() {
+  vec2 px = floor(gl_FragCoord.xy);
+  float z = v_square.z, h = z * 0.5, thin = z < 1.0 ? 1.0 - z : 0.0; // a square under a pixel is a faint pixel
+  vec2 c = clamp(min(px + 1.0, v_square.xy + h) - max(px, v_square.xy - h) + thin, 0.0, 1.0);
+  o_col = vec4(v_rgb / 255.0, v_square.w * min(1.0, z * z) * c.x * c.y);
+}`;
+
 const isSurface = (v: UniformValue): v is Surface => typeof v === "object" && v !== null && "tex" in v;
 
 export class Gpu {
@@ -470,6 +497,68 @@ export class Gpu {
         this.destroyFill(oldest);
       }
       this.trim(this.spareBudget);
+    }
+  }
+
+  // ------------------------------------------------------------ squares
+
+  private squareParts: { prog: WebGLProgram; size: WebGLUniformLocation; vao: WebGLVertexArrayObject; buffer: WebGLBuffer } | null = null;
+
+  private squareProgram() {
+    if (this.squareParts) return this.squareParts;
+    const gl = this.gl, prog = gl.createProgram()!;
+    for (const [type, source] of [[gl.VERTEX_SHADER, SQUARE_VERTEX], [gl.FRAGMENT_SHADER, SQUARE_FRAGMENT]] as const) {
+      const shader = gl.createShader(type)!;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(prog, shader);
+    }
+    gl.bindAttribLocation(prog, 0, "a_corner");
+    gl.bindAttribLocation(prog, 1, "a_square");
+    gl.bindAttribLocation(prog, 2, "a_rgb");
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new GpuError(`The square program failed to build: ${gl.getProgramInfoLog(prog)}`);
+    const vao = gl.createVertexArray()!, corners = gl.createBuffer()!, buffer = gl.createBuffer()!;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 0);
+    gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 28, 16);
+    gl.vertexAttribDivisor(2, 1);
+    gl.bindVertexArray(this.vao);
+    return (this.squareParts = { prog, size: gl.getUniformLocation(prog, "u_size")!, vao, buffer });
+  }
+
+  /**
+   * Squares laid over `target` one after another, each in its colour at its opacity, as a canvas putting them down in
+   * turn would: 7 floats a square, its centre x and y (the target's pixels, y down), its side, its opacity and its
+   * colour as r, g, b bytes. A pixel takes the share of it a square covers; a square under a pixel puts a faint
+   * pixel down, its opacity times its area. Its alpha channel is left as it was.
+   */
+  squares(target: Surface, squares: Float32Array) {
+    const gl = this.gl, p = this.squareProgram(), count = Math.floor(squares.length / 7);
+    if (!count) return;
+    if (this.bind(target) !== gl.FRAMEBUFFER_COMPLETE) throw new GpuError(`The GPU can't draw into a ${target.format} target.`);
+    target.mipped = false;
+    try {
+      gl.viewport(0, 0, target.width, target.height);
+      gl.useProgram(p.prog);
+      gl.uniform2f(p.size, target.width, target.height);
+      gl.bindVertexArray(p.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, p.buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, squares.subarray(0, count * 7), gl.STREAM_DRAW);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
+    } finally {
+      gl.disable(gl.BLEND);
+      gl.bindVertexArray(this.vao);
     }
   }
 

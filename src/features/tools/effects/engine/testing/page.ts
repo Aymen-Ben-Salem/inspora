@@ -136,6 +136,16 @@ const H = {
     return toBase64(bytes);
   },
 
+  /** Squares laid over a surface of one colour (gpu.squares, 7 numbers a square): its pixels, RGBA bytes in base64. */
+  async squares(width: number, height: number, ground: readonly number[], squares: readonly number[]): Promise<string> {
+    const { gpu } = await gpuWithCard();
+    const s = gpu.upload(width, height, "rgba8", Uint8Array.from({ length: width * height * 4 }, (_, i) => ground[i % 4]));
+    gpu.squares(s, new Float32Array(squares));
+    const bytes = gpu.read(s) as Uint8Array;
+    gpu.release(s);
+    return toBase64(bytes);
+  },
+
   /** The tone pass on a plain colour or the card's ground. */
   async tone(width: number, height: number, pixels: string, tone: { glow: number; chroma: number; vignette: number; grain: number }, paper: [number, number, number]): Promise<string> {
     const { gpu } = await gpuWithCard();

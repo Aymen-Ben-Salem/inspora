@@ -20,6 +20,9 @@ const CASES: Case[] = [
   { name: "infrared-night", id: "infrared", values: { mode: "night", scope: 0.8 } },
   { name: "infrared-xray", id: "infrared", values: { mode: "xray" } },
   { name: "infrared-solar-inverted", id: "infrared", values: { mode: "solar", amount: 0.8 }, tone: { invert: true } },
+  { name: "thermal", id: "thermal" },
+  { name: "thermal-white-coarse", id: "thermal", values: { map: "white", detail: 24, msx: 0 }, tone: { contrast: 1.4 } },
+  { name: "thermal-inks-sensor-inverted", id: "thermal", values: { map: "inks", detail: 24, msx: 1, scan: 1, ink: "#2f9e6a", ink2: "#f4f1a0", paper: "#101830" }, tone: { invert: true, light: 0.1 } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -88,6 +91,8 @@ describe("the Light and colour effects", () => {
       ["infrared", {}],
       ["infrared", { mode: "night" }],
       ["infrared", { mode: "xray" }],
+      ["thermal", {}],
+      ["thermal", { msx: 1, scan: 1, detail: 30 }],
     ] as const)("%s (%j) draws much the same", async (id, values) => {
       const floats = await draw({ name: id, id, values }, false, 2), there = await draw({ name: id, id, values }, false, 2, page);
       expect(difference(there, floats).mean).toBeLessThan(1);
@@ -103,6 +108,9 @@ describe("the Light and colour effects", () => {
     ["infrared", { mode: "night", scope: 1 }, 4],
     ["infrared", { mode: "xray" }, 4],
     ["infrared", { mode: "solar" }, 2],
+    ["thermal", {}, 4],
+    ["thermal", { msx: 1, scan: 1, detail: 30 }, 4],
+    ["thermal", { map: "white", msx: 0, detail: 320 }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

@@ -57,6 +57,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   // Light and colour (ticket 11)
   film: () => import("../effects/film"),
   infrared: () => import("../effects/infrared"),
+  thermal: () => import("../effects/thermal"),
   // Material (ticket 12)
 };
 

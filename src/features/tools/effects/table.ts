@@ -1258,7 +1258,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "thermal",
     name: "Thermal",
     category: "light",
-    unbuilt: true,
     description: "A heat camera's view: warm subjects run hot, the sky cold.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 24, max: 320, step: 1, value: 120 },

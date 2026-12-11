@@ -78,3 +78,18 @@ export function lightMarks(colours: Colours, invert: boolean): boolean {
   const light = colours.original ? lum(colours.paper) < 0.4 : lum(colours.ink) > lum(colours.paper);
   return light !== invert;
 }
+
+/**
+ * The picture's colour in a cell for a mark in Original colours (a dot, a character): a touch deeper on light paper
+ * so pale colours still read, brighter and a little more saturated on dark paper, where they glow; then rounded to 32
+ * steps a channel.
+ */
+export function markColour(r: number, g: number, b: number, darkPaper: boolean): [number, number, number] {
+  let c = [r, g, b];
+  if (!darkPaper) c = c.map((v) => v * 0.82);
+  else {
+    const m = (r + g + b) / 3;
+    c = c.map((v) => Math.min(255, (m + (v - m) * 1.35) * 1.12 + 10));
+  }
+  return c.map((v) => Math.min(255, Math.round(v / 8) * 8)) as [number, number, number];
+}

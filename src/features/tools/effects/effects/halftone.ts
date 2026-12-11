@@ -1,4 +1,4 @@
-import { lightMarks, lum } from "../engine/colour";
+import { lightMarks, lum, markColour } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
 import { coverage } from "../engine/grid";
@@ -8,20 +8,6 @@ import { DOT, type ScreenPlan } from "../engine/helpers/screens";
 // Halftone: a print screen of dots at an angle, each as large as the ink its place needs, round or square, in the
 // ink or in the picture's own colours. Ported from his `halftone`, `screen` and `DOT` (effects.js at dd71277). Its
 // plan (halftonePlan) is the SVG export's too: engine/helpers/screens.ts screenDots lists the dots it draws.
-
-/**
- * The picture's colour in a cell for a dot in Original colours: a touch deeper on light paper so pale colours still
- * read, brighter and a little more saturated on dark paper, where they glow; then rounded to 32 steps a channel.
- */
-export function dotColour(r: number, g: number, b: number, darkPaper: boolean): [number, number, number] {
-  let c = [r, g, b];
-  if (!darkPaper) c = c.map((v) => v * 0.82);
-  else {
-    const m = (r + g + b) / 3;
-    c = c.map((v) => Math.min(255, (m + (v - m) * 1.35) * 1.12 + 10));
-  }
-  return c.map((v) => Math.min(255, Math.round(v / 8) * 8)) as [number, number, number];
-}
 
 const HALFTONE = `
 uniform sampler2D u_cov;
@@ -98,7 +84,7 @@ export function halftonePlan(gpu: Gpu, input: Pick<EffectInput, "source" | "full
     const dark = lum(colours.paper) < 0.4;
     cellColours = new Uint8Array(cols * rows * 4);
     for (let k = 0; k < cols * rows; k++) {
-      cellColours.set(dotColour(grid[k * 4], grid[k * 4 + 1], grid[k * 4 + 2], dark), k * 4);
+      cellColours.set(markColour(grid[k * 4], grid[k * 4 + 1], grid[k * 4 + 2], dark), k * 4);
       cellColours[k * 4 + 3] = 255;
     }
   }

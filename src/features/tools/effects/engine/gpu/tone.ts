@@ -42,9 +42,12 @@ void main() {
   o_col = vec4(acc, 1.0);
 }`;
 
-/** Chroma: the picture split along the spectrum as a lens does, copies scaled about the middle: red smallest, blue widest. */
+/**
+ * Chroma: the picture split along the spectrum as a lens does, copies scaled about the middle: red smallest, blue widest.
+ * Our strength: at Chroma 1 red and blue sit 0.025 H apart at the frame's edge, the whole spectrum between.
+ */
 function lensSplit(gpu: Gpu, src: Surface, amount: number): Surface {
-  const span = amount * 0.07, edge = span * 0.5 * src.height, n = Math.max(8, Math.min(24, Math.ceil(edge / 2.2) + 1)); // a copy every ~2 px at the frame's edge
+  const span = amount * 0.05, edge = span * 0.5 * src.height, n = Math.max(8, Math.min(24, Math.ceil(edge / 2.2) + 1)); // a copy every ~2 px at the frame's edge
   const { t, tint } = lensTints(n);
   const out = gpu.target(src.width, src.height, "rgba8");
   gpu.draw(LENS, out, { u_src: src, u_n: n, u_scale: pad(t.map((v) => 1 + span * v), 24, 1), u_tint: pad(tint.flatMap((c) => c.map((v) => v / 255)), 72, 0) });

@@ -465,7 +465,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "crt",
     name: "CRT",
     category: "pixel",
-    unbuilt: true,
     description: "A tube screen: phosphor stripes, scanlines and curved glass.",
     kind: "mask",
     settings: [

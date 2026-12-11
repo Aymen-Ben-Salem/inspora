@@ -23,6 +23,10 @@ const CASES: Case[] = [
   { name: "thermal", id: "thermal" },
   { name: "thermal-white-coarse", id: "thermal", values: { map: "white", detail: 24, msx: 0 }, tone: { contrast: 1.4 } },
   { name: "thermal-inks-sensor-inverted", id: "thermal", values: { map: "inks", detail: 24, msx: 1, scan: 1, ink: "#2f9e6a", ink2: "#f4f1a0", paper: "#101830" }, tone: { invert: true, light: 0.1 } },
+  { name: "veil", id: "veil" },
+  { name: "veil-lights-black", id: "veil", values: { where: "light", dots: "black", reach: 0.7, size: 1, detail: 40 } },
+  { name: "veil-fade-image", id: "veil", values: { where: "fade", dots: "image", reach: 0.6, blur: 1, detail: 40 }, tone: { contrast: 1.3 } },
+  { name: "veil-all-inverted", id: "veil", values: { where: "all", size: 0.4, blur: 0 }, tone: { invert: true } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -93,6 +97,8 @@ describe("the Light and colour effects", () => {
       ["infrared", { mode: "xray" }],
       ["thermal", {}],
       ["thermal", { msx: 1, scan: 1, detail: 30 }],
+      ["veil", {}],
+      ["veil", { where: "light", dots: "image", reach: 1 }],
     ] as const)("%s (%j) draws much the same", async (id, values) => {
       const floats = await draw({ name: id, id, values }, false, 2), there = await draw({ name: id, id, values }, false, 2, page);
       expect(difference(there, floats).mean).toBeLessThan(1);
@@ -111,6 +117,9 @@ describe("the Light and colour effects", () => {
     ["thermal", {}, 4],
     ["thermal", { msx: 1, scan: 1, detail: 30 }, 4],
     ["thermal", { map: "white", msx: 0, detail: 320 }, 2],
+    ["veil", {}, 4],
+    ["veil", { where: "light", dots: "black", reach: 0.8, size: 1 }, 4],
+    ["veil", { where: "all", dots: "image", detail: 320 }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

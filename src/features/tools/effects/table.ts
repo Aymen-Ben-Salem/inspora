@@ -1340,7 +1340,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "veil",
     name: "Veil",
     category: "light",
-    unbuilt: true,
     description: "Soft and dreamy, with a fine dot screen fading in.",
     kind: "where",
     settings: [

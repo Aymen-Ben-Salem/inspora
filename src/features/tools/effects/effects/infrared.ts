@@ -58,7 +58,7 @@ vec3 xray(vec2 at) {
 }
 ${averagedMain("xray")}`;
 
-const MODES: Readonly<Record<string, number>> = { aero: 0, night: 1, xray: 2, solar: 3 };
+const MODES: Readonly<Record<string, number>> = { colour: 0, night: 1, xray: 2, solar: 3 };
 const NO_PAPER = rgbOf(OWN_PAPER);
 
 const infrared: Effect = {

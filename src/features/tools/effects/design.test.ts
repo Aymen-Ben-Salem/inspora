@@ -27,6 +27,7 @@ import {
   swapPreset,
   toggleSource,
 } from "./design";
+import { settleValues } from "./engine/values";
 import { readDesign } from "./stored";
 import { HOUSE_PRESETS, PRESET_NAMES, WORK_PRESETS, presetById, presetName } from "./presets";
 import { EFFECTS, effectById } from "./table";
@@ -129,6 +130,13 @@ describe("presets", () => {
       expect(effect, preset.post).toBeDefined();
       const keys = new Set(Object.keys(defaultValues(effect!)).concat(effect!.colours.palette ? ["pal"] : []));
       for (const key of Object.keys(preset.values)) expect(keys.has(key), `${preset.post}.${key}`).toBe(true);
+    }
+  });
+
+  it("hold only values their effect can take as they are", () => {
+    for (const preset of WORK_PRESETS) {
+      const effect = effectById(preset.effect)!, settled = settleValues(effect, preset.values);
+      for (const [key, value] of Object.entries(preset.values)) if (key !== "pal") expect(settled[key], `${preset.post}.${key}`).toBe(value);
     }
   });
 

@@ -43,7 +43,7 @@ ${averagedMain("thermal")}`;
 
 /** The fixed palettes, cold to hot. */
 const FIXED: Readonly<Record<string, readonly string[]>> = {
-  ironbow: ["#000004", "#1b0c5a", "#6a0f9a", "#c42d75", "#ee6a2c", "#fbb52a", "#fff6d8"],
+  iron: ["#000004", "#1b0c5a", "#6a0f9a", "#c42d75", "#ee6a2c", "#fbb52a", "#fff6d8"],
   white: ["#030303", "#ffffff"],
 };
 
@@ -109,11 +109,11 @@ const thermal: Effect = {
     // each sensor column's own offset, faint, and the scan, both only with Sensor
     const scan = num(values, "scan"), r = mulberry32(input.seed * 59 + 1);
     const offset = gpu.upload(cols, 1, "r32f", Float32Array.from({ length: cols }, () => (r() - 0.5) * 0.022 * scan));
-    const msx = num(values, "msx"), out = gpu.target(input.size.width, input.size.height);
+    const edges = num(values, "edges"), out = gpu.target(input.size.width, input.size.height);
     const uniforms = { u_heat: heat, u_offset: offset, u_lut: lut, u_full: [W, H], u_cell: cell, u_scan: smooth(2, 4, cell) * scan };
-    if (msx > 0) { // the edges: the picture's light (before Contrast and Light) less a small blur of it, at full size
+    if (edges > 0) { // the edges: the picture's light (before Contrast and Light) less a small blur of it, at full size
       const pic = sample(gpu, input.source, W, H), rr = Math.max(1, Math.round(H / 500)), rowsBlur = lightRows(gpu, pic, rr);
-      gpu.draw(THERMAL, out, { ...uniforms, u_pic: pic, u_rows: rowsBlur, u_r: rr, u_gain: msx * 420 * (tone.invert ? -1 : 1) });
+      gpu.draw(THERMAL, out, { ...uniforms, u_pic: pic, u_rows: rowsBlur, u_r: rr, u_gain: edges * 420 * (tone.invert ? -1 : 1) });
       gpu.release(pic, rowsBlur);
     } else gpu.draw(THERMAL, out, { ...uniforms, u_pic: heat, u_rows: heat, u_r: 1, u_gain: 0 });
     gpu.release(heat, lut, offset);

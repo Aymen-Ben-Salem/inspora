@@ -32,15 +32,14 @@ describe("rainOf", () => {
   });
 
   it("puts every glyph in the frame's reach with an index among the glyphs and an opacity up to 1", () => {
-    const r = rainOf(3, SETTINGS, 153, 800, 500, lit);
+    const r = rainOf(3, SETTINGS, 153, 800, 500, lit), wrong: number[][] = []; // one expect, not one a value: thousands are slow
     for (const layer of r.layers)
       for (let i = 0; i < layer.glyphs.length; i += 4) {
-        expect(layer.glyphs[i + 1]).toBeGreaterThanOrEqual(-layer.gpx * 1.1);
-        expect(layer.glyphs[i + 1]).toBeLessThanOrEqual(500 + layer.gpx * 1.1);
-        expect(layer.glyphs[i + 2]).toBeGreaterThanOrEqual(0);
-        expect(layer.glyphs[i + 2]).toBeLessThan(153);
-        expect(layer.glyphs[i + 3]).toBeLessThanOrEqual(1);
+        const [, y, index, alpha] = layer.glyphs.slice(i, i + 4);
+        if (y < -layer.gpx * 1.1 || y > 500 + layer.gpx * 1.1 || index < 0 || index >= 153 || alpha > 1) wrong.push([y, index, alpha]);
       }
+    expect(r.layers.some((layer) => layer.glyphs.length > 0)).toBe(true);
+    expect(wrong).toEqual([]);
   });
 
   it("drops the far columns at no Depth", () => {

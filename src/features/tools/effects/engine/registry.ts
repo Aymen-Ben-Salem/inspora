@@ -38,6 +38,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   tracker: () => import("../effects/tracker"),
   flipdot: () => import("../effects/flipdot"),
   rain: () => import("../effects/rain"),
+  ascii: () => import("../effects/ascii"),
   // Drawn (ticket 09)
   paint: () => import("../effects/paint"),
   // Glass and lens (ticket 10)

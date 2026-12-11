@@ -65,6 +65,11 @@ const CASES: Case[] = [
   { name: "rain", id: "rain", scale: 3 },
   { name: "rain-letters-flat-wide", id: "rain", values: { glyphs: "latin", size: 0.04, depth: 0, tail: 0.3, seed: 9 }, scale: 3 },
   { name: "rain-digits-amber-inverted", id: "rain", values: { glyphs: "digits", density: 1, picture: 0.9, ink: "#e0a23a", ink2: "#fff3d6", paper: "#120a02" }, tone: { invert: true }, scale: 3 },
+  { name: "ascii", id: "ascii", scale: 3 },
+  { name: "ascii-dense-original-dark", id: "ascii", values: { set: "dense", detail: 70, colour: "image", paper: "#101010", edges: 0.7 }, scale: 3 },
+  { name: "ascii-blocks", id: "ascii", values: { set: "blocks", detail: 40, edges: 0 }, scale: 3 },
+  { name: "ascii-braille-inverted", id: "ascii", values: { set: "braille", detail: 60, ink: "#e8e4da", paper: "#1b1c20" }, tone: { invert: true }, scale: 3 },
+  { name: "ascii-word", id: "ascii", values: { set: "word", word: "Ink!", detail: 36 }, scale: 3 },
 ];
 
 /** Effects that need float targets: on a device without them they refuse in words, as Paint does. */
@@ -147,6 +152,9 @@ describe("the Pixel and Glitch effects", () => {
     ["flipdot", { detail: 16, method: "ordered", flip: 0.6 }, 3],
     ["rain", {}, 3],
     ["rain", { glyphs: "latin", size: 0.04, depth: 0 }, 3],
+    ["ascii", {}, 3],
+    ["ascii", { set: "word", word: "Ink!", detail: 36 }, 3],
+    ["ascii", { set: "braille", detail: 60 }, 3],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

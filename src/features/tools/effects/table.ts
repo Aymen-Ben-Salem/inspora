@@ -350,7 +350,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "ascii",
     name: "ASCII",
     category: "pixel",
-    unbuilt: true,
     description: "Characters ranked by how much ink each one puts down.",
     kind: "set",
     settings: [
@@ -358,7 +357,7 @@ export const EFFECTS: readonly EffectEntry[] = [
       { type: "choice", key: "set", label: "Characters", options: [{ value: "classic", label: "Classic" }, { value: "dense", label: "Dense" }, { value: "blocks", label: "Blocks" }, { value: "word", label: "Your word" }, { value: "braille", label: "Braille" }], value: "classic" },
       { type: "number", key: "gamma", label: "Gamma", min: 0.6, max: 3, step: 0.01, value: 1.4 },
       { type: "number", key: "edges", label: "Edges", min: 0, max: 1, step: 0.01, value: 0.4, when: [{ key: "set", not: ["word"] }] },
-      { type: "word", key: "word", label: "Word", value: "INSPORA", maxLength: 24, when: [{ key: "set", is: ["word"] }] },
+      { type: "word", key: "word", label: "Word", value: "HELLO", maxLength: 24, when: [{ key: "set", is: ["word"] }] },
     ],
     colours: { roles: [{ key: "ink", label: "Ink", value: "#1e1e1d" }, { key: "paper", label: "Paper", value: "#f4f1ea" }], original: { key: "colour", custom: { value: "ink", label: "Custom" } } },
     colour: "custom",

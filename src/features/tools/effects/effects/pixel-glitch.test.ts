@@ -47,6 +47,9 @@ const CASES: Case[] = [
   { name: "photocopy", id: "photocopy", scale: 2 },
   { name: "photocopy-many-heavy", id: "photocopy", values: { gens: 5, toner: 0.9, streaks: 1, edges: 1, seed: 31 }, scale: 2 },
   { name: "photocopy-clean-blue-ink", id: "photocopy", values: { toner: 0, streaks: 0, edges: 0, ink: "#1b3a8c", paper: "#fbf7ea" }, tone: { light: 0, contrast: 1.3 }, scale: 2 },
+  { name: "dust", id: "dust", scale: 2 },
+  { name: "dust-point-up-fine", id: "dust", values: { aim: "point", dir: "up", at: 0.5, size: 0, spread: 1, edge: 0.9, seed: 3 }, scale: 2 },
+  { name: "dust-point-left-coarse-inverted", id: "dust", values: { aim: "point", dir: "left", at: 0.6, size: 1, spread: 0.3, edge: 0.2, paper: "#1d1b2a" }, tone: { invert: true }, scale: 2 },
 ];
 
 /** Effects that need float targets: on a device without them they refuse in words, as Paint does. */
@@ -117,6 +120,8 @@ describe("the Pixel and Glitch effects", () => {
     ["stretch", { mode: "slit", dir: "right", aim: "point", at: 0.5, warp: 0.7 }, 2],
     ["photocopy", {}, 2],
     ["photocopy", { gens: 4, toner: 0.9, edges: 1 }, 2],
+    ["dust", {}, 2],
+    ["dust", { aim: "point", dir: "up", at: 0.5, size: 0 }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

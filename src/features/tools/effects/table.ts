@@ -619,7 +619,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "dust",
     name: "Dust",
     category: "glitch",
-    unbuilt: true,
     description: "The picture blowing away as specks in the wind.",
     settings: [
       { type: "number", key: "at", label: "Position", min: 0, max: 1, step: 0.01, value: 0.7, when: [{ key: "aim", is: ["point"] }] },

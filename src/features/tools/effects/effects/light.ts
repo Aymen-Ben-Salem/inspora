@@ -214,12 +214,12 @@ const light: Effect = {
       let px = num(values, "cx") * w, py = num(values, "cy") * h;
       if (aimed) { // the brightest region with room round it, a little higher up (light falls from above), and off the subject: a face is not the sun
         const B2 = blur3(Bp, w, h, r2), B3 = blur3(B2, w, h, r3), Md = blur3(Ms, w, h, Math.max(1, Math.round(h * 0.035)));
-        let b = -1, b0 = -1, qx = px, qy = py;
+        let b = -1, b0 = -1, qx = px;
         for (let j = 0, k = 0; j < h; j++) {
           for (let i = 0; i < w; i++, k++) {
             const v0 = (B3[k] + B2[k] * 0.5 + Ls[k] * 1e-3) * (1.15 - (0.3 * j) / h), v = v0 * (1 - Math.min(0.95, Md[k] * 2.2));
             if (v > b) [b, px, py] = [v, i + 0.5, j + 0.5];
-            if (v0 > b0) [b0, qx, qy] = [v0, i + 0.5, j + 0.5];
+            if (v0 > b0) [b0, qx] = [v0, i + 0.5];
           }
         }
         if (b < 0.45 * b0) [px, py] = [qx, -h * 0.08]; // nothing bright beside the subject: the light comes from over the frame's top edge, above its brightest part

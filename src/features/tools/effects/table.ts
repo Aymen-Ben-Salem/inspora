@@ -1360,7 +1360,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "palette",
     name: "Palette",
     category: "light",
-    unbuilt: true,
     description: "The picture with its own colours laid out beside it.",
     kind: "layout",
     settings: [

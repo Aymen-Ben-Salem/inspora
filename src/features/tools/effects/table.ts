@@ -543,7 +543,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "jpeg",
     name: "JPEG",
     category: "glitch",
-    unbuilt: true,
     description: "Compression gone wrong: blocks, broken data and smeared motion.",
     kind: "mode",
     settings: [

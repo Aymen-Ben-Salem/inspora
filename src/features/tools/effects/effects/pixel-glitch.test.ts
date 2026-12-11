@@ -29,7 +29,14 @@ const CASES: Case[] = [
   { name: "crt-slot-flat", id: "crt", values: { detail: 30, mask: "slot", curve: 0, bloom: 1 }, scale: 3 },
   { name: "crt-mono-white-bezel", id: "crt", values: { detail: 50, colour: "ink", paper: "#f2f0ea", curve: 0.5 }, scale: 2 },
   { name: "crt-fine-plain-inverted", id: "crt", values: { detail: 120, mask: "plain" }, tone: { invert: true }, scale: 2 },
+  { name: "jpeg", id: "jpeg", scale: 2 },
+  { name: "jpeg-best-quality", id: "jpeg", values: { quality: 1 }, scale: 2 },
+  { name: "jpeg-corrupt", id: "jpeg", values: { mode: "corrupt", quality: 0.3, damage: 0.8, seed: 11 }, scale: 2 },
+  { name: "jpeg-mosh-inverted", id: "jpeg", values: { mode: "mosh", quality: 0.2, damage: 0.7 }, tone: { invert: true }, scale: 2 },
 ];
+
+/** Effects that need float targets: on a device without them they refuse in words, as Paint does. */
+const FLOATS_ONLY = ["jpeg"];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
 let harness: Harness;
@@ -86,6 +93,8 @@ describe("the Pixel and Glitch effects", () => {
     ["led", { detail: 16, shape: "square", colour: "ink" }, 4],
     ["crt", { detail: 40 }, 4],
     ["crt", { detail: 30, mask: "slot", curve: 0 }, 4],
+    ["jpeg", {}, 4],
+    ["jpeg", { mode: "mosh", damage: 0.7 }, 4],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);
@@ -107,9 +116,14 @@ describe("the Pixel and Glitch effects", () => {
       expect((await page.evaluate(() => window.H.facts())).floatTargets).toBe(floatTargets);
     });
 
-    it.each([...new Map(CASES.map((c) => [c.id, c])).values()].map((c) => [c.id, c.values ?? {}, c.scale ?? 1] as const))("%s (%j) draws much the same", async (id, values, scale) => {
+    const drawable = [...new Map(CASES.map((c) => [c.id, c])).values()].filter((c) => floatTargets !== "none" || !FLOATS_ONLY.includes(c.id));
+    it.each(drawable.map((c) => [c.id, c.values ?? {}, c.scale ?? 1] as const))("%s (%j) draws much the same", async (id, values, scale) => {
       const floats = await draw({ name: id, id, values }, false, scale), there = await draw({ name: id, id, values }, false, scale, page);
       expect(difference(there, floats).mean).toBeLessThan(1);
+    });
+
+    it.runIf(floatTargets === "none").each(FLOATS_ONLY)("%s says in words that it can't draw here", async (id) => {
+      await expect(page.evaluate((args) => window.H.effect(args), { id, width: W, height: H })).rejects.toThrow(/can’t draw/);
     });
   });
 });

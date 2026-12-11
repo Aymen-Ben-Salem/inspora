@@ -1297,7 +1297,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "wind",
     name: "Long exposure",
     category: "light",
-    unbuilt: true,
     description: "Light pulled into trails, as in a long exposure.",
     settings: [
       { type: "number", key: "amount", label: "Strength", min: 0, max: 1, step: 0.01, value: 0.6 },

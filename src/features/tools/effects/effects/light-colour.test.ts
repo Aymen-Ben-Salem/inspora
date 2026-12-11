@@ -34,6 +34,9 @@ const CASES: Case[] = [
   { name: "plate-ambrotype-warm-aged", id: "plate", values: { kind: "ambrotype", edge: 1, focus: 1, age: 1, warm: 1, seed: 23 } },
   { name: "plate-daguerreotype-cool", id: "plate", values: { kind: "daguerreotype", age: 0.8, warm: 0, focus: 0 }, tone: { contrast: 1.3, light: 0.1 } },
   { name: "plate-tintype-clean-inverted", id: "plate", values: { edge: 0, age: 0, focus: 0.2 }, tone: { invert: true } },
+  { name: "wind", id: "wind" },
+  { name: "wind-diagonal-strong", id: "wind", values: { angle: 35, amount: 1, length: 0.9, thresh: 0.1, streaks: 1, dim: 0.5, seed: 30 } },
+  { name: "wind-up-even-inverted", id: "wind", values: { angle: -90, streaks: 0, length: 0.3 }, tone: { invert: true, contrast: 1.2 } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -110,6 +113,8 @@ describe("the Light and colour effects", () => {
       ["palette", { layout: "chips" }],
       ["plate", {}],
       ["plate", { kind: "daguerreotype", age: 1 }],
+      ["wind", {}],
+      ["wind", { angle: 120, thresh: 0 }],
     ] as const)("%s (%j) draws much the same", async (id, values) => {
       const floats = await draw({ name: id, id, values }, false, 2), there = await draw({ name: id, id, values }, false, 2, page);
       expect(difference(there, floats).mean).toBeLessThan(1);
@@ -137,6 +142,9 @@ describe("the Light and colour effects", () => {
     ["plate", {}, 4],
     ["plate", { kind: "ambrotype", edge: 1, focus: 1, age: 1 }, 4],
     ["plate", { kind: "daguerreotype", age: 1 }, 2],
+    ["wind", {}, 4],
+    ["wind", { angle: 35, amount: 1, thresh: 0, streaks: 1 }, 4],
+    ["wind", { angle: 180 }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

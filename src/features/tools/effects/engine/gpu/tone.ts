@@ -64,10 +64,10 @@ export const GLOW_DISPERSION = 0.35;
 
 const GLOW_PRE = `
 uniform sampler2D u_src;
-uniform float u_top;
+uniform sampler2D u_mean;
 void main() {
-  // the frame's mean light, from its last mip level: 0 a dark frame, 1 a light one, blended between, so no cliff
-  float mean = dot(textureLod(u_src, vec2(0.5), u_top).rgb, LUMA);
+  // the frame's mean light: 0 a dark frame, 1 a light one, blended between, so no cliff
+  float mean = dot(texelFetch(u_mean, ivec2(0), 0).rgb, LUMA);
   float lt = smooth01(0.18, 0.26, mean);
   vec3 c = texelFetch(u_src, ivec2(gl_FragCoord.xy), 0).rgb;
   float y = dot(c, LUMA);
@@ -97,11 +97,14 @@ export function bloomHalo(gpu: Gpu, src: Surface, dispersion: number): Surface {
   const h = Math.max(8, Math.min(src.height, 240)), w = Math.max(8, Math.round((h * src.width) / src.height));
   gpu.mipmaps(src);
   const small = sample(gpu, { surface: src, rect: WHOLE, key: "" }, w, h);
-  gpu.mipmaps(small);
   const fmt = gpu.float === "rgba8" ? "rgba8" : "rgba16f";
+  // the frame's mean colour, averaged down through 16 x 16 cells to one pixel. Not the last mip level: on a size that
+  // isn't a power of two each level drops an odd last row or column, so at 429 x 240 the last level held only about the
+  // top left 256 x 128 pixels, and a frame lighter there than over all (night vision in its scope) got a light one's glow.
+  const cells = sample(gpu, { surface: small, rect: WHOLE, key: "" }, 16, 16), mean = sample(gpu, { surface: cells, rect: WHOLE, key: "" }, 1, 1);
   const pre = gpu.target(w, h, fmt);
-  gpu.draw(GLOW_PRE, pre, { u_src: small, u_top: Math.floor(Math.log2(Math.max(w, h))) });
-  gpu.release(small);
+  gpu.draw(GLOW_PRE, pre, { u_src: small, u_mean: mean });
+  gpu.release(small, cells, mean);
   const m = DISPERSION.widths(dispersion), radii = (k: number): [number, number, number, number] => [0, 1, 2, 2].map((c) => Math.max(1, Math.round(h * k * m[c]))) as [number, number, number, number];
   const b1 = blur3(gpu, pre, Math.max(1, Math.round(h * 0.01))), b2 = blur3(gpu, pre, radii(0.035)), b3 = blur3(gpu, pre, radii(0.1));
   const b4 = dispersion > 0 ? blur3(gpu, b3, radii(0.12)) : null; // the warm ring far out, which a bloom with no dispersion lacks

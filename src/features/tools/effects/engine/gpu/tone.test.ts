@@ -65,6 +65,16 @@ describe("the tone pass", () => {
     expect(far[1]).toBeLessThan(near[1]);
   });
 
+  // His Glow judges the frame dark or light by its mean light: a dark frame glows from every mark, a light one from its
+  // highlights only. The mean is of the whole frame, at sizes that aren't powers of two too. A mid grey square in the
+  // top left corner of a black frame makes a dark frame, but the last mip level at 120 x 80 holds about that corner
+  // alone, and read from there the frame counted as light and the grey got no glow.
+  it("judges the frame dark or light by all of it with Glow", async () => {
+    const corner = picture((x, y) => (x < 64 && y < 64 ? [100, 100, 100] : [0, 0, 0]));
+    const out = await tone(corner, { glow: 1 });
+    expect(at(out, 32, 32)[1]).toBeGreaterThan(160);
+  });
+
   it("splits colour toward the frame's edges with Chroma, blue widest, and keeps white white", async () => {
     expect(difference(await tone(WHITE, { chroma: 1 }), { width: W, height: H, data: WHITE }).mean).toBe(0);
     const out = await tone(SQUARE, { chroma: 1 });

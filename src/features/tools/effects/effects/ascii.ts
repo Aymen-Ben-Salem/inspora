@@ -2,9 +2,11 @@ import { lightMarks, lum, markColour, type Rgb } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
 import { averagedMain } from "../engine/helpers/averaged";
-import { blur, blur3, coverage, toned } from "../engine/grid";
+import { boxBlur, blur3 as blur3Surface } from "../engine/gpu/passes";
+import { bilinear, blur, blur3, clamp01, coverage, stretchedLight, toned } from "../engine/grid";
 import { monoFamily } from "../engine/helpers/fonts";
 import { readGrid } from "../engine/helpers/read";
+import { type Kept, keptFor } from "../engine/helpers/kept";
 import { fieldEAOf } from "../engine/helpers/tone-ea";
 
 // ASCII: the picture typed in characters, each cell taking the character whose ink is nearest the ink its place needs,
@@ -12,7 +14,9 @@ import { fieldEAOf } from "../engine/helpers/tone-ea";
 // is light. Ported from his `glyphGrid`, `edgeGlyphs` and `ramp` with their Nov 29 fix (effects.js at dd71277). He set
 // the characters in Inter; ours are DM Mono, the effects' own face, so the ranking by ink is measured on it. Blocks and
 // Braille are drawn here, not set in a font: DM Mono's Latin cut doesn't hold them, and a device's own font would draw a
-// different picture on every device. The layout (asciiLayout) is the SVG and TXT exports' too.
+// different picture on every device. His edges filter the fine grid's light at full size; ours work the filter out a
+// cell at a time on the GPU (fineLight), which tips under 2% of the line cells and keeps a drag of Detail moving. The
+// layout (asciiLayout) is the SVG and TXT exports' too.
 
 /** A cell's width over its height, close to a monospaced glyph's box. */
 export const GLYPH_W = 0.62;
@@ -123,16 +127,25 @@ export function pick(ramp: Ramp, v: number): string {
  */
 export function edgeChars(T: ArrayLike<number>, cols: number, rows: number, edges: number): (string | null)[] {
   const w = cols * 4, h = rows * 4, out: (string | null)[] = new Array(cols * rows).fill(null);
-  const bins = new Float32Array(cols * rows * 5), thr = (1.2 - 0.9 * edges) * 1.1; // more Edges: weaker edges count too
-  for (let y = 1; y < h - 1; y++)
+  const bins = new Float32Array(cols * rows * 5), thr = (1.2 - 0.9 * edges) * 1.1, thr2 = thr * thr; // more Edges: weaker edges count too
+  // the gradient's direction folded to 0..180° and binned 45° wide round 0, 45, 90 and 135 (| / - \), without an
+  // angle: tan 22.5° and tan 67.5° part the bins
+  const T1 = Math.tan(Math.PI / 8), T2 = Math.tan((3 * Math.PI) / 8);
+  for (let y = 1; y < h - 1; y++) {
+    const up = (y - 1) * w, mid = y * w, down = (y + 1) * w, cellRow = (y >> 2) * cols, high = (y & 3) - 1.5;
     for (let x = 1; x < w - 1; x++) {
-      const a = (dx: number, dy: number) => T[(y + dy) * w + x + dx];
-      const gx = a(1, -1) + 2 * a(1, 0) + a(1, 1) - a(-1, -1) - 2 * a(-1, 0) - a(-1, 1), gy = a(-1, 1) + 2 * a(0, 1) + a(1, 1) - a(-1, -1) - 2 * a(0, -1) - a(1, -1);
-      if (Math.hypot(gx, gy) < thr) continue;
-      const ang = ((Math.atan2(gy, gx) * 180) / Math.PI + 180 + 22.5) % 180, b = (ang / 45) | 0, c = ((y >> 2) * cols + (x >> 2)) * 5;
+      const nw = T[up + x - 1], n = T[up + x], ne = T[up + x + 1], west = T[mid + x - 1], east = T[mid + x + 1], sw = T[down + x - 1], s = T[down + x], se = T[down + x + 1];
+      let gx = ne + 2 * east + se - nw - 2 * west - sw, gy = sw + 2 * s + se - nw - 2 * n - ne;
+      if (gx * gx + gy * gy < thr2) continue;
+      if (gy < 0) {
+        gx = -gx;
+        gy = -gy;
+      }
+      const ax = gx < 0 ? -gx : gx, b = gy > T2 * ax ? 2 : gy > T1 * ax ? (gx > 0 ? 1 : 3) : 0, c = (cellRow + (x >> 2)) * 5;
       bins[c + b]++;
-      if (b === 2) bins[c + 4] += (y & 3) - 1.5; // a level edge's height in its cell
+      if (b === 2) bins[c + 4] += high; // a level edge's height in its cell
     }
+  }
   const need = Math.round(13 - 7.5 * edges); // 10 of 16 at the default Edges
   for (let k = 0; k < cols * rows; k++) {
     let b = 0;
@@ -140,6 +153,158 @@ export function edgeChars(T: ArrayLike<number>, cols: number, rows: number, edge
     if (bins[k * 5 + b] >= need) out[k] = b === 0 ? "|" : b === 1 ? "/" : b === 2 ? (bins[k * 5 + 4] / bins[k * 5 + 2] > 0.4 ? "_" : "-") : "\\";
   }
   return out;
+}
+
+const EDGE_CODES = [null, "|", "/", "-", "\\", "_"] as const;
+
+/** The guided filter's box radius on the cells: lightFieldEA's, a twentieth of the grid's shorter side. */
+const cellReach = (cols: number, rows: number) => Math.max(1, Math.round(Math.min(cols, rows) * 0.05));
+const EA_AMOUNT = 0.6, EA_EPS = 0.01;
+
+/**
+ * The fine grid's light (cols·4 × rows·4 RGBA bytes) given lightFieldEA's local contrast, its guided filter worked out
+ * on the cells and read between them for each sample (He and Sun, "Fast Guided Filter", 2015): the filter's
+ * coefficients are smooth, so the grid 4 × 4 coarser holds them, for a sixteenth of the samples and a quarter of the
+ * blur's reach. Before Contrast and Light.
+ */
+export function fineLight(fine: Uint8Array, cols: number, rows: number): Float32Array {
+  const w = cols * 4, h = rows * 4, L = stretchedLight(fine, w, h), n = cols * rows, mean = new Float32Array(n), meanSquare = new Float32Array(n);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const v = L[y * w + x], k = (y >> 2) * cols + (x >> 2);
+      mean[k] += v / 16;
+      meanSquare[k] += (v * v) / 16;
+    }
+  const r = cellReach(cols, rows), m = blur(mean, cols, rows, r), m2 = blur(meanSquare, cols, rows, r), A = new Float32Array(n), B = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    const v = Math.max(0, m2[k] - m[k] * m[k]), a = v / (v + EA_EPS);
+    A[k] = a;
+    B[k] = m[k] * (1 - a);
+  }
+  const mA = blur(A, cols, rows, r), mB = blur(B, cols, rows, r);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x, l = L[i], cx = (x + 0.5) / 4, cy = (y + 0.5) / 4;
+      L[i] = clamp01(l + EA_AMOUNT * (l - (bilinear(mA, cols, rows, cx, cy) * l + bilinear(mB, cols, rows, cx, cy))));
+    }
+  return L;
+}
+
+/** edgeChars for the fine grid (cols·4 × rows·4 RGBA bytes) on the CPU, toned by Contrast and Light. */
+export function edgeCharsOnCpu(fine: Uint8Array, cols: number, rows: number, tone: Pick<EffectInput["tone"], "contrast" | "light">, edges: number): (string | null)[] {
+  return edgeChars(blur3(toned(fineLight(fine, cols, rows), tone.contrast, tone.light), cols * 4, rows * 4, 1), cols, rows, edges);
+}
+
+// The fine edges on the GPU, as edgeCharsOnCpu finds them: the light's and its square's means a cell, blurred, the
+// guided filter's two coefficients a cell, blurred, the tone a sample with them read between cells, three boxes of
+// radius 1, then a cell's 16 Sobel samples binned and its character's code (EDGE_CODES) written, so only cols × rows
+// come back.
+const MOMENTS = `
+uniform sampler2D u_light; // the fine grid's
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy) * 4;
+  vec2 m = vec2(0.0);
+  for (int y = 0; y < 4; y++)
+    for (int x = 0; x < 4; x++) {
+      float l = texelFetch(u_light, c + ivec2(x, y), 0).r;
+      m += vec2(l, l * l) / 16.0;
+    }
+  o_col = vec4(m, 0.0, 1.0);
+}`;
+
+const COEFFS = `
+uniform sampler2D u_means; // the light's mean and its square's
+uniform float u_eps;
+void main() {
+  vec2 m = texelFetch(u_means, ivec2(gl_FragCoord.xy), 0).rg;
+  float v = max(0.0, m.y - m.x * m.x), a = v / (v + u_eps);
+  o_col = vec4(a, m.x * (1.0 - a), 0.0, 1.0);
+}`;
+
+const TONE = `
+uniform sampler2D u_light;
+uniform sampler2D u_coeffs; // the coefficients' means, a cell
+uniform float u_amount;
+uniform vec2 u_tone;        // Contrast, Light
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy), s = textureSize(u_coeffs, 0);
+  float l = texelFetch(u_light, p, 0).r;
+  // read between the cells as grid.ts bilinear reads
+  vec2 at = clamp((vec2(p) + 0.5) / 4.0 - 0.5, vec2(0.0), vec2(s - 1));
+  ivec2 a = ivec2(at), b = min(a + 1, s - 1);
+  vec2 f = at - vec2(a);
+  vec2 c00 = texelFetch(u_coeffs, a, 0).rg, c10 = texelFetch(u_coeffs, ivec2(b.x, a.y), 0).rg, c01 = texelFetch(u_coeffs, ivec2(a.x, b.y), 0).rg, c11 = texelFetch(u_coeffs, b, 0).rg;
+  vec2 c = c00 + (c10 - c00) * f.x + (c01 - c00) * f.y + (c00 - c10 - c01 + c11) * f.x * f.y;
+  float v = clamp(l + u_amount * (l - (c.x * l + c.y)), 0.0, 1.0);
+  v = clamp((v - 0.5) * u_tone.x + 0.5 + u_tone.y, 0.0, 1.0);
+  o_col = vec4(v, 0.0, 0.0, 1.0);
+}`;
+
+const BINS = `
+uniform sampler2D u_tone;  // the toned light, blurred, 4 × 4 samples a cell
+uniform float u_thr2;      // the squared gradient an edge needs
+uniform float u_need;      // the samples a direction needs
+float at(ivec2 q) { return texelFetch(u_tone, q, 0).r; }
+void main() {
+  ivec2 cell = ivec2(gl_FragCoord.xy), s = textureSize(u_tone, 0);
+  float T1 = 0.41421356237309503, T2 = 2.414213562373095;
+  vec4 bins = vec4(0.0);
+  float high = 0.0;
+  for (int dy = 0; dy < 4; dy++)
+    for (int dx = 0; dx < 4; dx++) {
+      ivec2 p = cell * 4 + ivec2(dx, dy);
+      if (p.x < 1 || p.y < 1 || p.x >= s.x - 1 || p.y >= s.y - 1) continue;
+      float nw = at(p + ivec2(-1, -1)), n = at(p + ivec2(0, -1)), ne = at(p + ivec2(1, -1)), w = at(p + ivec2(-1, 0)),
+            e = at(p + ivec2(1, 0)), sw = at(p + ivec2(-1, 1)), so = at(p + ivec2(0, 1)), se = at(p + ivec2(1, 1));
+      float gx = ne + 2.0 * e + se - nw - 2.0 * w - sw, gy = sw + 2.0 * so + se - nw - 2.0 * n - ne;
+      if (gx * gx + gy * gy < u_thr2) continue;
+      if (gy < 0.0) { gx = -gx; gy = -gy; }
+      float ax = abs(gx);
+      if (gy > T2 * ax) { bins.z += 1.0; high += float(dy) - 1.5; }
+      else if (gy > T1 * ax) { if (gx > 0.0) bins.y += 1.0; else bins.w += 1.0; }
+      else bins.x += 1.0;
+    }
+  int b = 0;
+  float most = bins.x;
+  if (bins.y > most) { b = 1; most = bins.y; }
+  if (bins.z > most) { b = 2; most = bins.z; }
+  if (bins.w > most) { b = 3; most = bins.w; }
+  float code = most < u_need ? 0.0 : b == 0 ? 1.0 : b == 1 ? 2.0 : b == 2 ? (high / bins.z > 0.4 ? 5.0 : 3.0) : 4.0;
+  o_col = vec4(code / 255.0, 0.0, 0.0, 1.0);
+}`;
+
+/**
+ * edgeCharsOnCpu on the GPU: the same characters bar float rounding, and only a byte a cell read back. Null on a
+ * device without 32-bit float targets, where the filter's variance would round away.
+ */
+export function edgeCharsOnGpu(gpu: Gpu, fine: Uint8Array, cols: number, rows: number, tone: Pick<EffectInput["tone"], "contrast" | "light">, edges: number): (string | null)[] | null {
+  if (gpu.float !== "rgba32f") return null;
+  const w = cols * 4, h = rows * 4, r = cellReach(cols, rows), f = gpu.float;
+  const L = gpu.upload(w, h, "r32f", stretchedLight(fine, w, h)), moments = gpu.target(cols, rows, f);
+  gpu.draw(MOMENTS, moments, { u_light: L });
+  const means = boxBlur(gpu, moments, r, 1), coeffs = gpu.target(cols, rows, f);
+  gpu.draw(COEFFS, coeffs, { u_means: means, u_eps: EA_EPS });
+  const coeffMeans = boxBlur(gpu, coeffs, r, 1), light = gpu.target(w, h, gpu.floatOne);
+  gpu.draw(TONE, light, { u_light: L, u_coeffs: coeffMeans, u_amount: EA_AMOUNT, u_tone: [tone.contrast, tone.light] });
+  const blurred = blur3Surface(gpu, light, 1), codes = gpu.target(cols, rows);
+  const thr = (1.2 - 0.9 * edges) * 1.1;
+  gpu.draw(BINS, codes, { u_tone: blurred, u_thr2: thr * thr, u_need: Math.round(13 - 7.5 * edges) });
+  const bytes = gpu.read(codes) as Uint8Array;
+  gpu.release(L, moments, means, coeffs, coeffMeans, light, blurred, codes);
+  return Array.from({ length: cols * rows }, (_, k) => EDGE_CODES[bytes[k * 4]] ?? null);
+}
+
+const keptEdges: Kept<(string | null)[]> = new WeakMap();
+
+/** ASCII's edge characters for a cols × rows layout, kept per fine grid, tone and Edges: a drag of Gamma or a colour reuses them. */
+function fineEdges(gpu: Gpu, input: Pick<EffectInput, "source" | "tone">, cols: number, rows: number, edges: number): (string | null)[] {
+  const w = cols * 4, h = rows * 4, fine = readGrid(gpu, input.source, w, h), { contrast, light } = input.tone;
+  return keptFor(
+    keptEdges,
+    fine,
+    `${contrast}|${light}|${edges}`,
+    () => edgeCharsOnGpu(gpu, fine, cols, rows, input.tone, edges) ?? edgeCharsOnCpu(fine, cols, rows, input.tone, edges),
+  );
 }
 
 /** A typed character: its centre in the full render, the character, its colour and opacity. */
@@ -169,11 +334,7 @@ export async function asciiLayout(gpu: Gpu, input: Pick<EffectInput, "source" | 
   }
   const set = choice(values, "set"), word = set === "word" ? cleanWord(String(values.word ?? "")) : null, gamma = num(values, "gamma"), edges = num(values, "edges");
   const ramp = word ? null : rampOf(SETS[set] ? set : "classic", await monoFamily());
-  let E: (string | null)[] | null = null;
-  if (!word && edges > 0) {
-    const w = cols * 4, h = rows * 4, fine = readGrid(gpu, input.source, w, h);
-    E = edgeChars(blur3(toned(fieldEAOf(fine, w, h), tone.contrast, tone.light), w, h, 1), cols, rows, edges);
-  }
+  const E = !word && edges > 0 ? fineEdges(gpu, input, cols, rows, edges) : null;
   const dark = lum(colours.paper) < 0.4, marks: AsciiMark[] = [];
   for (let j = 0, k = 0; j < rows; j++)
     for (let i = 0; i < cols; i++, k++) {
@@ -251,7 +412,7 @@ vec3 typed(vec2 at) {
 ${averagedMain("typed")}`;
 
 const asciiEffect: Effect = {
-  shaders: [TYPED],
+  shaders: [TYPED, MOMENTS, COEFFS, TONE, BINS],
   async render(gpu, input) {
     const { width: W, height: H } = input.full, layout = await asciiLayout(gpu, input), { cols, rows } = layout;
     const chars = [...new Set(layout.marks.map((m) => m.ch))], index = new Map(chars.map((c, i) => [c, i]));

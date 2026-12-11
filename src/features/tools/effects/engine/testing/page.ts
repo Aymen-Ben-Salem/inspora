@@ -1,4 +1,5 @@
 import { CENTRED, DEFAULT_MASK, newLayer } from "../../design";
+import { edgeCharsOnCpu, edgeCharsOnGpu } from "../../effects/ascii";
 import { effectById, type Tone } from "../../table";
 import { createEngine, deviceHints, type Engine } from "../client";
 import { paletteOf } from "../colour";
@@ -10,6 +11,7 @@ import { sample } from "../gpu/passes";
 import type { RenderResult } from "../protocol";
 import { post } from "../gpu/tone";
 import { drawRibbons, lines } from "../helpers/lines";
+import { readGrid } from "../helpers/read";
 import { loadEffect } from "../registry";
 import { createRuntime } from "../runtime";
 import { draftSize } from "../schedule";
@@ -167,6 +169,13 @@ const H = {
     const bytes = gpu.read(out) as Uint8Array;
     gpu.release(out);
     return toBase64(bytes);
+  },
+
+  /** ASCII's edge characters for a cols × rows layout of the card, found on the GPU and on the CPU. */
+  async asciiEdges(cols: number, rows: number, edges: number, tone: { contrast: number; light: number }) {
+    const { gpu, card } = await gpuWithCard();
+    const fine = readGrid(gpu, { surface: card, rect: { x: 0, y: 0, w: 1, h: 1 }, key: "card-ascii" }, cols * 4, rows * 4);
+    return { gpu: edgeCharsOnGpu(gpu, fine, cols, rows, tone, edges), cpu: edgeCharsOnCpu(fine, cols, rows, tone, edges) };
   },
 
   /** Starts the real engine (once) and says what it can do here. */

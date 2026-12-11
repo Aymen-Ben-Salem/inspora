@@ -195,3 +195,17 @@ describe("Dither's kinds from ticket 08", () => {
     expect(method?.type === "choice" && method.brings?.blue).toBeUndefined();
   });
 });
+
+describe("ASCII's edges on the GPU", () => {
+  it.each([
+    [40, 12, 0.7, { contrast: 1, light: 0 }],
+    [96, 30, 0.9, { contrast: 1.4, light: -0.1 }],
+    [160, 50, 0.4, { contrast: 0.8, light: 0.1 }],
+  ])("finds the CPU's characters (%i × %i, Edges %f)", async (cols, rows, edges, tone) => {
+    const { gpu, cpu } = await harness.page.evaluate((a) => window.H.asciiEdges(...a), [cols, rows, edges, tone] as const);
+    expect(gpu).not.toBeNull();
+    const lined = cpu.flatMap((c, k) => (c || gpu![k] ? [c === gpu![k]] : [])); // the cells either typed a line in
+    expect(lined.length).toBeGreaterThan(20);
+    expect(lined.filter(Boolean).length / lined.length).toBeGreaterThan(0.98); // a float rounding may tip a cell
+  });
+});

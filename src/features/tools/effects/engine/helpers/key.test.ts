@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { keyOf, shrunk } from "./photogram";
+import { keyOf, shrunk } from "./key";
 
-// Photogram's key grid: shrunk with a Mitchell cubic as his canvas shrinks it, and keyed off its ground. A fine texture
+// The subject key's grid: shrunk with a Mitchell cubic as his canvas shrinks it, and keyed off its ground. A fine texture
 // that a box average leaves in a plain sky is softened away, so the key still trusts the sky as ground.
 
 /** An RGBA grid from a function of the cell. */

@@ -23,6 +23,9 @@ const nextConfig: NextConfig = {
   // Next 16.5 asks for an explicit choice. false keeps the prefetching we had on 16.2 (unset means the same);
   // turning Partial Prefetching on is a behaviour change of its own, not part of a version upgrade.
   partialPrefetching: false,
+  // Since Next 16.5 `next dev` writes its own instruction blocks into AGENTS.md on every start. AGENTS.md is
+  // ours to write, so both writers are off: this one (the bundled-docs note) and experimental.agentUpgrade below.
+  agentRules: false,
   // Sharp 0.35 loads native addons and libvips from separate optional packages.
   // Keep both in server bundles even when the tracer misses their runtime paths.
   outputFileTracingIncludes: {
@@ -41,6 +44,9 @@ const nextConfig: NextConfig = {
     // Reuse completed pages on repeat link navigation within this browser tab.
     // Saves/profile edits already call router.refresh() to invalidate this cache.
     staleTimes: { dynamic: 300 },
+    // No upgrade prompts in `next dev` and `next build`, and no upgrade block in AGENTS.md: an agent or a stray
+    // key press could otherwise start `next upgrade` mid-task. Packages change on Preview, on purpose, with checks.
+    agentUpgrade: false,
   },
   async headers() {
     return [

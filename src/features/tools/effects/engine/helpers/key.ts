@@ -161,25 +161,34 @@ const mitchell = (x: number) => { // the Mitchell–Netravali cubic, B = C = 1/3
   return x < 1 ? (7 * x ** 3 - 12 * x * x + 16 / 3) / 6 : x < 2 ? ((-7 / 3) * x ** 3 + 12 * x * x - 20 * x + 32 / 3) / 6 : 0;
 };
 
-/** One direction of a Mitchell shrink: `lines` lines of `n` RGBA cells, `along` apart, to `m` cells each. */
+/**
+ * One direction of a Mitchell shrink: `lines` lines of `n` RGBA cells, `along` apart, to `m` cells each. The taps are
+ * worked out once for every output cell, and the lines walked in the order they lie in memory.
+ */
 function shrinkLines(src: ArrayLike<number>, n: number, m: number, lines: number, along: number, across: number, outAlong: number, outAcross: number, out: Float32Array) {
-  const f = n / m;
+  const f = n / m, most = Math.floor(4 * f) + 2, at = new Int32Array(m * most), wt = new Float64Array(m * most), cnt = new Int32Array(m), sum = new Float64Array(m);
   for (let o = 0; o < m; o++) {
-    const c = (o + 0.5) * f - 0.5, lo = Math.ceil(c - 2 * f), hi = Math.floor(c + 2 * f), taps: [number, number][] = [];
-    let w = 0;
-    for (let i = lo; i <= hi; i++) {
+    const c = (o + 0.5) * f - 0.5, lo = Math.ceil(c - 2 * f), hi = Math.floor(c + 2 * f);
+    let w = 0, t = o * most;
+    for (let i = lo; i <= hi; i++, t++) {
       const k = mitchell((i - c) / f);
-      taps.push([Math.min(n - 1, Math.max(0, i)), k]);
+      at[t] = Math.min(n - 1, Math.max(0, i)) * along * 4;
+      wt[t] = k;
       w += k;
     }
-    for (let l = 0; l < lines; l++) {
-      for (let ch = 0; ch < 4; ch++) {
-        let acc = 0;
-        for (const [i, k] of taps) acc += k * src[(l * across + i * along) * 4 + ch];
-        out[(l * outAcross + o * outAlong) * 4 + ch] = acc / w;
-      }
-    }
+    cnt[o] = t - o * most;
+    sum[o] = w;
   }
+  const cell = (l: number, o: number) => {
+    const base = l * across * 4, to = (l * outAcross + o * outAlong) * 4, t0 = o * most, t1 = t0 + cnt[o], w = sum[o];
+    for (let ch = 0; ch < 4; ch++) {
+      let acc = 0;
+      for (let t = t0; t < t1; t++) acc += wt[t] * src[base + at[t] + ch];
+      out[to + ch] = acc / w;
+    }
+  };
+  if (along === 1) for (let l = 0; l < lines; l++) for (let o = 0; o < m; o++) cell(l, o); // along the rows: a row at a time
+  else for (let o = 0; o < m; o++) for (let l = 0; l < lines; l++) cell(l, o); // down the columns: neighbouring columns together
 }
 
 /**
@@ -191,7 +200,9 @@ export function shrunk(g: Uint8Array, sc: number, sr: number, cols: number, rows
   const h = new Float32Array(cols * sr * 4), v = new Float32Array(cols * rows * 4);
   shrinkLines(g, sc, cols, sr, 1, sc, 1, cols, h);
   shrinkLines(h, sr, rows, cols, cols, 1, cols, 1, v);
-  return Uint8Array.from(v, (x) => Math.round(Math.min(255, Math.max(0, x))));
+  const out = new Uint8Array(v.length);
+  for (let i = 0; i < v.length; i++) out[i] = Math.round(Math.min(255, Math.max(0, v[i])));
+  return out;
 }
 
 const keys: Kept<Key> = new WeakMap();

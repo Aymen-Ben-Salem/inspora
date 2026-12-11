@@ -501,7 +501,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     kind: "look",
     settings: [
       { type: "number", key: "boxes", label: "Boxes", min: 1, max: 12, step: 1, value: 5 },
-      { type: "number", key: "sens", label: "Sensitivity", min: 0, max: 1, step: 0.01, value: 0.5, tip: "Higher boxes smaller, fainter things too." },
+      { type: "number", key: "sens", label: "Sensitivity", min: 0, max: 1, step: 0.01, value: 0.5, tip: "Higher also boxes smaller, fainter things." },
       { type: "choice", key: "look", label: "Look", options: [{ value: "cctv", label: "CCTV" }, { value: "ai", label: "AI vision" }, { value: "minimal", label: "Minimal" }], value: "ai" },
       { type: "choice", key: "colour", label: "Colour", options: [{ value: "green", label: "Green" }, { value: "white", label: "White" }, { value: "orange", label: "Orange" }], value: "white" },
     ],

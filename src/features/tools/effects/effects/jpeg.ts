@@ -168,10 +168,13 @@ void main() {
   if (u_moshed) {
     vec4 m = texelFetch(u_mosh, ivec2(g.y >> 3, 0), 0);
     int start = int(m.y), end_ = min(s.x, start + int(m.w));
+    // each pass follows the smear one step back, by select and without a break: D3D11 has miscompiled a value set
+    // after a conditional break in a loop and read after it
+    bool live = m.x >= 0.5;
     for (int step = 0; step < 32; step++) {
-      if (m.x < 0.5 || g.x < start + 8 || g.x >= end_) break;
       int t = g.x - start;
-      g.x = clamp(start + t % 8 + int(floor(m.z * float(t) / 64.0 + 0.5)), 0, s.x - 1);
+      live = live && t >= 8 && g.x < end_;
+      g.x = live ? clamp(start + t % 8 + int(floor(m.z * float(t) / 64.0 + 0.5)), 0, s.x - 1) : g.x;
     }
   }
   o_col = vec4(texelFetch(u_grid, g, 0).rgb, 1.0);

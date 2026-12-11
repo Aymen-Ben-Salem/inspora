@@ -37,11 +37,22 @@ export const smooth = (a: number, b: number, v: number) => {
 /** A box blur of radius r, across then down, edges clamped: running sums, so its cost doesn't grow with r. */
 export function blur(g: ArrayLike<number>, cols: number, rows: number, r: number): Float32Array {
   const t = new Float32Array(g.length), o = new Float32Array(g.length), inv = 1 / (2 * r + 1), C1 = cols - 1, R1 = rows - 1;
+  // the cells whose window lies inside the row need no clamping: x in [lo, hi)
+  const lo = Math.min(cols, r), hi = Math.max(lo, cols - r - 1);
   for (let y = 0; y < rows; y++) {
     const row = y * cols;
-    let acc = 0;
-    for (let x = -r; x <= r; x++) acc += g[row + (x < 0 ? 0 : x > C1 ? C1 : x)];
-    for (let x = 0; x < cols; x++) {
+    let acc = 0, x = 0;
+    for (let i = -r; i <= r; i++) acc += g[row + (i < 0 ? 0 : i > C1 ? C1 : i)];
+    for (; x < lo; x++) {
+      t[row + x] = acc * inv;
+      const a = x + r + 1, b = x - r;
+      acc += g[row + (a > C1 ? C1 : a)] - g[row + (b < 0 ? 0 : b)];
+    }
+    for (let k = row + x, e = row + hi; k < e; k++) {
+      t[k] = acc * inv;
+      acc += g[k + r + 1] - g[k - r];
+    }
+    for (x = hi; x < cols; x++) {
       t[row + x] = acc * inv;
       const a = x + r + 1, b = x - r;
       acc += g[row + (a > C1 ? C1 : a)] - g[row + (b < 0 ? 0 : b)];
@@ -71,6 +82,26 @@ export function bilinear(grid: ArrayLike<number>, cols: number, rows: number, x:
   y = Math.max(0, Math.min(rows - 1, y - 0.5));
   const x0 = x | 0, y0 = y | 0, x1 = Math.min(cols - 1, x0 + 1), y1 = Math.min(rows - 1, y0 + 1), fx = x - x0, fy = y - y0;
   const a = grid[y0 * cols + x0], b = grid[y0 * cols + x1], c = grid[y1 * cols + x0], d = grid[y1 * cols + x1];
+  return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+
+/** Where `bilinear` reads a grid `cols` cells across at x = at(i), for each i < n: the cells either side and the second's weight. */
+export type Taps = { readonly a: Int32Array; readonly b: Int32Array; readonly f: Float64Array };
+export function taps(cols: number, n: number, at: (i: number) => number): Taps {
+  const a = new Int32Array(n), b = new Int32Array(n), f = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = Math.max(0, Math.min(cols - 1, at(i) - 0.5)), x0 = x | 0;
+    a[i] = x0;
+    b[i] = Math.min(cols - 1, x0 + 1);
+    f[i] = x - x0;
+  }
+  return { a, b, f };
+}
+
+/** `bilinear` at the i-th of the column taps X and the j-th of the row taps Y: the same value, for loops over every cell. */
+export function bilinearAt(grid: ArrayLike<number>, cols: number, X: Taps, i: number, Y: Taps, j: number): number {
+  const x0 = X.a[i], x1 = X.b[i], fx = X.f[i], r0 = Y.a[j] * cols, r1 = Y.b[j] * cols, fy = Y.f[j];
+  const a = grid[r0 + x0], b = grid[r0 + x1], c = grid[r1 + x0], d = grid[r1 + x1];
   return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
 }
 

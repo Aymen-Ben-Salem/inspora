@@ -76,11 +76,16 @@ export function ImagePanel({ api, media, own, adding, onPickFile, onUse, onRemov
   );
 }
 
+/** The pictures drawn with the tab, and how many more each frame after it, so opening it holds nothing up. */
+const FIRST = 36;
+const MORE = 120;
+
 type ListProps = { media: string; current: string | null; onUse: (ref: { kind: "library"; id: string }) => void; onPreviewEnd: () => void };
 
 /**
- * The 513 Inspora pictures in the Image tab: drawn again only when the picture in use changes, not with every change
- * to the design (a drag on the stage while the tab is open). The functions given are read when used.
+ * The 513 Inspora pictures in the Image tab: the first rows with the tab (and down to the picture in use), the rest a
+ * frame at a time; drawn again only when the picture in use changes, not with every change to the design (a drag on
+ * the stage while the tab is open). The functions given are read when used.
  */
 const LibraryList = memo(function LibraryList({ media, current, ...actions }: ListProps) {
   const latest = useRef(actions);
@@ -88,9 +93,16 @@ const LibraryList = memo(function LibraryList({ media, current, ...actions }: Li
     latest.current = actions;
   });
   const [previewEnd] = useState(() => () => latest.current.onPreviewEnd());
+  const [drawn, setDrawn] = useState(FIRST);
+  useEffect(() => {
+    if (drawn >= LIBRARY.length) return;
+    const frame = requestAnimationFrame(() => startTransition(() => setDrawn((n) => n + MORE)));
+    return () => cancelAnimationFrame(frame);
+  }, [drawn]);
+  const upTo = Math.max(drawn, current ? LIBRARY.findIndex((image) => image.id === current) + 1 : 0);
   return (
     <OptionGroup label="Inspora pictures" columns="small" onPreviewEnd={previewEnd}>
-      {LIBRARY.map((image, i) => (
+      {LIBRARY.slice(0, upTo).map((image, i) => (
         <Option key={image.id} label={image.title} selected={current === image.id} focusable={current ? current === image.id : i === 0} onSelect={() => latest.current.onUse({ kind: "library", id: image.id })}>
           {/* CORS, as the effect tiles load these same pictures to draw on: one download serves both */}
           {/* eslint-disable-next-line @next/next/no-img-element */}

@@ -16,8 +16,8 @@ describe("edt", () => {
 
 describe("comps", () => {
   it("finds the 4-connected parts and their sizes", () => {
-    const cols = 5, cells = [1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0];
-    const { id, size } = comps((k) => cells[k] === 1, cols, 3);
+    const cols = 5, cells = Uint8Array.from([1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0]);
+    const { id, size } = comps(cells, 1, cols, 3);
     expect(size).toEqual([2, 3, 1]);
     expect(id[0]).toBe(id[1]);
     expect(id[4]).toBe(id[8]);

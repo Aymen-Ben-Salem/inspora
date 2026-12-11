@@ -1,8 +1,8 @@
 import { rgbOf } from "../engine/colour";
-import { choice, type Effect, type EffectInput, num } from "../engine/effect";
-import type { Gpu, Surface } from "../engine/gpu/gpu";
+import { choice, type Effect, num } from "../engine/effect";
+import type { Surface } from "../engine/gpu/gpu";
 import { boxBlur } from "../engine/gpu/passes";
-import { bilinear, blur, blur3, clamp01, smooth, steadyTone } from "../engine/grid";
+import { bilinear, blur, blur3, clamp01, kthSmallest, smooth, steadyTone } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
 import { type Kept, keptFor } from "../engine/helpers/kept";
@@ -37,100 +37,210 @@ function ramp(stops: readonly string[], n: number): Float32Array {
   return out;
 }
 
+const INF = 1e12;
+
+/** One line of Felzenszwalb and Huttenlocher's lower envelope: d[q] = min over p of (q − p)² + f[p], for q < len. */
+function envelope(f: Float64Array, d: Float64Array, v: Int32Array, z: Float64Array, len: number) {
+  let k = 0;
+  v[0] = 0;
+  z[0] = -INF;
+  z[1] = INF;
+  for (let q = 1; q < len; q++) {
+    let s: number;
+    for (;;) {
+      const p = v[k];
+      s = (f[q] + q * q - (f[p] + p * p)) / (2 * q - 2 * p);
+      if (s <= z[k] && k > 0) k--;
+      else break;
+    }
+    if (s <= z[k]) {
+      v[0] = q;
+      z[0] = -INF;
+      z[1] = INF;
+      k = 0;
+      continue;
+    }
+    k++;
+    v[k] = q;
+    z[k] = s;
+    z[k + 1] = INF;
+  }
+  k = 0;
+  for (let q = 0; q < len; q++) {
+    while (z[k + 1] < q) k++;
+    const p = v[k];
+    d[q] = (q - p) * (q - p) + f[p];
+  }
+}
+
+/**
+ * The squared distance down each column from every cell to the nearest cell where M is `to` (INF when its column has
+ * none): two scans, which is exactly what the envelope gives a column of 0s and INFs. Also each row's count of such cells.
+ */
+function columnsTo(M: Uint8Array, to: number, cols: number, rows: number): { G: Float64Array; count: Int32Array } {
+  const n = cols * rows, G = new Float64Array(n), last = new Int32Array(cols).fill(-1), count = new Int32Array(rows), far = 1 << 30;
+  const dist = new Int32Array(n);
+  for (let j = 0, k = 0; j < rows; j++) {
+    let c = 0;
+    for (let i = 0; i < cols; i++, k++) {
+      if (M[k] === to) {
+        last[i] = j;
+        c++;
+      }
+      dist[k] = last[i] < 0 ? far : j - last[i];
+    }
+    count[j] = c;
+  }
+  last.fill(-1);
+  for (let j = rows - 1, k = n - 1; j >= 0; j--) {
+    for (let i = cols - 1; i >= 0; i--, k--) {
+      if (M[k] === to) last[i] = j;
+      const e = last[i] < 0 ? far : last[i] - j, g = e < dist[k] ? e : dist[k];
+      G[k] = g === far ? INF : g * g;
+    }
+  }
+  return { G, count };
+}
+
 /** Exact Euclidean distance, in cells, from each cell with m > 0.5 to the nearest cell without (Felzenszwalb and Huttenlocher). */
 export function edt(m: ArrayLike<number>, cols: number, rows: number): Float32Array {
-  const INF = 1e12, len = Math.max(cols, rows) + 2, f = new Float64Array(len), d = new Float64Array(len), v = new Int32Array(len), z = new Float64Array(len + 1), G = new Float64Array(cols * rows);
-  const pass = (n: number) => {
-    let k = 0;
-    v[0] = 0;
-    z[0] = -INF;
-    z[1] = INF;
-    for (let q = 1; q < n; q++) {
-      let s: number;
-      for (;;) {
-        const p = v[k];
-        s = (f[q] + q * q - (f[p] + p * p)) / (2 * q - 2 * p);
-        if (s <= z[k] && k > 0) k--;
-        else break;
-      }
-      if (s <= z[k]) {
-        v[0] = q;
-        z[0] = -INF;
-        z[1] = INF;
-        k = 0;
-        continue;
-      }
-      k++;
-      v[k] = q;
-      z[k] = s;
-      z[k + 1] = INF;
-    }
-    k = 0;
-    for (let q = 0; q < n; q++) {
-      while (z[k + 1] < q) k++;
-      const p = v[k];
-      d[q] = (q - p) * (q - p) + f[p];
-    }
-  };
-  for (let i = 0; i < cols; i++) {
-    for (let j = 0; j < rows; j++) f[j] = m[j * cols + i] > 0.5 ? INF : 0;
-    pass(rows);
-    for (let j = 0; j < rows; j++) G[j * cols + i] = d[j];
-  }
-  const out = new Float32Array(cols * rows);
+  const M = new Uint8Array(cols * rows);
+  for (let k = 0; k < M.length; k++) M[k] = m[k] > 0.5 ? 1 : 0;
+  return distanceTo(M, 0, cols, rows, new Float32Array(cols * rows));
+}
+
+/** The distance from each cell to the nearest cell where M is `to`, exact, written into `out`; with `only`, just at the cells where M is `only`. */
+function distanceTo(M: Uint8Array, to: number, cols: number, rows: number, out: Float32Array, only = -1): Float32Array {
+  const len = Math.max(cols, rows) + 2, f = new Float64Array(len), d = new Float64Array(len), v = new Int32Array(len), z = new Float64Array(len + 1);
+  const { G, count } = columnsTo(M, to, cols, rows);
   for (let j = 0; j < rows; j++) {
-    for (let i = 0; i < cols; i++) f[i] = G[j * cols + i];
-    pass(cols);
-    for (let i = 0; i < cols; i++) out[j * cols + i] = Math.sqrt(Math.min(d[i], 1e10));
+    const row = j * cols;
+    if (only >= 0 && count[j] === cols) continue; // every cell of the row is one of `to`: none to measure
+    for (let i = 0; i < cols; i++) f[i] = G[row + i];
+    envelope(f, d, v, z, cols);
+    for (let i = 0; i < cols; i++) if (only < 0 || M[row + i] === only) out[row + i] = Math.sqrt(Math.min(d[i], 1e10));
   }
   return out;
 }
 
-/** The connected parts (4 neighbours) of the cells where `test` holds: an id per cell (−1 outside) and each part's size. */
-export function comps(test: (k: number) => boolean, cols: number, rows: number): { id: Int32Array; size: number[] } {
-  const n = cols * rows, id = new Int32Array(n).fill(-1), size: number[] = [], st = new Int32Array(n);
-  for (let k0 = 0; k0 < n; k0++) {
-    if (id[k0] >= 0 || !test(k0)) continue;
-    const c = size.length;
-    let sp = 0, cnt = 0;
-    st[sp++] = k0;
-    id[k0] = c;
-    while (sp) {
-      const k = st[--sp], i = k % cols;
-      cnt++;
-      if (i > 0 && id[k - 1] < 0 && test(k - 1)) id[(st[sp++] = k - 1)] = c;
-      if (i < cols - 1 && id[k + 1] < 0 && test(k + 1)) id[(st[sp++] = k + 1)] = c;
-      if (k >= cols && id[k - cols] < 0 && test(k - cols)) id[(st[sp++] = k - cols)] = c;
-      if (k < n - cols && id[k + cols] < 0 && test(k + cols)) id[(st[sp++] = k + cols)] = c;
+/** The runs of cells where mask is `on`, row by row, joined into 4-connected parts: each run's part, numbered in the order their first cell comes. */
+function runsOf(mask: Uint8Array, on: number, cols: number, rows: number) {
+  let cap = 1024, start = new Int32Array(cap), end = new Int32Array(cap), parent = new Int32Array(cap), count = 0;
+  const find = (a: number) => {
+    while (parent[a] !== a) a = parent[a] = parent[parent[a]];
+    return a;
+  };
+  let prevFrom = 0, prevTo = 0;
+  for (let y = 0; y < rows; y++) {
+    const row = y * cols, up = row - cols, from = count;
+    let p = prevFrom;
+    for (let x = 0; x < cols; ) {
+      if (mask[row + x] !== on) {
+        x++;
+        continue;
+      }
+      const s = x;
+      while (x < cols && mask[row + x] === on) x++;
+      if (count === cap) {
+        cap *= 2;
+        const grow = (a: Int32Array) => {
+          const b = new Int32Array(cap);
+          b.set(a);
+          return b;
+        };
+        [start, end, parent] = [grow(start), grow(end), grow(parent)];
+      }
+      const r = count++;
+      start[r] = row + s;
+      end[r] = row + x;
+      parent[r] = r;
+      while (p < prevTo && end[p] - up <= s) p++;
+      for (let q = p; q < prevTo && start[q] - up < x; q++) { // the run above overlaps this one: one part, kept under its earlier run
+        const a = find(r), b = find(q);
+        if (a < b) parent[b] = a;
+        else if (b < a) parent[a] = b;
+      }
     }
-    size.push(cnt);
+    prevFrom = from;
+    prevTo = count;
   }
+  const part = new Int32Array(count), size: number[] = [];
+  for (let r = 0; r < count; r++) {
+    const root = find(r);
+    part[r] = root === r ? size.push(0) - 1 : part[root];
+    size[part[r]] += end[r] - start[r];
+  }
+  return { start, end, part, size, count };
+}
+
+/** The connected parts (4 neighbours) of the cells where mask is `on`: an id per cell (−1 outside) and each part's size. */
+export function comps(mask: Uint8Array, on: number, cols: number, rows: number): { id: Int32Array; size: number[] } {
+  const { start, end, part, size, count } = runsOf(mask, on, cols, rows), id = new Int32Array(cols * rows).fill(-1);
+  for (let r = 0; r < count; r++) id.fill(part[r], start[r], end[r]);
   return { id, size };
+}
+
+/** The cells of parts of `on` smaller than `min` turned over, in place. */
+function foldSmall(mask: Uint8Array, on: number, cols: number, rows: number, min: number) {
+  const { start, end, part, size, count } = runsOf(mask, on, cols, rows);
+  for (let r = 0; r < count; r++) if (size[part[r]] < min) mask.fill(1 - on, start[r], end[r]);
+}
+
+/** A mask of the cells where test holds. */
+function maskOf(n: number, test: (k: number) => boolean): Uint8Array {
+  const m = new Uint8Array(n);
+  for (let k = 0; k < n; k++) m[k] = test(k) ? 1 : 0;
+  return m;
+}
+
+/** The colour step between neighbours, the sum of the three differences: to the left, above, above-left and above-right of each cell. */
+type Steps = { sH: Float64Array; sV: Float64Array; sD: Float64Array; sA: Float64Array };
+function stepsOf(L: Float32Array, A: Float32Array, B: Float32Array, cols: number, rows: number): Steps {
+  const n = cols * rows, sH = new Float64Array(n), sV = new Float64Array(n), sD = new Float64Array(n), sA = new Float64Array(n);
+  const diff = (a: number, b: number) => Math.abs(L[a] - L[b]) + Math.abs(A[a] - A[b]) + Math.abs(B[a] - B[b]);
+  for (let j = 0, k = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++, k++) {
+      if (i > 0) sH[k] = diff(k, k - 1);
+      if (j > 0) {
+        sV[k] = diff(k, k - cols);
+        if (i > 0) sD[k] = diff(k, k - cols - 1);
+        if (i < cols - 1) sA[k] = diff(k, k - cols + 1);
+      }
+    }
+  }
+  return { sH, sV, sD, sA };
 }
 
 /**
  * Domain-transform recursive filter (Gastal and Oliveira 2011), in place: smooths P strongly inside regions of one colour
- * and stops at the picture's edges, so the depth is flat on a form and steps at its outline.
+ * and stops at the picture's edges, so the depth is flat on a form and steps at its outline. `st` the colour steps.
  */
-function dtFilter(P: Float32Array, L: Float32Array, A: Float32Array, B: Float32Array, cols: number, rows: number, sS: number, sR: number, iters: number) {
-  const n = cols * rows, dH = new Float32Array(n), dV = new Float32Array(n), r = sS / sR;
+function dtFilter(P: Float32Array, st: Steps, cols: number, rows: number, sS: number, sR: number, iters: number) {
+  const n = cols * rows, dH = new Float32Array(n), dV = new Float32Array(n), aH = new Float64Array(n), aV = new Float64Array(n), r = sS / sR;
   for (let k = 0; k < n; k++) {
-    if (k % cols) dH[k] = 1 + r * (Math.abs(L[k] - L[k - 1]) + Math.abs(A[k] - A[k - 1]) + Math.abs(B[k] - B[k - 1]));
-    if (k >= cols) dV[k] = 1 + r * (Math.abs(L[k] - L[k - cols]) + Math.abs(A[k] - A[k - cols]) + Math.abs(B[k] - B[k - cols]));
+    if (k % cols) dH[k] = 1 + r * st.sH[k];
+    if (k >= cols) dV[k] = 1 + r * st.sV[k];
   }
   for (let it = 0; it < iters; it++) {
     const sH = (sS * Math.sqrt(3) * 2 ** (iters - it - 1)) / Math.sqrt(4 ** iters - 1), la = -Math.SQRT2 / sH;
+    for (let k = 0; k < n; k++) { // each weight serves both sweeps
+      aH[k] = Math.exp(la * dH[k]);
+      aV[k] = Math.exp(la * dV[k]);
+    }
     for (let j = 0; j < rows; j++) {
       const o = j * cols;
-      for (let i = 1; i < cols; i++) P[o + i] += Math.exp(la * dH[o + i]) * (P[o + i - 1] - P[o + i]);
-      for (let i = cols - 2; i >= 0; i--) P[o + i] += Math.exp(la * dH[o + i + 1]) * (P[o + i + 1] - P[o + i]);
+      for (let i = 1; i < cols; i++) P[o + i] += aH[o + i] * (P[o + i - 1] - P[o + i]);
+      for (let i = cols - 2; i >= 0; i--) P[o + i] += aH[o + i + 1] * (P[o + i + 1] - P[o + i]);
     }
-    for (let j = 1; j < rows; j++) for (let i = 0, k = j * cols; i < cols; i++, k++) P[k] += Math.exp(la * dV[k]) * (P[k - cols] - P[k]);
-    for (let j = rows - 2; j >= 0; j--) for (let i = 0, k = j * cols; i < cols; i++, k++) P[k] += Math.exp(la * dV[k + cols]) * (P[k + cols] - P[k]);
+    for (let j = 1; j < rows; j++) for (let i = 0, k = j * cols; i < cols; i++, k++) P[k] += aV[k] * (P[k - cols] - P[k]);
+    for (let j = rows - 2; j >= 0; j--) for (let i = 0, k = j * cols; i < cols; i++, k++) P[k] += aV[k + cols] * (P[k + cols] - P[k]);
   }
 }
 
 type Depth = "auto" | "subject" | "light" | "dark" | "height";
+
+/** The k-th smallest of a copy of `a`: what a sorted copy reads at k. */
+const kth = (a: Float32Array, k: number) => kthSmallest(a.slice(), k);
 
 /** The depth of a flat picture, 0 far .. 1 near, on the grid (L, A, B: its light and two colour axes, softened). */
 export function depthOf(L: Float32Array, A: Float32Array, B: Float32Array, cols: number, rows: number, mode: Depth): { D: Float32Array; far: Float32Array } {
@@ -140,22 +250,24 @@ export function depthOf(L: Float32Array, A: Float32Array, B: Float32Array, cols:
   const Lb = blur(L, cols, rows, 2), Tx0 = new Float32Array(n);
   for (let k = 0; k < n; k++) Tx0[k] = Math.abs(L[k] - Lb[k]);
   const Tx = blur(Tx0, cols, rows, 2); // fine texture: stone, grass, leaves have it, a sky or a studio wall has none
-  const step = (a: number, b: number) => 0.00002 + Math.max(0, Math.abs(L[a] - L[b]) + Math.abs(A[a] - A[b]) + Math.abs(B[a] - B[b]) - 0.007) + Math.max(0, Tx[a] - 0.012) * 0.02;
-  const geo = (seedOf: (k: number) => number) => { // geodesic distance from seed cells by raster scans (3 rounds each way)
-    const T = new Float32Array(n).fill(1e9);
-    for (let k = 0; k < n; k++) {
-      const v = seedOf(k);
-      if (v >= 0) T[k] = v;
-    }
+  const st = stepsOf(L, A, B, cols, rows), tex = new Float64Array(n), cost = (s: Float64Array) => {
+    const c = new Float64Array(n);
+    for (let k = 0; k < n; k++) c[k] = 0.00002 + Math.max(0, s[k] - 0.007);
+    return c;
+  };
+  for (let k = 0; k < n; k++) tex[k] = Math.max(0, Tx[k] - 0.012) * 0.02;
+  const cH = cost(st.sH), cV = cost(st.sV), cD = cost(st.sD), cA = cost(st.sA);
+  const geo = (T: Float32Array) => { // geodesic distance from the seed cells (the rest 1e9) by raster scans (3 rounds each way)
     for (let it = 0; it < 3; it++) {
       for (let j = 0, k = 0; j < rows; j++) {
         for (let i = 0; i < cols; i++, k++) {
           let t = T[k];
-          if (i > 0) t = Math.min(t, T[k - 1] + step(k, k - 1));
+          const x = tex[k];
+          if (i > 0) t = Math.min(t, T[k - 1] + (cH[k] + x));
           if (j > 0) {
-            t = Math.min(t, T[k - cols] + step(k, k - cols));
-            if (i > 0) t = Math.min(t, T[k - cols - 1] + step(k, k - cols - 1) * 1.414);
-            if (i < cols - 1) t = Math.min(t, T[k - cols + 1] + step(k, k - cols + 1) * 1.414);
+            t = Math.min(t, T[k - cols] + (cV[k] + x));
+            if (i > 0) t = Math.min(t, T[k - cols - 1] + (cD[k] + x) * 1.414);
+            if (i < cols - 1) t = Math.min(t, T[k - cols + 1] + (cA[k] + x) * 1.414);
           }
           T[k] = t;
         }
@@ -163,11 +275,12 @@ export function depthOf(L: Float32Array, A: Float32Array, B: Float32Array, cols:
       for (let j = rows - 1, k = n - 1; j >= 0; j--) {
         for (let i = cols - 1; i >= 0; i--, k--) {
           let t = T[k];
-          if (i < cols - 1) t = Math.min(t, T[k + 1] + step(k, k + 1));
+          const x = tex[k];
+          if (i < cols - 1) t = Math.min(t, T[k + 1] + (cH[k + 1] + x));
           if (j < rows - 1) {
-            t = Math.min(t, T[k + cols] + step(k, k + cols));
-            if (i < cols - 1) t = Math.min(t, T[k + cols + 1] + step(k, k + cols + 1) * 1.414);
-            if (i > 0) t = Math.min(t, T[k + cols - 1] + step(k, k + cols - 1) * 1.414);
+            t = Math.min(t, T[k + cols] + (cV[k + cols] + x));
+            if (i < cols - 1) t = Math.min(t, T[k + cols + 1] + (cD[k + cols + 1] + x) * 1.414);
+            if (i > 0) t = Math.min(t, T[k + cols - 1] + (cA[k + cols - 1] + x) * 1.414);
           }
           T[k] = t;
         }
@@ -177,29 +290,33 @@ export function depthOf(L: Float32Array, A: Float32Array, B: Float32Array, cols:
   };
   // the far region: flooded from the top row, each top cell starting at its colour distance from the top row's median
   const med = (arr: Float32Array) => Float32Array.from(arr.subarray(0, cols)).sort()[cols >> 1];
-  const mL = med(L), mA = med(A), mB = med(B);
-  const Tf = geo((k) => (k < cols ? (Math.abs(L[k] - mL) + Math.abs(A[k] - mA) + Math.abs(B[k] - mB)) * 1.5 : -1));
+  const mL = med(L), mA = med(A), mB = med(B), Tf = new Float32Array(n).fill(1e9);
+  for (let k = 0; k < cols; k++) Tf[k] = (Math.abs(L[k] - mL) + Math.abs(A[k] - mA) + Math.abs(B[k] - mB)) * 1.5;
+  geo(Tf);
   const far = new Float32Array(n);
   for (let k = 0; k < n; k++) far[k] = 1 - smooth(0.015, 0.05, Tf[k]);
-  dtFilter(far, L, A, B, cols, rows, rows * 0.06, 0.05, 2);
+  dtFilter(far, st, cols, rows, rows * 0.06, 0.05, 2);
   for (let k = 0; k < n; k++) far[k] = smooth(0.3, 0.6, far[k]); // the flood's edge snapped to the picture's: up to the ridge, not short of it
   { // keep the far parts that reach the top, and fill small islands inside them (a sun glint on the sea, a speck of cloud)
-    const isFar = (k: number) => far[k] > 0.5, lab = comps(isFar, cols, rows), lab2 = comps((k) => !isFar(k), cols, rows), keep = new Set<number>(), touch = new Set<number>();
-    for (let i = 0; i < cols; i++) if (lab.id[i] >= 0) keep.add(lab.id[i]);
+    const isFar = maskOf(n, (k) => far[k] > 0.5), lab = comps(isFar, 1, cols, rows), lab2 = comps(isFar, 0, cols, rows);
+    const keep = new Uint8Array(lab.size.length), touch = new Uint8Array(lab2.size.length);
+    for (let i = 0; i < cols; i++) if (lab.id[i] >= 0) keep[lab.id[i]] = 1;
     for (let k = 0; k < n; k++) {
       const i = k % cols, j = (k / cols) | 0;
-      if (lab2.id[k] >= 0 && (i === 0 || i === cols - 1 || j === 0 || j === rows - 1)) touch.add(lab2.id[k]);
+      if (lab2.id[k] >= 0 && (i === 0 || i === cols - 1 || j === 0 || j === rows - 1)) touch[lab2.id[k]] = 1;
     }
     for (let k = 0; k < n; k++) {
-      if (lab.id[k] >= 0 && !keep.has(lab.id[k])) far[k] = 0;
-      else if (lab2.id[k] >= 0 && !touch.has(lab2.id[k]) && lab2.size[lab2.id[k]] < n * 0.004) far[k] = 1;
+      if (lab.id[k] >= 0 && !keep[lab.id[k]]) far[k] = 0;
+      else if (lab2.id[k] >= 0 && !touch[lab2.id[k]] && lab2.size[lab2.id[k]] < n * 0.004) far[k] = 1;
     }
   }
   // objects: cells walled off from the sides and the bottom by edges (the ground is not: it runs to the frame)
-  const To = geo((k) => {
+  const To = new Float32Array(n).fill(1e9);
+  for (let k = 0; k < n; k++) {
     const i = k % cols, j = (k / cols) | 0;
-    return i === 0 || i === cols - 1 || j === rows - 1 ? 0 : -1;
-  });
+    if (i === 0 || i === cols - 1 || j === rows - 1) To[k] = 0;
+  }
+  geo(To);
   const obj = new Float32Array(n);
   for (let k = 0; k < n; k++) obj[k] = smooth(0.015, 0.06, To[k]) * (1 - far[k]);
   // the horizon: where the far region ends, column by column (its 60th percentile); the ground runs from it to the bottom
@@ -233,11 +350,11 @@ export function depthOf(L: Float32Array, A: Float32Array, B: Float32Array, cols:
       }
     }
     // and what hangs from the top edge above the horizon without being sky or a free-standing object
-    const cc = comps((k) => far[k] < 0.5 && obj[k] < 0.5 && py[k] < yh + 0.05, cols, rows), top = new Set<number>();
-    for (let i = 0; i < cols; i++) if (cc.id[i] >= 0) top.add(cc.id[i]);
-    for (let k = 0; k < n; k++) if (cc.id[k] >= 0 && top.has(cc.id[k])) frame[k] = 1;
+    const cc = comps(maskOf(n, (k) => far[k] < 0.5 && obj[k] < 0.5 && py[k] < yh + 0.05), 1, cols, rows), top = new Uint8Array(cc.size.length);
+    for (let i = 0; i < cols; i++) if (cc.id[i] >= 0) top[cc.id[i]] = 1;
+    for (let k = 0; k < n; k++) if (cc.id[k] >= 0 && top[cc.id[k]]) frame[k] = 1;
     // an object hanging from the top edge at a side of the frame (a lit pillar, a curtain) is framing too
-    const og = comps((k) => far[k] < 0.5 && obj[k] >= 0.5, cols, rows), m = og.size.length, lo = new Float32Array(m).fill(1), hi = new Float32Array(m), tp = new Uint8Array(m);
+    const og = comps(maskOf(n, (k) => far[k] < 0.5 && obj[k] >= 0.5), 1, cols, rows), m = og.size.length, lo = new Float32Array(m).fill(1), hi = new Float32Array(m), tp = new Uint8Array(m);
     for (let k = 0; k < n; k++) {
       const c = og.id[k];
       if (c < 0) continue;
@@ -254,27 +371,27 @@ export function depthOf(L: Float32Array, A: Float32Array, B: Float32Array, cols:
   const frameS = blur(frame, cols, rows, 1);
   // billboards: each column of an object stands on the ground under its lowest cell, the bases smoothed inside the object;
   // an object leans back (its top farther), so a scan plane crosses it at one height. A huge object is the ground itself.
-  const base = new Float32Array(n), oW = new Float32Array(n), isO = (k: number) => obj[k] >= 0.5, cp = comps(isO, cols, rows);
+  const base = new Float32Array(n), oW = new Float32Array(n), isO = maskOf(n, (k) => obj[k] >= 0.5), cp = comps(isO, 1, cols, rows);
   for (let i = 0; i < cols; i++) {
     let b = 1;
     for (let j = rows - 1; j >= 0; j--) {
       const k = j * cols + i;
-      if (!isO(k) || j === rows - 1) b = py[k];
+      if (!isO[k] || j === rows - 1) b = py[k];
       base[k] = b;
     }
   }
-  dtFilter(base, L, A, B, cols, rows, rows * 0.12, 0.2, 2);
+  dtFilter(base, st, cols, rows, rows * 0.12, 0.2, 2);
   for (let k = 0; k < n; k++) oW[k] = cp.id[k] >= 0 ? (1 - smooth(0.12, 0.3, cp.size[cp.id[k]] / n)) * smooth(0.3, 0.7, obj[k]) : 0;
   const oWs = blur(oW, cols, rows, 2);
   // inflation: the distance inside everything that is not far, so a front moving nearer shrinks into each form
-  const E = edt(Float32Array.from(far, (v) => (v < 0.5 ? 1 : 0)), cols, rows), bul = new Float32Array(n), er = rows * 0.25;
+  const E = distanceTo(maskOf(n, (k) => far[k] < 0.5), 0, cols, rows, new Float32Array(n)), bul = new Float32Array(n), er = rows * 0.25;
   for (let k = 0; k < n; k++) bul[k] = Math.sqrt(Math.min(1, E[k] / er));
   // saliency: how far a cell's colour is from its wide surround
   const rS = Math.max(2, Math.round(rows * 0.12)), Lw = blur3(L, cols, rows, rS), Aw = blur3(A, cols, rows, rS), Bw = blur3(B, cols, rows, rS), S = new Float32Array(n);
   for (let k = 0; k < n; k++) S[k] = Math.abs(L[k] - Lw[k]) + Math.abs(A[k] - Aw[k]) * 1.5 + Math.abs(B[k] - Bw[k]) * 1.5;
-  dtFilter(S, L, A, B, cols, rows, rows * 0.08, 0.1, 2);
+  dtFilter(S, st, cols, rows, rows * 0.08, 0.1, 2);
   {
-    const q = Math.max(1e-3, Float32Array.from(S).sort()[(n * 0.97) | 0]);
+    const q = Math.max(1e-3, kth(S, (n * 0.97) | 0));
     for (let k = 0; k < n; k++) S[k] = Math.min(1, S[k] / q);
   }
   const D = new Float32Array(n), Lt = mode === "light" || mode === "dark" ? blur3(L, cols, rows, Math.max(1, Math.round(rows * 0.01))) : L, hz = 1 / Math.max(0.15, 1 - yh);
@@ -288,29 +405,28 @@ export function depthOf(L: Float32Array, A: Float32Array, B: Float32Array, cols:
       const o = oWs[k], gw = 0.85 * (1 - yh), G = gw * gnd(py[k]) + (1 - gw) * bul[k], Ob = 0.88 * clamp01(gnd(base[k]) - 0.35 * (base[k] - py[k]) * hz) + 0.12 * bul[k];
       v = (1 - far[k]) * (0.03 + 0.97 * ((1 - o) * G + o * Ob));
       if (yh > 0.05) { // a salient thing rising above the horizon (a stair, a tower) recedes upward, so the slice can climb it
-        const sm = smooth(0.3, 0.55, S[k]) * (1 - far[k]) * (1 - o) * (1 - smooth(yh + 0.05, yh + 0.15, py[k])), st = clamp01(0.5 - 0.35 * (yh - py[k]) * hz);
-        v += ((1 - far[k]) * (0.03 + 0.97 * st) - v) * sm;
+        const sm = smooth(0.3, 0.55, S[k]) * (1 - far[k]) * (1 - o) * (1 - smooth(yh + 0.05, yh + 0.15, py[k])), stp = clamp01(0.5 - 0.35 * (yh - py[k]) * hz);
+        v += ((1 - far[k]) * (0.03 + 0.97 * stp) - v) * sm;
       }
       v = Math.max(v, 0.95 * frameS[k]);
     }
     D[k] = v;
   }
-  dtFilter(D, L, A, B, cols, rows, rows * 0.18, 0.4, 3); // smooth inside the forms, a step only at strong outlines
+  dtFilter(D, st, cols, rows, rows * 0.18, 0.4, 3); // smooth inside the forms, a step only at strong outlines
   if (mode === "auto" || mode === "subject") for (let k = 0; k < n; k++) D[k] *= 1 - far[k]; // the filter leaks a little into a big sky
   D.set(blur3(D, cols, rows, 1)); // no kinks: the contour is drawn from this field
   // stretched to 0..1 by the 1st and 99th percentile
   {
-    const srt = Float32Array.from(D).sort(), lo = srt[(n * 0.01) | 0], sp = Math.max(1e-3, srt[(n * 0.99) | 0] - lo);
+    const lo = kth(D, (n * 0.01) | 0), sp = Math.max(1e-3, kth(D, (n * 0.99) | 0) - lo);
     for (let k = 0; k < n; k++) D[k] = clamp01((D[k] - lo) / sp);
   }
   // even steps for Position: the far plateau takes the first 0.08, everything nearer is equalised over the rest
   let tf = 0, nf = 0;
   for (let k = 0; k < n; k++) if (far[k] > 0.5) nf++;
   if (mode !== "light" && mode !== "dark" && mode !== "height" && nf > n * 0.03) {
-    const fv: number[] = [];
-    for (let k = 0; k < n; k++) if (far[k] > 0.5) fv.push(D[k]);
-    fv.sort((a, b) => a - b);
-    tf = Math.min(0.5, fv[(fv.length * 0.95) | 0] + 0.03);
+    const fv = new Float32Array(nf);
+    for (let k = 0, c = 0; k < n; k++) if (far[k] > 0.5) fv[c++] = D[k];
+    tf = Math.min(0.5, kthSmallest(fv, (nf * 0.95) | 0) + 0.03);
   }
   const NB = 1024, hist = new Float64Array(NB + 1);
   let tot = 0;
@@ -351,14 +467,11 @@ export function frontAt({ D2, c2, r2 }: ReturnType<typeof frontGrid>, f: number,
   for (let k = 0; k < n2; k++) M[k] = D2[k] < f ? 1 : 0;
   // pieces smaller than ~0.05 H on either side fold into their surround: no stray loops round a speck
   const minA = (0.05 * r2) ** 2 * 0.8;
-  for (const side of [1, 0]) {
-    const cc = comps((k) => M[k] === side, c2, r2);
-    for (let k = 0; k < n2; k++) if (cc.id[k] >= 0 && cc.size[cc.id[k]] < minA) M[k] = 1 - side;
-  }
-  const inv = new Uint8Array(n2);
-  for (let k = 0; k < n2; k++) inv[k] = 1 - M[k];
-  const E1 = edt(M, c2, r2), E2 = edt(inv, c2, r2), SD0 = new Float32Array(n2);
-  for (let k = 0; k < n2; k++) SD0[k] = (M[k] ? E1[k] - 0.5 : 0.5 - E2[k]) * px2;
+  foldSmall(M, 1, c2, r2, minA);
+  foldSmall(M, 0, c2, r2, minA);
+  // behind the front, the distance to the nearest cell ahead of it; ahead, to the nearest behind
+  const E = distanceTo(M, 1, c2, r2, distanceTo(M, 0, c2, r2, new Float32Array(n2), 1), 0), SD0 = new Float32Array(n2);
+  for (let k = 0; k < n2; k++) SD0[k] = (M[k] ? E[k] - 0.5 : 0.5 - E[k]) * px2;
   return { SD: blur3(SD0, c2, r2, 1), c2, r2 };
 }
 
@@ -456,23 +569,31 @@ vec3 scan(vec2 at) {
 }
 ${averagedMain("scan")}`;
 
-/** The work grid: the picture toned as his framePx, shrunk to cols × rows as softly as his canvas, in L, A and B, softened. */
-function labOf(gpu: Gpu, input: EffectInput, cols: number, rows: number) {
-  const g2 = readGrid(gpu, input.source, cols * 2, rows * 2), { contrast, light, invert } = input.tone;
-  const lut = new Uint8Array(256);
+/** The cube root of each byte's linear light. */
+const CBRT = Float64Array.from(LINEAR, (v) => Math.cbrt(v));
+
+/** The work grid from the picture read at twice its size: toned as his framePx, shrunk as softly as his canvas, in L, A and B, softened. */
+function labGrid(g2: Uint8Array, cols: number, rows: number, tone: { readonly contrast: number; readonly light: number; readonly invert: boolean }) {
+  const { contrast, light, invert } = tone, lut = new Uint8Array(256);
   for (let i = 0; i < 256; i++) {
     const v = Math.round(Math.max(0, Math.min(255, (i - 128) * contrast + 128 + light * 255)));
     lut[i] = invert ? 255 - v : v;
   }
-  const toned = Uint8Array.from(g2, (v, i) => ((i & 3) === 3 ? 255 : lut[v])), g = shrunk(toned, cols * 2, rows * 2, cols, rows), n = cols * rows;
-  const Lc = new Float32Array(n), Ac = new Float32Array(n), Bc = new Float32Array(n);
-  for (let k = 0; k < n; k++) {
-    const r = LINEAR[g[k * 4]], gg = LINEAR[g[k * 4 + 1]], b = LINEAR[g[k * 4 + 2]];
-    Lc[k] = Math.cbrt(0.2126 * r + 0.7152 * gg + 0.0722 * b);
-    Ac[k] = (Math.cbrt(r) - Math.cbrt(gg)) * 0.6;
-    Bc[k] = (Math.cbrt(gg) - Math.cbrt(b)) * 0.4;
+  const toned = new Uint8Array(g2.length);
+  for (let i = 0; i < g2.length; i += 4) {
+    toned[i] = lut[g2[i]];
+    toned[i + 1] = lut[g2[i + 1]];
+    toned[i + 2] = lut[g2[i + 2]];
+    toned[i + 3] = 255;
   }
-  return { grid: g2, L: blur(Lc, cols, rows, 1), A: blur(Ac, cols, rows, 1), B: blur(Bc, cols, rows, 1) };
+  const g = shrunk(toned, cols * 2, rows * 2, cols, rows), n = cols * rows, Lc = new Float32Array(n), Ac = new Float32Array(n), Bc = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    const r = g[k * 4], gg = g[k * 4 + 1], b = g[k * 4 + 2];
+    Lc[k] = Math.cbrt(0.2126 * LINEAR[r] + 0.7152 * LINEAR[gg] + 0.0722 * LINEAR[b]);
+    Ac[k] = (CBRT[r] - CBRT[gg]) * 0.6;
+    Bc[k] = (CBRT[gg] - CBRT[b]) * 0.4;
+  }
+  return { L: blur(Lc, cols, rows, 1), A: blur(Ac, cols, rows, 1), B: blur(Bc, cols, rows, 1) };
 }
 
 /** Per picture and tone: the work grid (depth, its slopes, the wash) and the depth on the front's grid. */
@@ -489,7 +610,7 @@ const depthscan: Effect = {
     const pic = tonedPicture(gpu, input, W, H);
     const key = `${W}x${H}|${mode}|${tone.contrast}|${tone.light}|${tone.invert}|${seed}`, anchor = readGrid(gpu, input.source, cols * 2, rows * 2);
     const { F, G2 } = keptFor(depths, anchor, key, () => {
-      const { L, A, B } = labOf(gpu, { ...input, tone }, cols, rows), Dp = depthOf(L, A, B, cols, rows, mode);
+      const { L, A, B } = labGrid(anchor, cols, rows, tone), Dp = depthOf(L, A, B, cols, rows, mode);
       // the subject is the nearest thing (Auto or Subject): its depth lifted to 0.6..1, softened at its outline
       let D = Dp.D;
       const su = mode === "auto" || mode === "subject" ? subjectOf(gpu, input.source, input.full) : null;
@@ -523,8 +644,8 @@ const depthscan: Effect = {
       return { F: out, G2: frontGrid(D, cols, rows, W, H) };
     });
     const at = 0.01 + 0.98 * num(values, "at"), front = keptFor(fronts, anchor, `${key}|${at}`, () => frontAt(G2, at, H));
-    const f = gpu.upload(cols, rows, "rgba32f", F), sd = gpu.upload(front.c2, front.r2, "r32f", front.SD);
-    const rim = gpu.upload(256, 1, "rgba32f", RIM_LUT), wash = gpu.upload(512, 1, "rgba32f", WASH_LUT), wp = H * (0.008 + 0.026 * num(values, "width"));
+    const f = gpu.uploadKept(cols, rows, "rgba32f", F), sd = gpu.uploadKept(front.c2, front.r2, "r32f", front.SD);
+    const rim = gpu.uploadKept(256, 1, "rgba32f", RIM_LUT), wash = gpu.uploadKept(512, 1, "rgba32f", WASH_LUT), wp = H * (0.008 + 0.026 * num(values, "width"));
     const ew = Math.ceil(W / 4), eh = Math.ceil(H / 4), emit = gpu.target(ew, eh, gpu.float);
     const line = { u_f: f, u_sd: sd, u_rim: rim, u_full: [W, H], u_wp: wp };
     gpu.draw(EMIT, emit, line);

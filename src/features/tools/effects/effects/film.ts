@@ -32,11 +32,11 @@ type Stock = {
 };
 
 const STOCKS: Readonly<Record<string, Stock>> = {
-  portra: { sat: 0.86, wb: [1.02, 1, 0.96], k: [3.6, 3.7, 3.6], p: [0.43, 0.45, 0.48], lo: [24, 21, 22], hi: [252, 247, 236], ft: [74, 66, 64], hal: [1, 0.34, 0.14, 0.6], g: [1500, 0.8, 0.35] },
-  gold: { sat: 1.08, wb: [1.04, 1.01, 0.95], k: [4.2, 4.2, 4], p: [0.42, 0.45, 0.48], lo: [18, 14, 10], hi: [255, 246, 224], ft: [82, 66, 50], hal: [1, 0.38, 0.12, 0.65], g: [1300, 1, 0.4] },
-  ektachrome: { sat: 1.24, wb: [0.98, 1, 1.03], k: [4.9, 4.8, 4.7], p: [0.48, 0.47, 0.45], lo: [6, 8, 14], hi: [250, 252, 255], ft: [52, 58, 74], hal: [1, 0.3, 0.12, 0.45], g: [1800, 0.6, 0.3] },
-  cinestill: { sat: 1.04, wb: [0.92, 0.99, 1.1], k: [4.8, 4.6, 4.3], p: [0.5, 0.46, 0.42], lo: [8, 16, 22], hi: [255, 246, 230], ft: [40, 62, 70], hal: [1, 0.22, 0.07, 1.5], g: [1250, 1.05, 0.45] },
-  trix: { mono: [0.36, 0.5, 0.14], k: [5.8, 5.8, 5.8], p: [0.47, 0.47, 0.47], lo: [12, 12, 12], hi: [246, 246, 243], ft: [70, 70, 68], hal: [0.85, 0.85, 0.85, 0.45], g: [1000, 1.5, 0] },
+  portrait: { sat: 0.86, wb: [1.02, 1, 0.96], k: [3.6, 3.7, 3.6], p: [0.43, 0.45, 0.48], lo: [24, 21, 22], hi: [252, 247, 236], ft: [74, 66, 64], hal: [1, 0.34, 0.14, 0.6], g: [1500, 0.8, 0.35] },
+  golden: { sat: 1.08, wb: [1.04, 1.01, 0.95], k: [4.2, 4.2, 4], p: [0.42, 0.45, 0.48], lo: [18, 14, 10], hi: [255, 246, 224], ft: [82, 66, 50], hal: [1, 0.38, 0.12, 0.65], g: [1300, 1, 0.4] },
+  slide: { sat: 1.24, wb: [0.98, 1, 1.03], k: [4.9, 4.8, 4.7], p: [0.48, 0.47, 0.45], lo: [6, 8, 14], hi: [250, 252, 255], ft: [52, 58, 74], hal: [1, 0.3, 0.12, 0.45], g: [1800, 0.6, 0.3] },
+  night: { sat: 1.04, wb: [0.92, 0.99, 1.1], k: [4.8, 4.6, 4.3], p: [0.5, 0.46, 0.42], lo: [8, 16, 22], hi: [255, 246, 230], ft: [40, 62, 70], hal: [1, 0.22, 0.07, 1.5], g: [1250, 1.05, 0.45] },
+  mono: { mono: [0.36, 0.5, 0.14], k: [5.8, 5.8, 5.8], p: [0.47, 0.47, 0.47], lo: [12, 12, 12], hi: [246, 246, 243], ft: [70, 70, 68], hal: [0.85, 0.85, 0.85, 0.45], g: [1000, 1.5, 0] },
 };
 
 /** Entries in a curve: inputs up to 1.5 times white, so halation and a leak can push past it, 1023 a white. */
@@ -168,7 +168,7 @@ const film: Effect = {
   ownGrain: true,
   render(gpu, input) {
     const { values, tone } = input, { width: W, height: H } = input.full;
-    const st = STOCKS[choice(values, "stock")] ?? STOCKS.portra, fade = num(values, "fade"), halation = num(values, "halation"), leakAmt = num(values, "leak");
+    const st = STOCKS[choice(values, "stock")] ?? STOCKS.portrait, fade = num(values, "fade"), halation = num(values, "halation"), leakAmt = num(values, "leak");
     const curve = gpu.upload(CURVE, 1, "rgba8", curves(st, tone.contrast, tone.light, fade));
     const pic = sample(gpu, input.source, input.size.width, input.size.height);
 

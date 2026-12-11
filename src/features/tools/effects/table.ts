@@ -1184,7 +1184,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     description: "A film look: its own tone curve, halation round the lights, and grain.",
     kind: "stock",
     settings: [
-      { type: "choice", key: "stock", label: "Stock", options: [{ value: "portra", label: "Portrait" }, { value: "gold", label: "Golden" }, { value: "ektachrome", label: "Slide" }, { value: "cinestill", label: "Night" }, { value: "trix", label: "Black and white" }], value: "portra" },
+      { type: "choice", key: "stock", label: "Stock", options: [{ value: "portrait", label: "Portrait" }, { value: "golden", label: "Golden" }, { value: "slide", label: "Slide" }, { value: "night", label: "Night" }, { value: "mono", label: "Black and white" }], value: "portrait" },
       { type: "number", key: "halation", label: "Halation", min: 0, max: 1, step: 0.01, value: 0.4 },
       { type: "number", key: "fade", label: "Fade", min: 0, max: 1, step: 0.01, value: 0.1 },
       { type: "number", key: "leak", label: "Light leak", min: 0, max: 1, step: 0.01, value: 0 },

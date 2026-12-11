@@ -1,4 +1,4 @@
-import { lightMarks, lum, type Rgb } from "../engine/colour";
+import { lightMarks, lum, markColour, type Rgb } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
 import { averagedMain } from "../engine/helpers/averaged";
@@ -6,7 +6,6 @@ import { blur, blur3, coverage, toned } from "../engine/grid";
 import { monoFamily } from "../engine/helpers/fonts";
 import { readGrid } from "../engine/helpers/read";
 import { fieldEAOf } from "../engine/helpers/tone-ea";
-import { dotColour } from "./halftone";
 
 // ASCII: the picture typed in characters, each cell taking the character whose ink is nearest the ink its place needs,
 // or the line along a strong edge (| / - \ _), or, with Your word, the word's letters in turn, fainter where the picture
@@ -188,7 +187,7 @@ export async function asciiLayout(gpu: Gpu, input: Pick<EffectInput, "source" | 
         c = E?.[k] || pick(ramp!, v);
         if (c === " ") continue;
       }
-      const colour = colours.original ? dotColour(grid[k * 4], grid[k * 4 + 1], grid[k * 4 + 2], dark) : colours.ink;
+      const colour = colours.original ? markColour(grid[k * 4], grid[k * 4 + 1], grid[k * 4 + 2], dark) : colours.ink;
       marks.push({ x: (i + 0.5) * cw, y: (j + 0.5) * ch, ch: c, colour, alpha });
     }
   return { cols, rows, cw, ch, size: ch * 0.96, paper: colours.paper, marks };

@@ -7,7 +7,7 @@ describe("the effect registry", () => {
   it("loads a module for every effect the table says is built, and for no other", () => {
     const built = EFFECTS.filter((e) => !e.unbuilt).map((e) => e.id);
     expect([...registeredIds()].sort()).toEqual([...built].sort());
-    expect(loadEffect("ascii")).toBeNull();
+    expect(loadEffect("cutout")).toBeNull();
     expect(loadEffect("__proto__")).toBeNull();
   });
 

@@ -59,6 +59,7 @@ import {
 } from "@/features/tools/effects/design";
 import { type Action, type Change, canRedo, canUndo, editorReducer, startEditor } from "@/features/tools/effects/editor-state";
 import { OPENING_IMAGE } from "@/features/tools/effects/library";
+import { scaledNote } from "@/features/tools/effects/pictures/intake";
 import { presetName } from "@/features/tools/effects/presets";
 import { readDesign } from "@/features/tools/effects/stored";
 import { effectById } from "@/features/tools/effects/table";
@@ -75,8 +76,9 @@ import { AdjustPanel } from "./adjust-panel";
 import { coloursChange, shownRoles, ColoursPanel } from "./colours-panel";
 import type { EditorApi } from "./editor-api";
 import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportMore, ExportOptions, codeText, exportSummary, imageFormat, promptText } from "./export-panel";
-import { ImagePanel, LibrarySheet, MAX_OWN, ViewAllFoot } from "./image-panel";
-import { type OwnImage, enginePicture, loadImage, pictureColours, pictureSource } from "./pictures";
+import { ImagePanel, LibrarySheet, ViewAllFoot } from "./image-panel";
+import { useOwnImages } from "./own-images";
+import { enginePicture, pictureColours, pictureSource } from "./pictures";
 import { PresetViewer, type SavedDesign, designKey, layerName, presetItems, savedName, useSavedDesigns } from "./presets-panel";
 import { type SidebarView, useSidebar } from "./sidebar";
 import { Stage, type StageTool } from "./stage";
@@ -105,8 +107,8 @@ const MAX_LAYERS_SAID = `Up to ${MAX_LAYERS} layers.`;
 const FRESH_MS = 3000;
 
 const FRAME_TOOL: StageTool = { kind: "frame" };
+// What the file picker offers. iOS hands over a HEIC photo as a JPEG when only these are asked for.
 const ACCEPTED = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif"];
-const MAX_BYTES = 40 * 1024 * 1024;
 
 /** A turn of a button's icon, a little quicker than Backgrounds' (the mockup's, as reviewed). */
 const turn = (event: ReactMouseEvent<HTMLElement>, degrees: number) => turnIcon(event, degrees, 420);
@@ -195,7 +197,8 @@ export function EffectsEditor({ works, media }: Props) {
   const [fresh, setFresh] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [painting, setPainting] = useState({ brush: 0.08, erase: false });
-  const [own, setOwn] = useState<OwnImage[]>([]);
+  const { own, opened: ownOpened, late: ownLate, adding, add: addKept, remove: removeKept } = useOwnImages();
+  const [draftOpen, setDraftOpen] = useState(false);
   const [exportChoice, setExportChoice] = useState<ExportChoice>(EXPORT_DEFAULT);
   const [stageRatio, setStageRatio] = useState(16 / 9);
   const [viewer, setViewer] = useState<number | null>(null);
@@ -230,14 +233,18 @@ export function EffectsEditor({ works, media }: Props) {
   const layer = design.layers.find((l) => l.id === pickedId) ?? design.layers.at(-1) ?? null;
   const pickLayer = useCallback((id: string | null) => setPickedId(id), []);
 
-  // ---- the picture: the engine draws on its file; tiles on a small copy ----
+  // ---- the picture: the engine draws on its file; tiles on a small copy. One of your images that has gone (removed,
+  // then brought back by Undo) shows the opening picture. The stage waits for the draft, so it never starts on a
+  // picture it is about to leave. ----
   const shown = trial?.design ?? design;
-  const source = pictureSource(shown.picture, media, own, "full");
+  const orOpening = (ref: PictureRef): PictureRef => (ref.kind === "own" && !own.some((o) => o.id === ref.id) ? { kind: "library", id: OPENING_IMAGE } : ref);
+  const source = pictureSource(orOpening(shown.picture), media, own, "full");
   const pictureSize = source ? { w: source.w, h: source.h } : { w: 1600, h: 1000 };
-  const stageSource = enginePicture(shown.picture, media, own, "full");
-  const tilePicture = enginePicture(design.picture, media, own, "tile");
+  const stageSource = draftOpen ? enginePicture(orOpening(shown.picture), media, own, "full") : null;
+  const tilePicture = enginePicture(orOpening(design.picture), media, own, "tile");
 
-  // ---- the working design is kept in this browser; your images aren't yet (ticket 06) ----
+  // ---- the working design is kept in this browser, and so are your images: a reload, or a phone reloading a tab
+  // left in the background, opens where you were. The draft opens once your images are read, as it may be on one. ----
   const opened = useRef(false);
   const openDraft = useEffectEvent(() => {
     let raw: unknown = null;
@@ -247,19 +254,23 @@ export function EffectsEditor({ works, media }: Props) {
       raw = null;
     }
     if (!raw) return;
-    const kept = readDesign(raw);
+    const kept = readDesign(raw, own.map((o) => o.id));
     if (kept) return dispatch({ type: "load", design: kept });
     const onLibrary = typeof raw === "object" ? readDesign({ ...raw, picture: { kind: "library", id: OPENING_IMAGE } }) : null;
     if (onLibrary) {
       dispatch({ type: "load", design: { ...onLibrary, framing: CENTRED } });
-      say("Your picture wasn’t kept, so the design is on an Inspora picture.");
+      // the browser let your picture go (cleared storage, or none to keep it in), or was too slow to hand it back: say
+      // so, and offer the pictures here
+      const text = ownLate ? "This browser was slow to hand back your picture, so the design is on an Inspora picture." : "This browser no longer has your picture, so the design is on an Inspora picture.";
+      showToast({ text, action: { label: "Choose a picture", run: () => openSection("image") } });
     }
   });
   useEffect(() => {
-    if (opened.current) return;
+    if (opened.current || !ownOpened) return;
     opened.current = true;
     openDraft();
-  }, []);
+    setDraftOpen(true);
+  }, [ownOpened]);
   useWriteBehind(design, keepDraft, opened);
 
   // ---- credits: the stage notes a work coming into the design for a few seconds ----
@@ -405,55 +416,35 @@ export function EffectsEditor({ works, media }: Props) {
     say("Deleted the text block", () => set(before));
   }, [change, say, set]);
 
-  // ---- your images: picked, dropped or pasted; kept on this device, for this visit (ticket 06 keeps them) ----
+  // ---- your images: picked, dropped or pasted; checked off the page and kept in this browser, never sent ----
   const addOwn = useCallback(async (file: File) => {
-    if (!ACCEPTED.includes(file.type)) return say("Use a PNG, JPEG, WebP, GIF or AVIF.");
-    if (file.size > MAX_BYTES) return say("That picture is over 40 MB.");
-    const url = URL.createObjectURL(file);
-    try {
-      const image = await loadImage(url);
-      const w = image.naturalWidth;
-      const h = image.naturalHeight;
-      const k = Math.min(1, 480 / Math.max(w, h));
-      const canvas = document.createElement("canvas");
-      Object.assign(canvas, { width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) });
-      canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const tile = (await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.86))) ?? file;
-      const tileUrl = tile === file ? url : URL.createObjectURL(tile);
-      const added: OwnImage = { id: newId("i"), name: file.name.replace(/\.[^.]+$/, "").slice(0, 60) || "Your image", file, url, tile, tileUrl, w, h, bytes: file.size };
-      setOwn((list) => {
-        const next = [added, ...list];
-        for (const dropped of next.slice(MAX_OWN)) {
-          URL.revokeObjectURL(dropped.url);
-          URL.revokeObjectURL(dropped.tileUrl);
-        }
-        return next.slice(0, MAX_OWN);
-      });
-      change({ kind: "picture", picture: { kind: "own", id: added.id } });
-    } catch {
-      URL.revokeObjectURL(url);
-      say("That picture couldn’t be read.");
-    }
-  }, [change, say]);
+    const outcome = await addKept(file);
+    if (!outcome) return;
+    if (!outcome.ok) return say(outcome.problem.message);
+    const { image, duplicate, scaled, problem } = outcome;
+    if (!(latest.current.picture.kind === "own" && latest.current.picture.id === image.id)) change({ kind: "picture", picture: { kind: "own", id: image.id } });
+    // one line: what matters most first
+    const lasts = problem === "full" ? "This browser’s storage is full, so your picture lasts only until you leave the page." : problem ? "This browser doesn’t keep pictures, so yours lasts only until you leave the page." : null;
+    const said = lasts ?? (scaled ? scaledNote(scaled) : duplicate ? "That picture is already in Your images." : null);
+    if (said) say(said);
+  }, [addKept, change, say]);
   const choosePicture = useCallback((ref: PictureRef) => {
     // the picture in use, chosen again, keeps its framing
     if (ref.kind === latest.current.picture.kind && ref.id === latest.current.picture.id) return;
     change({ kind: "picture", picture: ref });
   }, [change]);
   const removeOwn = useCallback((id: string) => {
-    const gone = own.find((o) => o.id === id);
-    if (!gone) return;
+    if (!own.some((o) => o.id === id)) return;
     if (latest.current.picture.kind === "own" && latest.current.picture.id === id) change({ kind: "picture", picture: { kind: "library", id: OPENING_IMAGE } });
-    setOwn((list) => list.filter((o) => o.id !== id));
-    URL.revokeObjectURL(gone.url);
-    URL.revokeObjectURL(gone.tileUrl);
-    say(`Removed ${gone.name}`);
-  }, [change, own, say]);
+    void removeKept(id);
+    say("Removed your image");
+  }, [change, own, removeKept, say]);
   useEffect(() => {
+    // a pasted file, whatever it says it is: the intake knows a picture by its bytes
     const onPaste = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, [contenteditable=true]")) return;
-      const file = [...(event.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
+      const file = event.clipboardData?.files[0];
       if (!file) return;
       event.preventDefault();
       void addOwn(file);
@@ -624,7 +615,7 @@ export function EffectsEditor({ works, media }: Props) {
     section === "effects" ? sidebar.top : section === "export" ? <div className={styles.panelTop}><ExportKinds value={exportChoice.kind} onChange={(kind) => setExportChoice({ ...exportChoice, kind })} /></div> : null;
   const body: Record<Section, () => ReactNode> = {
     effects: () => sidebar.body,
-    image: () => <ImagePanel api={api} media={media} own={own} onPickFile={() => imageInput.current?.click()} onUse={choosePicture} onRemoveOwn={removeOwn} onViewAll={() => setSheetOpen(true)} />,
+    image: () => <ImagePanel api={api} media={media} own={own} adding={adding} onPickFile={() => imageInput.current?.click()} onUse={choosePicture} onRemoveOwn={removeOwn} onViewAll={() => setSheetOpen(true)} />,
     adjust: () => <AdjustPanel api={api} fresh={fresh} painting={painting} setPainting={setPainting} />,
     colours: () => <ColoursPanel api={api} onFromImage={coloursFromPicture} />,
     text: () => <TextPanel api={api} selected={selectedText} onSelect={setSelectedText} textArea={textArea} onAdd={addTextBlock} onDelete={deleteText} />,
@@ -672,6 +663,18 @@ export function EffectsEditor({ works, media }: Props) {
       data-panel-hidden={!panelShown || undefined}
       data-exporting={section === "export" || undefined}
       data-tips-off={tipsOff || undefined}
+      // A file dropped anywhere on the tool is taken as your image; otherwise the browser would open the file in the editor's place.
+      onDragOver={(event) => {
+        if (event.defaultPrevented || !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(event) => {
+        if (event.defaultPrevented || !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        const file = event.dataTransfer.files[0];
+        if (file) void addOwn(file);
+      }}
     >
       <h1 className={styles.srOnly}>Image Effects</h1>
       <input ref={imageInput} type="file" accept={ACCEPTED.join(",")} hidden onChange={(event) => {

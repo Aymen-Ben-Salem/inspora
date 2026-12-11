@@ -6,10 +6,10 @@ import { libraryImage, libraryUrl } from "@/features/tools/effects/library";
 import type { PictureSource } from "@/features/tools/effects/engine/protocol";
 
 /**
- * One of your images: kept on this device for this visit (ticket 06 keeps them in the browser). The engine draws on
- * its file; tiles on a small copy; the Image tab shows the copy by its address.
+ * One of your images, kept in this browser (own-images.ts). The engine draws on its file; tiles on a small copy; the
+ * Image tab shows the copy by its address. No file name is kept, so none can reach the page.
  */
-export type OwnImage = { id: string; name: string; file: Blob; url: string; tile: Blob; tileUrl: string; w: number; h: number; bytes: number };
+export type OwnImage = { id: string; file: Blob; url: string; tile: Blob; tileUrl: string; w: number; h: number };
 
 const loads = new Map<string, Promise<HTMLImageElement>>();
 /** An image, loaded once a page and kept: library pictures come from our storage, so they ask for CORS. */
@@ -36,10 +36,10 @@ export function loadImage(url: string): Promise<HTMLImageElement> {
 export function pictureSource(ref: PictureRef, media: string, own: readonly OwnImage[], size: "full" | "tile") {
   if (ref.kind === "own") {
     const image = own.find((o) => o.id === ref.id);
-    return image ? { url: size === "tile" ? image.tileUrl : image.url, w: image.w, h: image.h, name: image.name } : null;
+    return image ? { url: size === "tile" ? image.tileUrl : image.url, w: image.w, h: image.h } : null;
   }
   const image = libraryImage(ref.id);
-  return image ? { url: libraryUrl(media, image.id, size), w: image.w, h: image.h, name: image.title } : null;
+  return image ? { url: libraryUrl(media, image.id, size), w: image.w, h: image.h } : null;
 }
 
 /** Up to `count` colours that stand for a picture, darkest first, read from its tile (the Colours tab's From your picture). */

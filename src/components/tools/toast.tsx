@@ -3,11 +3,11 @@
 import { type RefObject, useCallback, useEffect, useState } from "react";
 import styles from "./tools.module.css";
 
-/** A short message at the foot of the screen, sometimes with Undo. */
-export type Toast = { text: string; undo?: () => void };
+/** A short message at the foot of the screen, sometimes with Undo, or one other thing to do about it. */
+export type Toast = { text: string; undo?: () => void; action?: { label: string; run: () => void } };
 
 /** A toast stays at least this long, and longer for longer words: about the time it takes to read them. */
-export const toastMs = (toast: Toast) => Math.max(toast.undo ? 5000 : 2600, 1800 + 55 * toast.text.length);
+export const toastMs = (toast: Toast) => Math.max(toast.undo || toast.action ? 5000 : 2600, 1800 + 55 * toast.text.length);
 
 /**
  * The editor's toast. `say` shows words (with Undo when given what it undoes); `showToast` a toast as it is. The
@@ -40,7 +40,7 @@ export function ToastPill({ toast, shown, pillRef, overViewer }: { toast: Toast 
       <p className={styles.srOnly} role="status">{shown ? toast?.text : ""}</p>
       <div ref={pillRef} className={styles.toast} data-show={shown || undefined} data-over-viewer={overViewer || undefined} inert={!shown}>
         <span aria-hidden="true">{toast?.text}</span>
-        {toast?.undo ? <button type="button" onClick={toast.undo}>Undo</button> : null}
+        {toast?.undo ? <button type="button" onClick={toast.undo}>Undo</button> : toast?.action ? <button type="button" onClick={toast.action.run}>{toast.action.label}</button> : null}
       </div>
     </>
   );

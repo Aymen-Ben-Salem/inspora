@@ -4,7 +4,7 @@ import { monoFamily } from "../engine/helpers/fonts";
 import { groundModel } from "../engine/helpers/ground";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { readGrid } from "../engine/helpers/read";
-import { bilinear, blur, clamp01, smooth, tunedColours } from "../engine/grid";
+import { bilinear, blur, clamp01, smooth, steadyTone, tunedColours } from "../engine/grid";
 import { boxBlur, resize } from "../engine/gpu/passes";
 import { ghash, mulberry32 } from "../engine/random";
 
@@ -171,9 +171,11 @@ export function rainOf(seed: number, s: Settings, count: number, W: number, H: n
  * and the ground goes dark.
  */
 export function rainLight(grid: ArrayLike<number>, cols: number, rows: number, tone: { contrast: number; light: number; invert: boolean }): Float32Array {
-  const n = cols * rows, c = tunedColours(grid, tone), L = new Float32Array(n), hist = new Uint32Array(256);
+  // grid.ts `tunedColours` a byte at a time: a channel's tuned value depends on its byte alone
+  const n = cols * rows, tuned = new Float32Array(256), L = new Float32Array(n), hist = new Uint32Array(256);
+  for (let v = 0; v < 256; v++) tuned[v] = tunedColours([v, 0, 0, 0], tone)[0];
   for (let i = 0; i < n; i++) {
-    const l = (0.2126 * c[i * 3] + 0.7152 * c[i * 3 + 1] + 0.0722 * c[i * 3 + 2]) / 255;
+    const l = (0.2126 * tuned[grid[i * 4]] + 0.7152 * tuned[grid[i * 4 + 1]] + 0.0722 * tuned[grid[i * 4 + 2]]) / 255;
     L[i] = l;
     hist[Math.min(255, (l * 255) | 0)]++;
   }
@@ -188,8 +190,20 @@ export function rainLight(grid: ArrayLike<number>, cols: number, rows: number, t
   return L;
 }
 
+/** The atlases made last, by glyph set, size and family: a drag of anything but Size or Glyphs draws the same ones. */
+const atlases = new Map<string, ReturnType<typeof drawAtlas>>();
+function glyphAtlas(set: string, glyphs: readonly Glyph[], gpx: number, family: string) {
+  const key = `${set}|${gpx}|${family}`;
+  let atlas = atlases.get(key);
+  if (atlas) atlases.delete(key);
+  else atlas = drawAtlas(glyphs, gpx, family);
+  atlases.set(key, atlas);
+  if (atlases.size > 6) atlases.delete(atlases.keys().next().value!);
+  return atlas;
+}
+
 /** Every glyph once at `gpx` pixels, white on clear, in cells 16 to a row: bytes with white in every texel, coverage in alpha. */
-function glyphAtlas(glyphs: readonly Glyph[], gpx: number, family: string) {
+function drawAtlas(glyphs: readonly Glyph[], gpx: number, family: string) {
   const cw = Math.ceil(gpx * 0.78) + 4, ch = Math.ceil(gpx * 1.05) + 4, per = 16, width = cw * per, height = ch * Math.ceil(glyphs.length / per);
   const canvas = new OffscreenCanvas(width, height), g = canvas.getContext("2d", { willReadFrequently: true });
   if (!g) throw new Error("No 2D canvas to draw the glyphs on.");
@@ -294,19 +308,30 @@ vec3 shade(vec2 at) {
 }
 ${averagedMain("shade")}`;
 
+/** The mottle's seeded noise, nw × nh bytes, kept for the last seed and size. */
+let mottleKept: { key: string; noise: Uint8Array } | null = null;
+function mottle(seed: number, nw: number, nh: number): Uint8Array {
+  const key = `${seed}|${nw}|${nh}`;
+  if (mottleKept?.key === key) return mottleKept.noise;
+  const random = mulberry32(seed * 131 + 17), noise = new Uint8Array(nw * nh);
+  for (let i = 0; i < noise.length; i++) noise[i] = Math.round(random() ** 1.3 * 255);
+  mottleKept = { key, noise };
+  return noise;
+}
+
 const rainEffect: Effect = {
   shaders: [BLACK, GRADE],
   async render(gpu, input) {
     const { width: W, height: H } = input.full, { values, colours } = input, w = input.size.width, h = input.size.height, kx = w / W, ky = h / H;
     // the light, on a grid about 420 rows tall
     const gq = Math.max(1, H / 420), gw = Math.max(2, Math.round(W / gq)), gh = Math.max(2, Math.round(H / gq));
-    const lightGrid = readGrid(gpu, input.source, gw, gh), { tone } = input;
+    const lightGrid = readGrid(gpu, input.source, gw, gh), tone = steadyTone(input.tone); // a redraw a hair apart keeps the light
     const { G, LG } = keptFor(lightsOf, lightGrid, `${tone.contrast}|${tone.light}|${tone.invert}`, () => {
       const G = rainLight(lightGrid, gw, gh, tone);
       return { G, LG: blur(G, gw, gh, 1) };
     });
     const lightAt = (x: number, y: number) => Math.max(0, bilinear(LG, gw, gh, x / gq, y / gq)) ** 0.8; // a little lift: a face in mid tone still rains
-    const glyphs = glyphsOf(choice(values, "glyphs"));
+    const set = choice(values, "glyphs"), glyphs = glyphsOf(set);
     const rain = rainOf(input.seed, { size: num(values, "size"), density: num(values, "density"), tail: num(values, "tail"), depth: num(values, "depth") }, glyphs.length, W, H, lightAt);
 
     // the glyphs' light: white sprites added on black
@@ -316,7 +341,7 @@ const rainEffect: Effect = {
     for (const layer of rain.layers) {
       if (!layer.glyphs.length) continue;
       // set at the full size; a draft reads the atlas averaged down (its mipmaps), so its glyphs are the full ones made smaller
-      const atlas = glyphAtlas(glyphs, layer.gpx, family), cells = gpu.upload(atlas.width, atlas.height, "rgba8", atlas.data), n = layer.glyphs.length / 4, marks = new Float32Array(n * 9);
+      const atlas = glyphAtlas(set, glyphs, layer.gpx, family), cells = gpu.upload(atlas.width, atlas.height, "rgba8", atlas.data), n = layer.glyphs.length / 4, marks = new Float32Array(n * 9);
       if (kx < 1 || ky < 1) gpu.mipmaps(cells);
       for (let i = 0; i < n; i++) mark(marks, i, layer.glyphs[i * 4] * kx, layer.glyphs[i * 4 + 1] * ky, atlas.cw * kx, atlas.ch * ky, layer.glyphs[i * 4 + 2], layer.glyphs[i * 4 + 3]);
       gpu.marks(light, "sprites", marks, "add", { surface: cells, cell: [atlas.cw, atlas.ch], per: atlas.per });
@@ -340,8 +365,7 @@ const rainEffect: Effect = {
     gpu.release(half);
 
     // the mottle: a seeded noise a cell about 0.5% of the height across, and a coarser read of it over it
-    const random = mulberry32(input.seed * 131 + 17), sq = Math.max(1.5, H * 0.005), nw = Math.ceil(W / sq) + 2, nh = Math.ceil(H / sq) + 2, noise = new Uint8Array(nw * nh);
-    for (let i = 0; i < noise.length; i++) noise[i] = Math.round(random() ** 1.3 * 255);
+    const sq = Math.max(1.5, H * 0.005), nw = Math.ceil(W / sq) + 2, nh = Math.ceil(H / sq) + 2, noise = mottle(input.seed, nw, nh);
     const speck = gpu.upload(nw, nh, "r8", noise), grid = gpu.upload(gw, gh, "r32f", G), out = gpu.target(w, h);
     gpu.draw(GRADE, out, {
       u_full: [W, H],

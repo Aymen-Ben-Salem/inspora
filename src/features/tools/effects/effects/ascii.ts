@@ -2,8 +2,8 @@ import { lightMarks, lum, markColour, type Rgb } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
 import { averagedMain } from "../engine/helpers/averaged";
-import { boxBlur, blur3 as blur3Surface } from "../engine/gpu/passes";
-import { bilinear, blur, blur3, clamp01, coverage, stretchedLight, toned } from "../engine/grid";
+import { boxBlur, blur3 as blur3Surface, sample, type Source } from "../engine/gpu/passes";
+import { bilinear, blur, blur3, clamp01, coverage, stretchedLight, stretchOf, toned } from "../engine/grid";
 import { monoFamily } from "../engine/helpers/fonts";
 import { readGrid } from "../engine/helpers/read";
 import { type Kept, keptFor } from "../engine/helpers/kept";
@@ -199,6 +199,15 @@ export function edgeCharsOnCpu(fine: Uint8Array, cols: number, rows: number, ton
 // guided filter's two coefficients a cell, blurred, the tone a sample with them read between cells, three boxes of
 // radius 1, then a cell's 16 Sobel samples binned and its character's code (EDGE_CODES) written, so only cols × rows
 // come back.
+// The fine grid's light, stretched as grid.ts `stretchedLight` stretches it, from its RGBA bytes
+const STRETCH = `
+uniform sampler2D u_pic;
+uniform vec2 u_stretch;       // from, span
+void main() {
+  vec3 c = floor(texelFetch(u_pic, ivec2(gl_FragCoord.xy), 0).rgb * 255.0 + 0.5);
+  o_col = vec4(clamp(((0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255.0 - u_stretch.x) / u_stretch.y, 0.0, 1.0), 0.0, 0.0, 1.0);
+}`;
+
 const MOMENTS = `
 uniform sampler2D u_light; // the fine grid's
 void main() {
@@ -277,10 +286,14 @@ void main() {
  * edgeCharsOnCpu on the GPU: the same characters bar float rounding, and only a byte a cell read back. Null on a
  * device without 32-bit float targets, where the filter's variance would round away.
  */
-export function edgeCharsOnGpu(gpu: Gpu, fine: Uint8Array, cols: number, rows: number, tone: Pick<EffectInput["tone"], "contrast" | "light">, edges: number): (string | null)[] | null {
+export function edgeCharsOnGpu(gpu: Gpu, fine: Uint8Array, cols: number, rows: number, tone: Pick<EffectInput["tone"], "contrast" | "light">, edges: number, source?: Source): (string | null)[] | null {
   if (gpu.float !== "rgba32f") return null;
-  const w = cols * 4, h = rows * 4, r = cellReach(cols, rows), f = gpu.float;
-  const L = gpu.upload(w, h, "r32f", stretchedLight(fine, w, h)), moments = gpu.target(cols, rows, f);
+  const w = cols * 4, h = rows * 4, r = cellReach(cols, rows), f = gpu.float, { from, span } = stretchOf(fine, w * h);
+  // the light is stretched on the GPU from the picture sampled again (the fine grid's bytes, read back only to be stretched)
+  const picture = source ? sample(gpu, source, w, h) : gpu.upload(w, h, "rgba8", fine), L = gpu.target(w, h, gpu.floatOne);
+  gpu.draw(STRETCH, L, { u_pic: picture, u_stretch: [from, span] });
+  gpu.release(picture);
+  const moments = gpu.target(cols, rows, f);
   gpu.draw(MOMENTS, moments, { u_light: L });
   const means = boxBlur(gpu, moments, r, 1), coeffs = gpu.target(cols, rows, f);
   gpu.draw(COEFFS, coeffs, { u_means: means, u_eps: EA_EPS });
@@ -303,7 +316,7 @@ function fineEdges(gpu: Gpu, input: Pick<EffectInput, "source" | "tone">, cols: 
     keptEdges,
     fine,
     `${contrast}|${light}|${edges}`,
-    () => edgeCharsOnGpu(gpu, fine, cols, rows, input.tone, edges) ?? edgeCharsOnCpu(fine, cols, rows, input.tone, edges),
+    () => edgeCharsOnGpu(gpu, fine, cols, rows, input.tone, edges, input.source) ?? edgeCharsOnCpu(fine, cols, rows, input.tone, edges),
   );
 }
 
@@ -412,7 +425,7 @@ vec3 typed(vec2 at) {
 ${averagedMain("typed")}`;
 
 const asciiEffect: Effect = {
-  shaders: [TYPED, MOMENTS, COEFFS, TONE, BINS],
+  shaders: [TYPED, STRETCH, MOMENTS, COEFFS, TONE, BINS],
   async render(gpu, input) {
     const { width: W, height: H } = input.full, layout = await asciiLayout(gpu, input), { cols, rows } = layout;
     const chars = [...new Set(layout.marks.map((m) => m.ch))], index = new Map(chars.map((c, i) => [c, i]));

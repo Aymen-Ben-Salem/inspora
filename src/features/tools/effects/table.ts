@@ -484,7 +484,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "voxel",
     name: "Voxel",
     category: "pixel",
-    unbuilt: true,
     description: "The picture built of cubes that rise with the light.",
     settings: [
       { type: "number", key: "detail", label: "Cubes", min: 12, max: 120, step: 1, value: 72 },

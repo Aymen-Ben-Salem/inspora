@@ -53,6 +53,9 @@ const CASES: Case[] = [
   { name: "burn", id: "burn", scale: 2 },
   { name: "burn-point-bottom-heavy", id: "burn", values: { aim: "point", from: "bottom", at: 0.45, edge: 0.9, char: 1, ember: 1, ash: 1, seed: 12 }, scale: 2 },
   { name: "burn-point-left-quiet-light", id: "burn", values: { aim: "point", from: "left", at: 0.6, edge: 0.2, char: 0.2, ember: 0, ash: 0, paper: "#f4efe4" }, tone: { invert: true }, scale: 2 },
+  { name: "voxel", id: "voxel", values: { detail: 30 }, scale: 2 },
+  { name: "voxel-tall-few", id: "voxel", values: { detail: 16, height: 1, colours: 5, paper: "#e9e4da" }, scale: 2 },
+  { name: "voxel-flat-fine", id: "voxel", values: { detail: 60, height: 0 }, scale: 2 },
 ];
 
 /** Effects that need float targets: on a device without them they refuse in words, as Paint does. */
@@ -127,6 +130,8 @@ describe("the Pixel and Glitch effects", () => {
     ["dust", { aim: "point", dir: "up", at: 0.5, size: 0 }, 2],
     ["burn", {}, 2],
     ["burn", { aim: "point", from: "bottom", at: 0.45, ember: 1, ash: 1 }, 2],
+    ["voxel", { detail: 30 }, 2],
+    ["voxel", { detail: 16, height: 1, colours: 5 }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

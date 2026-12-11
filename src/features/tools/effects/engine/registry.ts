@@ -34,6 +34,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   photocopy: () => import("../effects/photocopy"),
   dust: () => import("../effects/dust"),
   burn: () => import("../effects/burn"),
+  voxel: () => import("../effects/voxel"),
   // Drawn (ticket 09)
   paint: () => import("../effects/paint"),
   // Glass and lens (ticket 10)

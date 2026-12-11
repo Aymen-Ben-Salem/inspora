@@ -3,6 +3,7 @@ import type { Surface } from "../engine/gpu/gpu";
 import { boxBlur } from "../engine/gpu/passes";
 import { blur, toned } from "../engine/grid";
 import { groundModel } from "../engine/helpers/ground";
+import { type Kept, keptFor } from "../engine/helpers/kept";
 import { fieldOf, readGrid } from "../engine/helpers/read";
 
 // Photocopy: a copy of a copy. Each copy sharpens a little, cuts at a toner level that wanders across the page, and
@@ -80,21 +81,28 @@ void main() {
   o_col = vec4(mix(u_paper, u_ink, a) / 255.0, 1.0);
 }`;
 
+/**
+ * A subject on a plain ground, judged before Light, which lifts a dark backdrop: its distance from the ground, a little
+ * soft, or null on a busy or dark ground. It hangs on the grid alone, so it is kept with it.
+ */
+function groundOf(T0: Float32Array, cols: number, rows: number, sh: number): Float32Array | null {
+  const { k, distance } = groundModel(T0, cols, rows);
+  if (!distance) return null;
+  const lifted = new Float32Array(T0.length);
+  for (let i = 0; i < T0.length; i++) lifted[i] = T0[i] + (distance[i] - T0[i]) * k;
+  return blur(lifted, cols, rows, sh);
+}
+
+const grounds: Kept<Float32Array | null> = new WeakMap();
+
 const photocopyEffect: Effect = {
   shaders: [COPY, TONER, PAPER],
   render(gpu, input) {
     const { width: W, height: H } = input.full, { values, colours, tone } = input;
     const rows = Math.min(H, COPY_ROWS), cols = Math.max(4, Math.round((W * rows) / H)), sh = Math.max(1, Math.round(rows / 300));
     const toner = num(values, "toner"), copies = num(values, "gens"), edges = num(values, "edges");
-    const T0 = fieldOf(readGrid(gpu, input.source, cols, rows), cols, rows), fmt = gpu.float;
-    // a subject on a plain ground, judged before Light, which lifts a dark backdrop: its distance from the ground
-    const { k, distance } = groundModel(T0, cols, rows);
-    let ground: Float32Array | null = null;
-    if (distance) {
-      const lifted = new Float32Array(T0.length);
-      for (let i = 0; i < T0.length; i++) lifted[i] = T0[i] + (distance[i] - T0[i]) * k;
-      ground = blur(lifted, cols, rows, sh);
-    }
+    const grid = readGrid(gpu, input.source, cols, rows), T0 = fieldOf(grid, cols, rows), fmt = gpu.floatOne;
+    const ground = keptFor(grounds, grid, "ground", () => groundOf(T0, cols, rows, sh));
     let L: Surface = gpu.upload(cols, rows, "r32f", toned(T0, tone.contrast, tone.light));
     for (let g = 0; g < copies; g++) {
       const B = boxBlur(gpu, L, sh * 2, 1, fmt), copy = gpu.target(cols, rows, fmt);

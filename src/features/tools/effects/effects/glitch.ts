@@ -36,21 +36,26 @@ export type SortSettings = {
 function studio(T: Float32Array, cols: number, rows: number): boolean {
   const ring = Math.max(1, Math.round(Math.min(cols, rows) * 0.06)), B = blur(T, cols, rows, Math.max(1, ring >> 1));
   const side = [0, 0, 0, 0], count = [0, 0, 0, 0];
-  for (let y = 0; y < rows; y++)
+  for (let y = 0; y < rows; y++) {
+    const top = y < ring, bottom = y >= rows - ring, across = top || bottom; // a row of the ring's top or bottom side, or just its ends
     for (let x = 0; x < cols; x++) {
+      if (!across && x === ring) x = Math.max(ring, cols - ring);
       const i = y * cols + x, d = Math.abs(T[i] - B[i]);
-      const on = [y < ring, y >= rows - ring, x < ring, x >= cols - ring];
-      for (let k = 0; k < 4; k++)
-        if (on[k]) {
-          side[k] += d;
-          count[k]++;
-        }
+      const on = (k: number) => {
+        side[k] += d;
+        count[k]++;
+      };
+      if (top) on(0);
+      if (bottom) on(1);
+      if (x < ring) on(2);
+      if (x >= cols - ring) on(3);
     }
+  }
   return side.every((v, k) => v / count[k] < 0.045);
 }
 
-/** The light the band is read from: the toned light, or on a studio shot the subject's softened distance from the ground. */
-function bandLight(L: Float32Array, cols: number, rows: number): Float32Array | null {
+/** On a studio shot, the subject's softened distance from the ground, which the band is read from; else null. */
+export function bandLight(L: Float32Array, cols: number, rows: number): Float32Array | null {
   if (!studio(L, cols, rows)) return null;
   const { k, distance } = groundModel(L, cols, rows);
   if (!distance) return null;
@@ -75,11 +80,12 @@ function keysOf(rgba: Uint8Array, L: Float32Array, by: string): Uint16Array {
 
 /**
  * Sorts a picture's pixels along its lanes, in place: `rgba` its bytes and `L` its toned light, cols × rows, rows top
- * first. Returns the light at which Custom inks split, or −1 to split at the picture's own median.
+ * first; `studioBand` is bandLight's for L. Returns the light at which Custom inks split, or −1 to split at the
+ * picture's own median.
  */
-export function pixelSort(rgba: Uint8Array, L: Float32Array, cols: number, rows: number, s: SortSettings): number {
+export function pixelSort(rgba: Uint8Array, L: Float32Array, cols: number, rows: number, s: SortSettings, studioBand: Float32Array | null): number {
   const lo = Math.min(s.low, s.high), hi = Math.max(s.low, s.high), n = cols * rows;
-  let G = bandLight(L, cols, rows), plain = G !== null;
+  let G = studioBand, plain = G !== null;
   if (G) {
     // only when the band of light is mostly the ground (a dark subject on a light backdrop): otherwise the subject is in it already
     let band = 0, ground = 0;
@@ -99,7 +105,10 @@ export function pixelSort(rgba: Uint8Array, L: Float32Array, cols: number, rows:
   const idx = new Int32Array(len), keys = new Uint32Array(len), tL = new Float32Array(len), tR = new Uint8Array(len), tG = new Uint8Array(len), tB = new Uint8Array(len);
   const random = mulberry32(s.seed * 131 + 9), cap = sort && s.length < 1 ? Math.max(2, s.length * len * (plain ? 1.25 : 1)) : 0;
   const s0 = Math.min(0, shear[len - 1]), s1 = Math.max(0, shear[len - 1]);
-  const inBand = (p: number) => p >= 0 && B[p] >= lo && B[p] <= hi;
+  // which pixels are in the band, read once: a sorted run keeps its light within the band, and lanes don't share pixels
+  const inside = new Uint8Array(n);
+  for (let p = 0; p < n; p++) inside[p] = B[p] >= lo && B[p] <= hi ? 1 : 0;
+  const inBand = (p: number) => p >= 0 && inside[p] === 1;
   let bandMid = -1;
   if (s.inks && !plain) {
     const hist = new Uint32Array(256);
@@ -195,7 +204,7 @@ void main() {
   o_col = u_hard ? texelFetch(u_sorted, min(ivec2(gl_FragCoord.xy * vec2(s) / u_size), s - 1), 0) : texture(u_sorted, gl_FragCoord.xy / u_size);
 }`;
 
-const sorted: Kept<Uint8Array> = new WeakMap();
+const sorted: Kept<Uint8Array> = new WeakMap(), bands: Kept<Float32Array | null> = new WeakMap();
 
 const glitchEffect: Effect = {
   shaders: [SHOW],
@@ -217,7 +226,8 @@ const glitchEffect: Effect = {
     const inks = colours.original ? null : { ink: colours.ink, paper: colours.paper };
     const bytes = keptFor(sorted, grid, JSON.stringify([s, tone, inks]), () => {
       const rgba = grid.slice(), L = toned(fieldOf(grid, cols, rows), tone.contrast, tone.light);
-      return coloured(rgba, L, pixelSort(rgba, L, cols, rows, s), inks, tone);
+      const band = keptFor(bands, grid, `${tone.contrast}|${tone.light}`, () => bandLight(L, cols, rows)); // a drag of the sort's own settings reads it again
+      return coloured(rgba, L, pixelSort(rgba, L, cols, rows, s, band), inks, tone);
     }, 2);
     const pic = gpu.upload(cols, rows, "rgba8", bytes);
     if (cols === input.size.width && rows === input.size.height) return pic;

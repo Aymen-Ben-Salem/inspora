@@ -1219,7 +1219,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "photogram",
     name: "Photogram",
     category: "light",
-    unbuilt: true,
     description: "A print made without a camera: layers darken where they overlap.",
     settings: [
       { type: "number", key: "cells", label: "Cells", min: 0, max: 1, step: 0.01, value: 0.75 },

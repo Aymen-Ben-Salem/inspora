@@ -47,6 +47,10 @@ const CASES: Case[] = [
   { name: "fog", id: "fog" },
   { name: "fog-thick-drifted", id: "fog", values: { amount: 1, cover: 0.8, smoke: 1, shine: 1, size: 0.8, angle: -30, drift: 0.7, seed: 11 } },
   { name: "fog-thin-inverted", id: "fog", values: { cover: 0.2, smoke: 0, shine: 0 }, tone: { invert: true, contrast: 1.2 } },
+  { name: "photogram", id: "photogram" },
+  { name: "photogram-dense-veins", id: "photogram", values: { cells: 1, veins: 1, edges: 1, layers: 6, seed: 21 } },
+  { name: "photogram-plain-silhouette", id: "photogram", values: { cells: 0, edges: 0, layers: 1, dust: 0 }, tone: { contrast: 1.3 } },
+  { name: "photogram-dusty", id: "photogram", values: { dust: 1, cells: 0.4 }, tone: { light: 0.2 } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -130,6 +134,8 @@ describe("the Light and colour effects", () => {
       ["light", { mode: "bloom", disperse: 1 }],
       ["fog", {}],
       ["fog", { cover: 1, shine: 1 }],
+      ["photogram", {}],
+      ["photogram", { cells: 1, veins: 1, edges: 1, dust: 1 }],
     ] as const)("%s (%j) draws much the same", async (id, values) => {
       const floats = await draw({ name: id, id, values }, false, 2), there = await draw({ name: id, id, values }, false, 2, page);
       expect(difference(there, floats).mean).toBeLessThan(1);
@@ -167,6 +173,9 @@ describe("the Light and colour effects", () => {
     ["fog", {}, 4],
     ["fog", { cover: 0.9, smoke: 1, shine: 1 }, 4],
     ["fog", { drift: 1 }, 2],
+    ["photogram", {}, 4],
+    ["photogram", { cells: 1, veins: 1, edges: 1, layers: 6 }, 4],
+    ["photogram", { dust: 1, cells: 0 }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

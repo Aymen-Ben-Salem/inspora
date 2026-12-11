@@ -1273,7 +1273,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "light",
     name: "Light",
     category: "light",
-    unbuilt: true,
     description: "Rays, stars, streaks, bokeh or bloom from the brightest parts.",
     kind: "mode",
     settings: [

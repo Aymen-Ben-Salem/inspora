@@ -37,6 +37,13 @@ const CASES: Case[] = [
   { name: "wind", id: "wind" },
   { name: "wind-diagonal-strong", id: "wind", values: { angle: 35, amount: 1, length: 0.9, thresh: 0.1, streaks: 1, dim: 0.5, seed: 30 } },
   { name: "wind-up-even-inverted", id: "wind", values: { angle: -90, streaks: 0, length: 0.3 }, tone: { invert: true, contrast: 1.2 } },
+  { name: "light", id: "light" },
+  { name: "light-rays-point-cool", id: "light", values: { aim: "point", cx: 0.2, cy: 0.1, length: 1, tint: "cool", thresh: 0.2 } },
+  { name: "light-stars", id: "light", values: { mode: "star", amount: 1, thresh: 0.3 } },
+  { name: "light-streaks-white", id: "light", values: { mode: "streak", tint: "white", length: 0.3 }, tone: { invert: true } },
+  { name: "light-bokeh", id: "light", values: { mode: "bokeh", length: 0.8, seed: 3, thresh: 0.2 } },
+  { name: "light-bloom", id: "light", values: { mode: "bloom", tint: "white" } },
+  { name: "light-bloom-dispersed", id: "light", values: { mode: "bloom", disperse: 1, length: 1, amount: 0.9 }, tone: { contrast: 1.2 } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -115,6 +122,9 @@ describe("the Light and colour effects", () => {
       ["plate", { kind: "daguerreotype", age: 1 }],
       ["wind", {}],
       ["wind", { angle: 120, thresh: 0 }],
+      ["light", {}],
+      ["light", { mode: "star" }],
+      ["light", { mode: "bloom", disperse: 1 }],
     ] as const)("%s (%j) draws much the same", async (id, values) => {
       const floats = await draw({ name: id, id, values }, false, 2), there = await draw({ name: id, id, values }, false, 2, page);
       expect(difference(there, floats).mean).toBeLessThan(1);
@@ -145,6 +155,10 @@ describe("the Light and colour effects", () => {
     ["wind", {}, 4],
     ["wind", { angle: 35, amount: 1, thresh: 0, streaks: 1 }, 4],
     ["wind", { angle: 180 }, 2],
+    ["light", {}, 4],
+    ["light", { mode: "streak" }, 4],
+    ["light", { mode: "bokeh" }, 4],
+    ["light", { mode: "bloom", disperse: 1 }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

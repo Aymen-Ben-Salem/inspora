@@ -62,6 +62,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   palette: () => import("../effects/palette"),
   plate: () => import("../effects/plate"),
   wind: () => import("../effects/wind"),
+  light: () => import("../effects/light"),
   // Material (ticket 12)
 };
 

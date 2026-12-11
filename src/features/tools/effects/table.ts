@@ -561,7 +561,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "vhs",
     name: "VHS",
     category: "glitch",
-    unbuilt: true,
     description: "A worn tape: colour bleed, tracking errors and noise.",
     settings: [
       { type: "number", key: "track", label: "Tracking", min: 0, max: 1, step: 0.01, value: 0.45 },

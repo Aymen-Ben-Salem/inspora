@@ -33,6 +33,9 @@ const CASES: Case[] = [
   { name: "jpeg-best-quality", id: "jpeg", values: { quality: 1 }, scale: 2 },
   { name: "jpeg-corrupt", id: "jpeg", values: { mode: "corrupt", quality: 0.3, damage: 0.8, seed: 11 }, scale: 2 },
   { name: "jpeg-mosh-inverted", id: "jpeg", values: { mode: "mosh", quality: 0.2, damage: 0.7 }, tone: { invert: true }, scale: 2 },
+  { name: "vhs", id: "vhs", scale: 3 },
+  { name: "vhs-worn-rec", id: "vhs", values: { track: 1, bleed: 1, noise: 0.9, crease: 1, osd: "rec", seed: 23 }, scale: 3 },
+  { name: "vhs-clean-off-inverted", id: "vhs", values: { track: 0, bleed: 0, noise: 0, crease: 0, osd: "off" }, tone: { invert: true }, scale: 2 },
 ];
 
 /** Effects that need float targets: on a device without them they refuse in words, as Paint does. */
@@ -95,6 +98,8 @@ describe("the Pixel and Glitch effects", () => {
     ["crt", { detail: 30, mask: "slot", curve: 0 }, 4],
     ["jpeg", {}, 4],
     ["jpeg", { mode: "mosh", damage: 0.7 }, 4],
+    ["vhs", {}, 3],
+    ["vhs", { track: 1, noise: 0.9, crease: 1, osd: "rec" }, 3],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

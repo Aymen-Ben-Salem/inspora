@@ -1,3 +1,4 @@
+import { rgbOf } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { boxBlur } from "../engine/gpu/passes";
@@ -26,10 +27,9 @@ import { mulberry32, valueNoise } from "../engine/random";
 export const RIM = ["#fffdf6", "#fff1c9", "#ffe08a", "#ffc35c", "#ff9f45", "#f6763d", "#e2533f", "#c23a4a", "#962f57", "#6a2a5c", "#45264f"];
 export const WASH = ["#ffd9a0", "#ffbf8a", "#f59e86", "#e4849a", "#c47bb0", "#9d86c8", "#c47bb0", "#f59e86", "#ffd9a0"];
 
-const hexRgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 /** The stops blended evenly into `n` RGBA texels (0..255, alpha unused), as his rampLUT. */
 function ramp(stops: readonly string[], n: number): Float32Array {
-  const C = stops.map(hexRgb), out = new Float32Array(n * 4);
+  const C = stops.map((h) => rgbOf(h)), out = new Float32Array(n * 4);
   for (let i = 0; i < n; i++) {
     const t = (i / (n - 1)) * (C.length - 1), a = Math.min(C.length - 2, t | 0), f = t - a;
     for (let c = 0; c < 3; c++) out[i * 4 + c] = C[a][c] + (C[a + 1][c] - C[a][c]) * f;

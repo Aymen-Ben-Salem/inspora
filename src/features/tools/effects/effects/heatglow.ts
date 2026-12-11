@@ -25,7 +25,7 @@ import { bilinear, blur, blur3, clamp01, smooth } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
 import { type Kept, keptFor } from "../engine/helpers/kept";
-import { type Key, subjectKey } from "../engine/helpers/key";
+import { type Key, otsu64, subjectKey } from "../engine/helpers/key";
 import { oklabOfBytes } from "../engine/helpers/oklab";
 import { readGrid } from "../engine/helpers/read";
 
@@ -49,24 +49,7 @@ export function layoutOf(W: number, H: number, size: number) {
 type Layout = ReturnType<typeof layoutOf>;
 
 /** The heat source: D in the picture's box, how densely it is inked (kG), where it sits and its wide glow G. */
-type Source = { D: Float32Array; kG: number; bx0: number; bx1: number; by0: number; by1: number; G: Float32Array; gw: number; gh: number; q: number };
-
-/** Otsu's split of 64 bins: the bin edge, 0..64, with the most variance between the two sides. */
-function otsu64(h: Float64Array, count: number): number {
-  let sum = 0;
-  for (let i = 0; i < 64; i++) sum += i * h[i];
-  let wB = 0, sB = 0, best = 0, t = 32;
-  for (let i = 0; i < 64; i++) {
-    wB += h[i];
-    if (!wB) continue;
-    const wF = count - wB;
-    if (!wF) break;
-    sB += i * h[i];
-    const v = wB * wF * (sB / wB - (sum - sB) / wF) ** 2;
-    if (v > best) [best, t] = [v, i + 0.5];
-  }
-  return t;
-}
+type Heat = { D: Float32Array; kG: number; bx0: number; bx1: number; by0: number; by1: number; G: Float32Array; gw: number; gh: number; q: number };
 
 /** On a busy photo the heat is its light: the lighter side of an Otsu split, less light that runs into the top or sides. */
 function lightKey(Lf: Float32Array, pw: number, ph: number, K: Key) {
@@ -108,7 +91,7 @@ function lightKey(Lf: Float32Array, pw: number, ph: number, K: Key) {
 }
 
 /** The heat source in the picture's box (pw × ph of toned RGBA bytes `pd`), as his steps 1–3. */
-export function sourceOf(pd: Uint8Array, K: Key, L: Layout, mode: Mode, fill: Fill): Source {
+export function heatOf(pd: Uint8Array, K: Key, L: Layout, mode: Mode, fill: Fill): Heat {
   const { fw, fh, gs, pw, ph, px0, py0, Lr } = L, np = pw * ph, kc = K.cols, kr = K.rows, t = K.t;
   const cf = mode === "auto" ? smooth(0.3, 0.75, K.conf) : 1, Mc = K.M, keep = blur(Float32Array.from(Mc, (v) => smooth(0.2, 0.5, v)), kc, kr, 3); // ground specks out, a margin round the subject in
   // the distance to the ground model at full detail
@@ -284,7 +267,7 @@ vec3 heat(vec2 at) {
 }
 ${averagedMain("heat")}`;
 
-const kept: Kept<Source> = new WeakMap();
+const kept: Kept<Heat> = new WeakMap();
 
 /** The picture's box as his framePx gave it: Contrast, Light and Invert on its bytes. */
 function tonedBytes(grid: Uint8Array, tone: { contrast: number; light: number; invert: boolean }): Uint8Array {
@@ -309,7 +292,7 @@ const heatglow: Effect = {
     const { width: W, height: H } = input.full, { values, colours, tone } = input, size = num(values, "size");
     const mode = choice(values, "subject") as Mode, fill = choice(values, "fill") as Fill, L = layoutOf(W, H, size), { fw, fh, gs, pw, ph, px0, py0, Lr } = L;
     const grid = readGrid(gpu, input.source, pw, ph);
-    const src = keptFor(kept, grid, `${fw}x${fh}|${tone.contrast}|${tone.light}|${tone.invert}|${mode}|${fill}`, () => sourceOf(tonedBytes(grid, tone), subjectKey(gpu, input.source, pw, ph), L, mode, fill));
+    const src = keptFor(kept, grid, `${fw}x${fh}|${tone.contrast}|${tone.light}|${tone.invert}|${mode}|${fill}`, () => heatOf(tonedBytes(grid, tone), subjectKey(gpu, input.source, pw, ph), L, mode, fill));
     const d = gpu.upload(pw, ph, "r32f", src.D), s0 = gpu.target(fw, fh, gpu.floatOne);
     gpu.draw(FILL, s0, { u_d: d, u_at: [px0, py0] });
     const S = boxBlur(gpu, s0, Math.max(1, Math.round((0.005 * Lr) / gs)), 1), B = boxBlur(gpu, s0, Math.max(1, Math.round((0.018 * Lr) / gs)), 3);

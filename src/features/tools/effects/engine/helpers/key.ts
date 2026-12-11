@@ -15,6 +15,23 @@ import { readGrid } from "./read";
 /** Where the subject lies on a coarse grid (`data`, RGBA bytes), keyed off a ground modelled from the edge ring, and how far to trust it. */
 export type Key = { cols: number; rows: number; data: Uint8Array; M: Float32Array; G: Float32Array[]; t: number; conf: number };
 
+/** Otsu's split of 64 bins: the bin edge, 0..64, with the most variance between the two sides. */
+export function otsu64(h: Float64Array, count: number): number {
+  let sum = 0;
+  for (let i = 0; i < 64; i++) sum += i * h[i];
+  let wB = 0, sB = 0, best = 0, t = 32;
+  for (let i = 0; i < 64; i++) {
+    wB += h[i];
+    if (!wB) continue;
+    const wF = count - wB;
+    if (!wF) break;
+    sB += i * h[i];
+    const v = wB * wF * (sB / wB - (sum - sB) / wF) ** 2;
+    if (v > best) [best, t] = [v, i + 0.5];
+  }
+  return t;
+}
+
 /** The subject keyed off the ground, on the grid `data` (RGBA bytes, cols × rows). */
 export function keyOf(data: Uint8Array, cols: number, rows: number): Key {
   const n = cols * rows, C = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
@@ -33,19 +50,7 @@ export function keyOf(data: Uint8Array, cols: number, rows: number): Key {
     for (let i = 0; i < n; i++) if (E[i] > mx) mx = E[i];
     const h = new Float64Array(64);
     for (let i = 0; i < n; i++) h[Math.min(63, ((E[i] / mx) * 64) | 0)]++;
-    let sum = 0;
-    for (let i = 0; i < 64; i++) sum += i * h[i];
-    let wB = 0, sB = 0, best = 0, t = 32;
-    for (let i = 0; i < 64; i++) {
-      wB += h[i];
-      if (!wB) continue;
-      const wF = n - wB;
-      if (!wF) break;
-      sB += i * h[i];
-      const v = wB * wF * (sB / wB - (sum - sB) / wF) ** 2;
-      if (v > best) [best, t] = [v, i + 0.5];
-    }
-    return (t / 64) * mx;
+    return (otsu64(h, n) / 64) * mx;
   };
   dist();
   let t = Math.max(0.04, otsu());

@@ -30,6 +30,10 @@ describe("the effects table", () => {
     expect(new Set(EFFECTS.map((e) => e.id)).size).toBe(80);
   });
 
+  it("credits open-source code only where an effect is built on it, in one line", () => {
+    expect(EFFECTS.filter((e) => e.credit).map((e) => [e.id, e.credit])).toEqual([["heatglow", "Built on Paper's open-source heatmap shader"]]);
+  });
+
   it("ships none of the dropped effects, kinds or settings", () => {
     for (const id of ["datachips", "lcd", "recgrid", "pointcloud", "glyphpix", "horizon", "orbit", "typeset"]) expect(effectById(id), id).toBeUndefined();
     // Stained glass keeps only its Full window, so it has no Window choice at all.

@@ -65,6 +65,8 @@ export type EffectEntry = {
   /** The engine can't draw it yet: tickets 07–12 take the mark off as they add each effect's module. */
   unbuilt?: true;
   description: string;
+  /** One line crediting the open-source code it is built on, shown with its settings (the licence asks for it). */
+  credit?: string;
   /** The setting that holds the effect's kind, when it has kinds. */
   kind?: string;
   settings: readonly EffectSetting[];
@@ -1158,8 +1160,8 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "heatglow",
     name: "Heat glow",
     category: "light",
-    unbuilt: true,
     description: "The subject outlined and glowing with heat on black.",
+    credit: "Built on Paper's open-source heatmap shader",
     kind: "fill",
     settings: [
       { type: "number", key: "hot", label: "Hot spot", min: 0, max: 1, step: 0.01, value: 0.5 },

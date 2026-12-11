@@ -66,6 +66,7 @@ function EffectSettings({ layer, effect, api }: { layer: Layer; effect: EffectEn
           {form.advanced.map(item)}
         </Fold>
       ) : null}
+      {effect.credit ? <p className={styles.note}>{effect.credit}</p> : null}
     </Group>
   );
 }

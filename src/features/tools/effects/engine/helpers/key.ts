@@ -163,24 +163,24 @@ const mitchell = (x: number) => { // the Mitchell–Netravali cubic, B = C = 1/3
 
 /**
  * One direction of a Mitchell shrink: `lines` lines of `n` RGBA cells, `along` apart, to `m` cells each. The taps are
- * worked out once for every output cell, and the lines walked in the order they lie in memory.
+ * worked out once for every output cell (at most perCell each), and the lines walked in the order they lie in memory.
  */
 function shrinkLines(src: ArrayLike<number>, n: number, m: number, lines: number, along: number, across: number, outAlong: number, outAcross: number, out: Float32Array) {
-  const f = n / m, most = Math.floor(4 * f) + 2, at = new Int32Array(m * most), wt = new Float64Array(m * most), cnt = new Int32Array(m), sum = new Float64Array(m);
+  const f = n / m, perCell = Math.floor(4 * f) + 2, at = new Int32Array(m * perCell), wt = new Float64Array(m * perCell), cnt = new Int32Array(m), sum = new Float64Array(m);
   for (let o = 0; o < m; o++) {
     const c = (o + 0.5) * f - 0.5, lo = Math.ceil(c - 2 * f), hi = Math.floor(c + 2 * f);
-    let w = 0, t = o * most;
+    let w = 0, t = o * perCell;
     for (let i = lo; i <= hi; i++, t++) {
       const k = mitchell((i - c) / f);
       at[t] = Math.min(n - 1, Math.max(0, i)) * along * 4;
       wt[t] = k;
       w += k;
     }
-    cnt[o] = t - o * most;
+    cnt[o] = t - o * perCell;
     sum[o] = w;
   }
   const cell = (l: number, o: number) => {
-    const base = l * across * 4, to = (l * outAcross + o * outAlong) * 4, t0 = o * most, t1 = t0 + cnt[o], w = sum[o];
+    const base = l * across * 4, to = (l * outAcross + o * outAlong) * 4, t0 = o * perCell, t1 = t0 + cnt[o], w = sum[o];
     for (let ch = 0; ch < 4; ch++) {
       let acc = 0;
       for (let t = t0; t < t1; t++) acc += wt[t] * src[base + at[t] + ch];

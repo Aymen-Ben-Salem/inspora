@@ -150,7 +150,8 @@ function fbm(px: number, py: number, oct: number, o: number): number {
   return v / t;
 }
 
-type Drift = { angle: number; size: number; drift: number; cover: number; smoke: number; seed: number };
+/** What moves the fog's noise: its Direction, Size, Drift and seed. */
+type Drift = { angle: number; size: number; drift: number; seed: number };
 
 /**
  * The fog's noise on the coarse grid (gw × gh cells of `cell` working pixels, h the working copy's height), which only
@@ -159,7 +160,7 @@ type Drift = { angle: number; size: number; drift: number; cover: number; smoke:
  */
 type Noise = { D: Float32Array; T: Float32Array; cosA: Float64Array; sinA: Float64Array; mottle: Float32Array; lo: number; hi: number; flows: Map<string, Float32Array> };
 
-function fogNoise(gw: number, gh: number, cell: number, h: number, s: Omit<Drift, "cover" | "smoke">): Noise {
+function fogNoise(gw: number, gh: number, cell: number, h: number, s: Drift): Noise {
   const gn = gw * gh, so = mulberry32(s.seed * 97 + 5)() * 40, A = (s.angle * Math.PI) / 180, dx = Math.cos(A), dy = Math.sin(A), F = 1 / (0.22 + 0.7 * s.size), dr = s.drift * 6;
   const D = new Float32Array(gn), AN = new Float32Array(gn), T = new Float32Array(gn), mottle = new Float32Array(gn * 4);
   for (let j = 0; j < gh; j++) {
@@ -195,12 +196,6 @@ function fogFlow({ D, T, cosA, sinA, lo, hi }: Noise, cover: number, smoke: numb
   return flow;
 }
 
-/** The fog's fields on the coarse grid: the flow (fogFlow) and the mottle, one a cell. */
-export function fogFields(gw: number, gh: number, cell: number, h: number, s: Drift): { flow: Float32Array; mottle: Float32Array } {
-  const noise = fogNoise(gw, gh, cell, h, s);
-  return { flow: fogFlow(noise, s.cover, s.smoke, h), mottle: noise.mottle };
-}
-
 /** fogFlow, the last two kept on the noise: a drag of Amount or Shine uploads the same flow (gpu.uploadKept). */
 function keptFlow(noise: Noise, cover: number, smoke: number, h: number): Float32Array {
   const key = `${cover}|${smoke}|${h}`;
@@ -213,7 +208,7 @@ function keptFlow(noise: Noise, cover: number, smoke: number, h: number): Float3
 }
 
 const noises = new Map<string, Noise>(); // the last two: a drag of Amount, Cover, Smoke or Shine works from the same noise
-function keptNoise(gw: number, gh: number, cell: number, h: number, s: Omit<Drift, "cover" | "smoke">): Noise {
+function keptNoise(gw: number, gh: number, cell: number, h: number, s: Drift): Noise {
   const key = `${gw}x${gh}|${cell}|${h}|${s.angle}|${s.size}|${s.drift}|${s.seed}`;
   let found = noises.get(key);
   if (found) noises.delete(key);

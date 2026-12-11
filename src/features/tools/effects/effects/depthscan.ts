@@ -213,13 +213,13 @@ function stepsOf(L: Float32Array, A: Float32Array, B: Float32Array, cols: number
 
 /**
  * Domain-transform recursive filter (Gastal and Oliveira 2011), in place: smooths P strongly inside regions of one colour
- * and stops at the picture's edges, so the depth is flat on a form and steps at its outline. `st` the colour steps.
+ * and stops at the picture's edges, so the depth is flat on a form and steps at its outline. `steps` the colour steps.
  */
-function dtFilter(P: Float32Array, st: Steps, cols: number, rows: number, sS: number, sR: number, iters: number) {
+function dtFilter(P: Float32Array, steps: Steps, cols: number, rows: number, sS: number, sR: number, iters: number) {
   const n = cols * rows, dH = new Float32Array(n), dV = new Float32Array(n), aH = new Float64Array(n), aV = new Float64Array(n), r = sS / sR;
   for (let k = 0; k < n; k++) {
-    if (k % cols) dH[k] = 1 + r * st.sH[k];
-    if (k >= cols) dV[k] = 1 + r * st.sV[k];
+    if (k % cols) dH[k] = 1 + r * steps.sH[k];
+    if (k >= cols) dV[k] = 1 + r * steps.sV[k];
   }
   for (let it = 0; it < iters; it++) {
     const sH = (sS * Math.sqrt(3) * 2 ** (iters - it - 1)) / Math.sqrt(4 ** iters - 1), la = -Math.SQRT2 / sH;
@@ -250,13 +250,13 @@ export function depthOf(L: Float32Array, A: Float32Array, B: Float32Array, cols:
   const Lb = blur(L, cols, rows, 2), Tx0 = new Float32Array(n);
   for (let k = 0; k < n; k++) Tx0[k] = Math.abs(L[k] - Lb[k]);
   const Tx = blur(Tx0, cols, rows, 2); // fine texture: stone, grass, leaves have it, a sky or a studio wall has none
-  const st = stepsOf(L, A, B, cols, rows), tex = new Float64Array(n), cost = (s: Float64Array) => {
+  const steps = stepsOf(L, A, B, cols, rows), tex = new Float64Array(n), cost = (s: Float64Array) => {
     const c = new Float64Array(n);
     for (let k = 0; k < n; k++) c[k] = 0.00002 + Math.max(0, s[k] - 0.007);
     return c;
   };
   for (let k = 0; k < n; k++) tex[k] = Math.max(0, Tx[k] - 0.012) * 0.02;
-  const cH = cost(st.sH), cV = cost(st.sV), cD = cost(st.sD), cA = cost(st.sA);
+  const cH = cost(steps.sH), cV = cost(steps.sV), cD = cost(steps.sD), cA = cost(steps.sA);
   const geo = (T: Float32Array) => { // geodesic distance from the seed cells (the rest 1e9) by raster scans (3 rounds each way)
     for (let it = 0; it < 3; it++) {
       for (let j = 0, k = 0; j < rows; j++) {
@@ -295,7 +295,7 @@ export function depthOf(L: Float32Array, A: Float32Array, B: Float32Array, cols:
   geo(Tf);
   const far = new Float32Array(n);
   for (let k = 0; k < n; k++) far[k] = 1 - smooth(0.015, 0.05, Tf[k]);
-  dtFilter(far, st, cols, rows, rows * 0.06, 0.05, 2);
+  dtFilter(far, steps, cols, rows, rows * 0.06, 0.05, 2);
   for (let k = 0; k < n; k++) far[k] = smooth(0.3, 0.6, far[k]); // the flood's edge snapped to the picture's: up to the ridge, not short of it
   { // keep the far parts that reach the top, and fill small islands inside them (a sun glint on the sea, a speck of cloud)
     const isFar = maskOf(n, (k) => far[k] > 0.5), lab = comps(isFar, 1, cols, rows), lab2 = comps(isFar, 0, cols, rows);
@@ -380,16 +380,16 @@ export function depthOf(L: Float32Array, A: Float32Array, B: Float32Array, cols:
       base[k] = b;
     }
   }
-  dtFilter(base, st, cols, rows, rows * 0.12, 0.2, 2);
+  dtFilter(base, steps, cols, rows, rows * 0.12, 0.2, 2);
   for (let k = 0; k < n; k++) oW[k] = cp.id[k] >= 0 ? (1 - smooth(0.12, 0.3, cp.size[cp.id[k]] / n)) * smooth(0.3, 0.7, obj[k]) : 0;
   const oWs = blur(oW, cols, rows, 2);
   // inflation: the distance inside everything that is not far, so a front moving nearer shrinks into each form
-  const E = distanceTo(maskOf(n, (k) => far[k] < 0.5), 0, cols, rows, new Float32Array(n)), bul = new Float32Array(n), er = rows * 0.25;
+  const E = edt(maskOf(n, (k) => far[k] < 0.5), cols, rows), bul = new Float32Array(n), er = rows * 0.25;
   for (let k = 0; k < n; k++) bul[k] = Math.sqrt(Math.min(1, E[k] / er));
   // saliency: how far a cell's colour is from its wide surround
   const rS = Math.max(2, Math.round(rows * 0.12)), Lw = blur3(L, cols, rows, rS), Aw = blur3(A, cols, rows, rS), Bw = blur3(B, cols, rows, rS), S = new Float32Array(n);
   for (let k = 0; k < n; k++) S[k] = Math.abs(L[k] - Lw[k]) + Math.abs(A[k] - Aw[k]) * 1.5 + Math.abs(B[k] - Bw[k]) * 1.5;
-  dtFilter(S, st, cols, rows, rows * 0.08, 0.1, 2);
+  dtFilter(S, steps, cols, rows, rows * 0.08, 0.1, 2);
   {
     const q = Math.max(1e-3, kth(S, (n * 0.97) | 0));
     for (let k = 0; k < n; k++) S[k] = Math.min(1, S[k] / q);
@@ -405,14 +405,14 @@ export function depthOf(L: Float32Array, A: Float32Array, B: Float32Array, cols:
       const o = oWs[k], gw = 0.85 * (1 - yh), G = gw * gnd(py[k]) + (1 - gw) * bul[k], Ob = 0.88 * clamp01(gnd(base[k]) - 0.35 * (base[k] - py[k]) * hz) + 0.12 * bul[k];
       v = (1 - far[k]) * (0.03 + 0.97 * ((1 - o) * G + o * Ob));
       if (yh > 0.05) { // a salient thing rising above the horizon (a stair, a tower) recedes upward, so the slice can climb it
-        const sm = smooth(0.3, 0.55, S[k]) * (1 - far[k]) * (1 - o) * (1 - smooth(yh + 0.05, yh + 0.15, py[k])), stp = clamp01(0.5 - 0.35 * (yh - py[k]) * hz);
-        v += ((1 - far[k]) * (0.03 + 0.97 * stp) - v) * sm;
+        const sm = smooth(0.3, 0.55, S[k]) * (1 - far[k]) * (1 - o) * (1 - smooth(yh + 0.05, yh + 0.15, py[k])), rise = clamp01(0.5 - 0.35 * (yh - py[k]) * hz);
+        v += ((1 - far[k]) * (0.03 + 0.97 * rise) - v) * sm;
       }
       v = Math.max(v, 0.95 * frameS[k]);
     }
     D[k] = v;
   }
-  dtFilter(D, st, cols, rows, rows * 0.18, 0.4, 3); // smooth inside the forms, a step only at strong outlines
+  dtFilter(D, steps, cols, rows, rows * 0.18, 0.4, 3); // smooth inside the forms, a step only at strong outlines
   if (mode === "auto" || mode === "subject") for (let k = 0; k < n; k++) D[k] *= 1 - far[k]; // the filter leaks a little into a big sky
   D.set(blur3(D, cols, rows, 1)); // no kinks: the contour is drawn from this field
   // stretched to 0..1 by the 1st and 99th percentile

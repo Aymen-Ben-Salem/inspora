@@ -1,10 +1,10 @@
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
-import { type Kept, keptFor } from "../engine/helpers/kept";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { blur3 as blurOnGpu, boxBlur } from "../engine/gpu/passes";
 import { DISPERSION } from "../engine/gpu/tone";
 import { bilinear, blur3, smooth } from "../engine/grid";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
+import { type Kept, keptFor } from "../engine/helpers/kept";
 import { readGrid } from "../engine/helpers/read";
 import { subjectOf } from "../engine/helpers/subject";
 import { TONED_SHADERS, tonedPicture } from "../engine/helpers/toned";
@@ -235,6 +235,8 @@ function shapesOf(gpu: Gpu, input: EffectInput, D: Uint8Array, w: number, h: num
 }
 
 const kept: Kept<Shapes> = new WeakMap();
+/** A field the mode never reads, as a 1 × 1 stand-in. */
+const NONE = new Float32Array(1);
 
 const light: Effect = {
   shaders: [RAYS, GLINTS, CELLS, LIGHT, ...TONED_SHADERS],
@@ -246,7 +248,7 @@ const light: Effect = {
     const { mean, P, lit, px, py, Ms, bokeh, St } = keptFor(kept, D, key, () => shapesOf(gpu, input, D, w, h));
     const fmt = gpu.float, pass = gpu.uploadKept(w, h, "rgba32f", P), r1 = Math.max(1, Math.round(h * 0.01)), r2 = Math.max(1, Math.round(h * 0.04)), r3 = Math.max(1, Math.round(h * 0.07));
     // the halos and shapes hang on the kept shapes and the settings below, not on Amount or Tint: kept on the GPU too
-    const keep = (tag: string, make: () => Surface) => gpu.kept(P, `${w}x${h}|${fmt}|${tag}`, make);
+    const keep = (tag: string, make: () => Surface) => gpu.kept(P, `${w}x${h}|${fmt}|${tag}`, make), none = () => gpu.uploadKept(1, 1, "r32f", NONE);
     const c1 = keep(`c1|${r1}`, () => blurOnGpu(gpu, pass, r1, fmt)), c2 = keep(`c2|${r2}`, () => blurOnGpu(gpu, pass, r2, fmt));
     // Bloom's halos: the wide one per channel at its own width (red widest, blue tightest), and a wider warm ring, both widened by Length
     const dp = bm ? Math.min(1, Math.max(0, num(values, "disperse"))) : 0, big = 1 + 0.6 * L;
@@ -273,9 +275,9 @@ const light: Effect = {
         return glints;
       });
     } else if (bokeh) G = gpu.uploadKept(w, h, "r32f", bokeh);
-    else G = gpu.upload(1, 1, "r32f", new Float32Array(1)); // never read: Bloom: no shapes, the halo is the whole of it
+    else G = none(); // Bloom: no shapes, the halo is the whole of it
     const sk = bm ? 0 : mode === "streak" ? 9 : 4, aimed = Ms !== null;
-    const streak = St ? gpu.uploadKept(w, h, "r32f", St) : gpu.upload(1, 1, "r32f", new Float32Array(1)), subject = Ms ? gpu.uploadKept(w, h, "r32f", Ms) : gpu.upload(1, 1, "r32f", new Float32Array(1)), cells = gpu.target(w, h);
+    const streak = St ? gpu.uploadKept(w, h, "r32f", St) : none(), subject = Ms ? gpu.uploadKept(w, h, "r32f", Ms) : none(), cells = gpu.target(w, h);
     gpu.draw(CELLS, cells, {
       u_g: G,
       u_c1: c1,

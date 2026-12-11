@@ -136,8 +136,9 @@ export class Gpu {
   private stencilFormat: number | null = null;
   private spareBytes = 0;
   private lentCount = 0;
-  /** What each surface from kept() still holds, until it is lent as a plain target or drawn into; and by its anchor (the last KEPT_TAGS tags). */
+  /** What each surface from kept() still holds, until it is lent as a plain target or drawn into. */
   private readonly holds = new WeakMap<Surface, { anchor: WeakRef<object>; tag: string }>();
+  /** The surfaces kept() made, by their anchor and tag: the last KEPT_TAGS tags an anchor. */
   private readonly keptOn = new WeakMap<object, Map<string, Surface>>();
   private readonly vao: WebGLVertexArrayObject;
   private readonly parallel: { COMPLETION_STATUS_KHR: number } | null;
@@ -390,6 +391,12 @@ export class Gpu {
     return this.kept(data, `${width}x${height}:${format}`, () => this.upload(width, height, format, data));
   }
 
+  /** A surface about to be drawn into: its mip levels and any kept work it held are no longer its pixels. */
+  private written(s: Surface) {
+    s.mipped = false;
+    this.holds.delete(s);
+  }
+
   /** A surface from a decoded picture (rows top first, alpha not premultiplied), its own size. */
   uploadImage(image: ImageBitmap): Surface {
     const s = this.target(image.width, image.height, "rgba8"), gl = this.gl;
@@ -421,10 +428,7 @@ export class Gpu {
   draw(program: Program | string, target: Surface | null, uniforms: Uniforms = {}, size?: { width: number; height: number }, rows?: readonly [number, number]) {
     const gl = this.gl, p = typeof program === "string" ? this.program(program) : program;
     if (this.bind(target) !== gl.FRAMEBUFFER_COMPLETE) throw new GpuError(`The GPU can't draw into a ${target?.format} target.`);
-    if (target) {
-      target.mipped = false;
-      this.holds.delete(target);
-    }
+    if (target) this.written(target);
     const w = target?.width ?? size!.width, h = target?.height ?? size!.height;
     gl.viewport(0, 0, w, h);
     gl.useProgram(p.prog);
@@ -649,8 +653,7 @@ export class Gpu {
     const gl = this.gl, p = this.markProgram(), count = Math.floor(marks.length / 9);
     if (!count) return;
     if (this.bind(target) !== gl.FRAMEBUFFER_COMPLETE) throw new GpuError(`The GPU can't draw into a ${target.format} target.`);
-    target.mipped = false;
-    this.holds.delete(target);
+    this.written(target);
     try {
       gl.viewport(0, 0, target.width, target.height);
       gl.useProgram(p.prog);

@@ -55,7 +55,8 @@ export type EffectInput = {
 export type Effect = {
   /**
    * Draws the layer: a new rgba8 surface of `input.size`, opaque, which the engine owns from then on. Give back every
-   * other surface the effect made (gpu.release), so nothing outlives the render.
+   * other surface the effect made (gpu.release), so nothing outlives the render but what gpu.kept holds among the
+   * spare ones.
    */
   render(gpu: Gpu, input: EffectInput): Promise<Surface> | Surface;
   /** Every fragment shader it draws with, its helpers' included, built ahead of its first render (gpu.prepare). */

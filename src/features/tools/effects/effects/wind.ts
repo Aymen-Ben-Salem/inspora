@@ -112,8 +112,8 @@ type Wind = { length: number; thresh: number; streaks: number; seed: number; lon
 type Streams = { n: number; w: number; acc: Float32Array; rowC: Float64Array; rowL: Float64Array; rowF: Float64Array };
 
 /**
- * A stream's light as a byte: 255 (1 − e^−x), rounded. Under 0.0019 it rounds to 0 and past 6.25 to 255 (with room to
- * spare either side), so most of a frame skips the exponential.
+ * A stream's light as a byte: 255 (1 − e^−x), rounded. Under 0.0019 it rounds to 0 and past 6.25 to 255 (at 0.484
+ * and 254.508, inside the halves either side), so most of a frame skips the exponential.
  */
 const streamByte = (a: number, g: number) => {
   const x = a * g;
@@ -161,9 +161,9 @@ function streamsOf(lit: Lights, s: Wind): Streams {
       O[k] = smooth(0.05, 0.16, g) * (1 - smooth(lo * 0.7, lo, l));
     }
   }
-  const Ob = blur(O, w, h, Math.max(1, Math.round(h * 0.004))), n0 = h * 0.04, n1 = h * 0.12, acc = new Float32Array(n * 3), past = Math.ceil(n1) + 1;
-  const run = new Float64Array(past + 1); // smooth(n0, n1, far) by the whole number far; 1 from past on
-  for (let f = 0; f <= past; f++) run[f] = smooth(n0, n1, f);
+  const Ob = blur(O, w, h, Math.max(1, Math.round(h * 0.004))), n0 = h * 0.04, n1 = h * 0.12, acc = new Float32Array(n * 3), faded = Math.ceil(n1) + 1;
+  const fade = new Float64Array(faded + 1); // smooth(n0, n1, far) by the whole number far; 1 from faded on
+  for (let f = 0; f <= faded; f++) fade[f] = smooth(n0, n1, f);
   const rowC = new Float64Array(h), rowL = new Float64Array(h), rowF = new Float64Array(h);
   for (let y = 0; y < h; y++) {
     const rv = (1 - st) * 0.6 + st * (0.55 * rows[y] + 0.45 * ghash(y, s.seed, 3) ** 1.5) * 1.3, len = Math.max(2, base * (0.15 + 1.25 * rv)), dec = Math.exp(-1 / len);
@@ -171,7 +171,7 @@ function streamsOf(lit: Lights, s: Wind): Streams {
     let ar = 0, ag = 0, ab = 0, far = 1e9;
     for (let x = 0, k = y * w; x < w; x++, k++) {
       far = E[k * 3] + E[k * 3 + 1] + E[k * 3 + 2] > 0.15 ? 0 : far + 1; // a stream leaving its own light is not stopped by that light's far rim
-      const dk = dec * (1 - Math.min(0.5, Ob[k] * 1.3) * run[far < past ? far : past]);
+      const dk = dec * (1 - Math.min(0.5, Ob[k] * 1.3) * fade[far < faded ? far : faded]);
       ar = ar * dk + E[k * 3];
       ag = ag * dk + E[k * 3 + 1];
       ab = ab * dk + E[k * 3 + 2];
@@ -181,6 +181,16 @@ function streamsOf(lit: Lights, s: Wind): Streams {
     }
   }
   return { n, w, acc, rowC, rowL, rowF };
+}
+
+// the streaks at the last Strength, per streams: a drag of Darken sends the same ones (gpu.uploadKept)
+const shines = new WeakMap<Streams, { amount: number; bytes: Uint8Array }>();
+function keptShine(s: Streams, amount: number): Uint8Array {
+  const found = shines.get(s);
+  if (found?.amount === amount) return found.bytes;
+  const bytes = shone(s, amount);
+  shines.set(s, { amount, bytes });
+  return bytes;
 }
 
 // the streams of the last few settings but Strength, per picture's lights
@@ -221,7 +231,7 @@ const wind: Effect = {
   render(gpu, input) {
     const { width: W, height: H } = input.full, { values } = input, q = Math.min(1, 1000 / H), A = (num(values, "angle") * Math.PI) / 180;
     const lit = keptLights(gpu, input, q, A), dim = num(values, "dim");
-    const streaks = gpu.upload(lit.w, lit.h, "rgba8", shone(keptStreams(lit, { length: num(values, "length"), thresh: num(values, "thresh"), streaks: num(values, "streaks"), seed: input.seed, long: Math.max(W, H), q }), num(values, "amount")));
+    const streaks = gpu.uploadKept(lit.w, lit.h, "rgba8", keptShine(keptStreams(lit, { length: num(values, "length"), thresh: num(values, "thresh"), streaks: num(values, "streaks"), seed: input.seed, long: Math.max(W, H), q }), num(values, "amount")));
     const pic = tonedPicture(gpu, input, W, H), out = gpu.target(input.size.width, input.size.height);
     // a pale photo darkens a touch more, or white streaks on white fog never show
     gpu.draw(WIND, out, { u_pic: pic, u_streaks: streaks, u_full: [W, H], u_turn: [Math.cos(A), Math.sin(A)], u_q: q, u_dim: dim * 0.5 + 0.12 * lit.pale * Math.min(1, dim * 4) });

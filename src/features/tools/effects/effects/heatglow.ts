@@ -293,7 +293,7 @@ const heatglow: Effect = {
     const { width: W, height: H } = input.full, { values, colours } = input, tone = steadyTone(input.tone), size = num(values, "size");
     const mode = choice(values, "subject") as Mode, fill = choice(values, "fill") as Fill, L = layoutOf(W, H, size), { fw, fh, gs, pw, ph, px0, py0, Lr } = L;
     const grid = readGrid(gpu, input.source, pw, ph);
-    const src = keptFor(kept, grid, `${fw}x${fh}|${tone.contrast}|${tone.light}|${tone.invert}|${mode}|${fill}`, () => heatOf(tonedBytes(grid, tone), subjectKey(gpu, input.source, pw, ph), L, mode, fill));
+    const src = keptFor(kept, grid, `${fw}x${fh}|${size}|${tone.contrast}|${tone.light}|${tone.invert}|${mode}|${fill}`, () => heatOf(tonedBytes(grid, tone), subjectKey(gpu, input.source, pw, ph), L, mode, fill));
     const d = gpu.uploadKept(pw, ph, "r32f", src.D), s0 = gpu.target(fw, fh, gpu.floatOne);
     gpu.draw(FILL, s0, { u_d: d, u_at: [px0, py0] });
     const S = boxBlur(gpu, s0, Math.max(1, Math.round((0.005 * Lr) / gs)), 1), B = boxBlur(gpu, s0, Math.max(1, Math.round((0.018 * Lr) / gs)), 3);

@@ -25,6 +25,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   // Pixel and Glitch (ticket 08)
   pixel: () => import("../effects/pixel"),
   dither: () => import("../effects/dither"),
+  led: () => import("../effects/led"),
   // Drawn (ticket 09)
   paint: () => import("../effects/paint"),
   // Glass and lens (ticket 10)

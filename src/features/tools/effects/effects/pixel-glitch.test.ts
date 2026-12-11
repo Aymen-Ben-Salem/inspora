@@ -22,6 +22,9 @@ const CASES: Case[] = [
   { name: "dither-eink-floyd", id: "dither", values: { retro: "eink", method: "floyd", detail: 80 } },
   { name: "dither-eink-blue-gap", id: "dither", values: { retro: "eink", method: "blue", detail: 40, gap: 0.2, shape: "sized" }, scale: 2 },
   { name: "dither-sweetie-blue-inverted", id: "dither", values: { retro: "sweetie", method: "blue", detail: 80 }, tone: { invert: true } },
+  { name: "led", id: "led", values: { detail: 20 }, scale: 2 },
+  { name: "led-square-one-colour", id: "led", values: { detail: 16, shape: "square", size: 1, colour: "ink", off: 0.8 }, scale: 2 },
+  { name: "led-small-unlit-inverted", id: "led", values: { detail: 24, size: 0.4, off: 0, paper: "#20242a" }, tone: { invert: true }, scale: 2 },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -75,6 +78,8 @@ describe("the Pixel and Glitch effects", () => {
     ["dither", { method: "blue", detail: 40 }, 2],
     ["dither", { method: "blue", detail: 30, gap: 0.1, shape: "sized" }, 4],
     ["dither", { retro: "eink", method: "floyd", detail: 40 }, 2],
+    ["led", { detail: 20 }, 4],
+    ["led", { detail: 16, shape: "square", colour: "ink" }, 4],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

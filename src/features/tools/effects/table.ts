@@ -426,7 +426,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "led",
     name: "LED wall",
     category: "pixel",
-    unbuilt: true,
     description: "An LED wall up close, every cell a glowing light.",
     settings: [
       { type: "number", key: "detail", label: "LEDs", min: 16, max: 200, step: 1, value: 52 },

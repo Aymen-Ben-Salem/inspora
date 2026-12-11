@@ -520,7 +520,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "glitch",
     name: "Glitch",
     category: "glitch",
-    unbuilt: true,
     description: "Pixel sorting: bands of light sorted or smeared into streaks.",
     kind: "mode",
     settings: [

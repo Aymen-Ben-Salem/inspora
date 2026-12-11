@@ -36,6 +36,10 @@ const CASES: Case[] = [
   { name: "vhs", id: "vhs", scale: 3 },
   { name: "vhs-worn-rec", id: "vhs", values: { track: 1, bleed: 1, noise: 0.9, crease: 1, osd: "rec", seed: 23 }, scale: 3 },
   { name: "vhs-clean-off-inverted", id: "vhs", values: { track: 0, bleed: 0, noise: 0, crease: 0, osd: "off" }, tone: { invert: true }, scale: 2 },
+  { name: "glitch", id: "glitch" },
+  { name: "glitch-smear-right-tilt", id: "glitch", values: { mode: "smear", dir: "right", angle: 20, low: 0.2, high: 0.8 } },
+  { name: "glitch-hue-up-whole", id: "glitch", values: { by: "hue", dir: "up", length: 1, low: 0 } },
+  { name: "glitch-inks-left-inverted", id: "glitch", values: { colour: "ink", dir: "left", angle: -30, length: 0.4 }, tone: { invert: true } },
 ];
 
 /** Effects that need float targets: on a device without them they refuse in words, as Paint does. */
@@ -100,6 +104,8 @@ describe("the Pixel and Glitch effects", () => {
     ["jpeg", { mode: "mosh", damage: 0.7 }, 4],
     ["vhs", {}, 3],
     ["vhs", { track: 1, noise: 0.9, crease: 1, osd: "rec" }, 3],
+    ["glitch", {}, 2],
+    ["glitch", { mode: "smear", dir: "right", angle: 20 }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

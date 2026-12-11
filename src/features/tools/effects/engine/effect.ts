@@ -43,6 +43,11 @@ export type EffectInput = {
    * effect whose table row says Invert changes nothing.
    */
   readonly tone: { readonly contrast: number; readonly light: number; readonly invert: boolean };
+  /**
+   * The layer's Grain, 0..1. Only an effect that draws its own grain (`ownGrain`, Film) reads it; for every other
+   * effect the tone pass draws it.
+   */
+  readonly grain: number;
   /** The layer's seed: the same seed draws the same marks. */
   readonly seed: number;
 };
@@ -55,7 +60,7 @@ export type Effect = {
   render(gpu: Gpu, input: EffectInput): Promise<Surface> | Surface;
   /** Every fragment shader it draws with, its helpers' included, built ahead of its first render (gpu.prepare). */
   readonly shaders: readonly string[];
-  /** It draws its own grain (Film): the tone pass leaves Grain to it. */
+  /** It draws its own grain (Film), from `input.grain`: the tone pass leaves Grain to it. */
   readonly ownGrain?: boolean;
 };
 

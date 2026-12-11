@@ -212,7 +212,7 @@ export function createRuntime(
       async effect(layer, input) {
         const t0 = performance.now();
         const from: Source = input ? { surface: input.surface, rect: WHOLE, key: input.key } : source;
-        const drawn = await layer.effect.render(gpu, { source: from, size, full, values: layer.values, colours: layer.colours, tone: layer.tone, seed: layer.seed });
+        const drawn = await layer.effect.render(gpu, { source: from, size, full, values: layer.values, colours: layer.colours, tone: layer.tone, grain: layer.post.grain, seed: layer.seed });
         const out = post(gpu, drawn, layer.post, layer.colours.paper, layer.seed, !layer.effect.ownGrain);
         if (job.timed) gpu.sync(out);
         effects.push({ id: layer.id, ms: performance.now() - t0 });

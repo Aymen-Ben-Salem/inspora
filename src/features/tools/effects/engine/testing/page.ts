@@ -98,7 +98,7 @@ const H = {
     const picture = c.grey === undefined ? card : flat(gpu, c.grey);
     const rect = frameRect({ w: picture.width, h: picture.height }, full.width, full.height, CENTRED);
     const source = { surface: picture, rect, key: `${c.grey ?? "card"}|${rect.x},${rect.y},${rect.w},${rect.h}` };
-    let out = await effect.render(gpu, { source, size, full, values: look.values, colours: look.colours, tone: look.tone, seed: look.seed });
+    let out = await effect.render(gpu, { source, size, full, values: look.values, colours: look.colours, tone: look.tone, grain: look.post.grain, seed: look.seed });
     if (c.post) out = post(gpu, out, look.post, look.colours.paper, look.seed, !effect.ownGrain);
     const bytes = gpu.read(out) as Uint8Array;
     gpu.release(out);

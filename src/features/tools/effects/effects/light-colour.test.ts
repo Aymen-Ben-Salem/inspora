@@ -1,0 +1,100 @@
+import { fileURLToPath } from "node:url";
+import type { BrowserContext, Page } from "playwright-core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bytesOf, type Harness, openHarness } from "../engine/testing/browser";
+import { difference, draftMatch, type Rgba, stored } from "../engine/testing/compare";
+
+// The Light and colour effects of ticket 11, each drawn on the test card at fixed settings and compared with its
+// stored result (results/<case>.png; UPDATE_RESULTS=1 writes them again). Runs on SwiftShader in headless Chromium.
+
+const W = 160, H = 100;
+type Case = { name: string; id: string; values?: Record<string, number | string>; tone?: Record<string, number | boolean> };
+const CASES: Case[] = [
+  { name: "infrared", id: "infrared" },
+  { name: "infrared-pink", id: "infrared", values: { hue: 1, amount: 0.7 }, tone: { contrast: 1.3 } },
+  { name: "infrared-night", id: "infrared", values: { mode: "night", scope: 0.8 } },
+  { name: "infrared-xray", id: "infrared", values: { mode: "xray" } },
+  { name: "infrared-solar-inverted", id: "infrared", values: { mode: "solar", amount: 0.8 }, tone: { invert: true } },
+];
+
+const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
+let harness: Harness;
+
+async function draw(c: Case, draft = false, scale = 1, page: Page = harness.page): Promise<Rgba> {
+  const width = W * scale, height = H * scale;
+  const b64 = await page.evaluate((args) => window.H.effect(args), { id: c.id, values: c.values, tone: c.tone, width, height, draft });
+  return { width: draft ? width / 2 : width, height: draft ? height / 2 : height, data: bytesOf(b64) };
+}
+
+beforeAll(async () => {
+  harness = await openHarness();
+}, 120_000);
+afterAll(() => harness?.close());
+
+/** The harness in a context of its own, on a device without the WebGL extensions `hidden` (a pattern) names. */
+async function openDevice(hidden: string): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await harness.page.context().browser()!.newContext(), page = await context.newPage();
+  await page.addInitScript((pattern: string) => {
+    const named = new RegExp(pattern), get = WebGL2RenderingContext.prototype.getExtension as (this: WebGL2RenderingContext, name: string) => unknown;
+    WebGL2RenderingContext.prototype.getExtension = function (this: WebGL2RenderingContext, name: string) {
+      return named.test(name) ? null : get.call(this, name);
+    } as WebGL2RenderingContext["getExtension"];
+  }, hidden);
+  await page.goto(`${harness.url}/`);
+  await page.waitForFunction(() => "H" in window);
+  return { context, page };
+}
+
+describe("the Light and colour effects", () => {
+  it.each(CASES)("$name draws as stored", async (c) => {
+    const actual = await draw(c);
+    const diff = difference(actual, await stored(result(c.name), actual));
+    expect(diff.mean, c.name).toBeLessThan(1);
+    expect(diff.off, c.name).toBeLessThan(0.005);
+    expect(harness.errors).toEqual([]);
+  });
+
+  it.each(CASES)("$name gives back every surface it draws with, full and draft", async (c) => {
+    for (const draft of [false, true]) {
+      const left = await harness.page.evaluate((args) => window.H.leftBehind(args), { id: c.id, values: c.values, tone: c.tone, width: W, height: H, draft, post: true });
+      expect(left, draft ? "draft" : "full").toBe(0);
+    }
+  });
+
+  // A device that draws into 16-bit floats, or can't draw into floats at all, takes the 16-bit or the 8-bit path
+  // (Inspora Tools spec, Robustness), and each effect draws much the same there
+  describe.each([
+    { device: "can't draw into floats", hidden: "^EXT_color_buffer_(half_)?float$", floatTargets: "none" },
+    { device: "draws into 16-bit floats only", hidden: "^EXT_color_buffer_float$", floatTargets: "16f" },
+  ])("on a device that $device", ({ hidden, floatTargets }) => {
+    let context: BrowserContext, page: Page;
+    beforeAll(async () => {
+      ({ context, page } = await openDevice(hidden));
+    }, 120_000);
+    afterAll(() => context?.close());
+
+    it("takes that path", async () => {
+      expect((await page.evaluate(() => window.H.facts())).floatTargets).toBe(floatTargets);
+    });
+
+    it.each([
+      ["infrared", {}],
+      ["infrared", { mode: "night" }],
+      ["infrared", { mode: "xray" }],
+    ] as const)("%s (%j) draws much the same", async (id, values) => {
+      const floats = await draw({ name: id, id, values }, false, 2), there = await draw({ name: id, id, values }, false, 2, page);
+      expect(difference(there, floats).mean).toBeLessThan(1);
+    });
+  });
+
+  // a draft is the full render made smaller (see effects.test.ts)
+  it.each([
+    ["infrared", {}, 2],
+    ["infrared", { mode: "night", scope: 1 }, 4],
+    ["infrared", { mode: "xray" }, 4],
+    ["infrared", { mode: "solar" }, 2],
+  ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
+    const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
+    expect(draftMatch(draft, full)).toBeGreaterThan(0.99);
+  });
+});

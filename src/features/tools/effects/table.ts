@@ -1241,7 +1241,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "infrared",
     name: "Infrared",
     category: "light",
-    unbuilt: true,
     description: "False colours from light the eye can't see.",
     kind: "mode",
     settings: [

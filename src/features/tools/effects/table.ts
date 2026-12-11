@@ -1139,7 +1139,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "depthscan",
     name: "Depth scan",
     category: "light",
-    unbuilt: true,
     description: "A band of light sweeping through the picture's depth.",
     settings: [
       { type: "number", key: "at", label: "Position", min: 0, max: 1, step: 0.01, value: 0.33 },

@@ -55,6 +55,10 @@ const CASES: Case[] = [
   { name: "heatglow-solid-dark", id: "heatglow", values: { fill: "solid", subject: "dark", size: 1, hot: 0.2, outer: 1 } },
   { name: "heatglow-tone-inverted", id: "heatglow", values: { fill: "tone", inner: 1, contour: 1, size: 0.4 }, tone: { invert: true, contrast: 1.2 } },
   { name: "heatglow-dots-light", id: "heatglow", values: { fill: "dots", subject: "light", size: 0.9, outer: 0.2 } },
+  { name: "depthscan", id: "depthscan" },
+  { name: "depthscan-near-wide", id: "depthscan", values: { at: 0.75, width: 1, trail: 1, lens: 1, dim: 0.6, seed: 30 } },
+  { name: "depthscan-light-inverted", id: "depthscan", values: { depth: "light", at: 0.5, lens: 0 }, tone: { invert: true } },
+  { name: "depthscan-height", id: "depthscan", values: { depth: "height", at: 0.4, width: 0.2, trail: 0 }, tone: { contrast: 1.3 } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -142,6 +146,8 @@ describe("the Light and colour effects", () => {
       ["photogram", { cells: 1, veins: 1, edges: 1, dust: 1 }],
       ["heatglow", {}],
       ["heatglow", { fill: "tone", outer: 1 }],
+      ["depthscan", {}],
+      ["depthscan", { at: 0.7, lens: 1, width: 1 }],
     ] as const)("%s (%j) draws much the same", async (id, values) => {
       const floats = await draw({ name: id, id, values }, false, 2), there = await draw({ name: id, id, values }, false, 2, page);
       expect(difference(there, floats).mean).toBeLessThan(1);
@@ -185,6 +191,9 @@ describe("the Light and colour effects", () => {
     ["heatglow", {}, 4],
     ["heatglow", { fill: "solid", size: 1, outer: 1 }, 4],
     ["heatglow", { fill: "tone" }, 2],
+    ["depthscan", {}, 4],
+    ["depthscan", { at: 0.7, lens: 1, width: 1, trail: 1 }, 4],
+    ["depthscan", { depth: "dark" }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

@@ -10,6 +10,11 @@ import { difference, draftMatch, type Rgba, stored } from "../engine/testing/com
 const W = 160, H = 100;
 type Case = { name: string; id: string; values?: Record<string, number | string>; tone?: Record<string, number | boolean> };
 const CASES: Case[] = [
+  { name: "film", id: "film" },
+  { name: "film-golden-leak", id: "film", values: { stock: "gold", leak: 0.8, seed: 12, halation: 1 } },
+  { name: "film-slide-faded", id: "film", values: { stock: "ektachrome", fade: 0.7, halation: 0 }, tone: { light: 0.3, contrast: 1.2 } },
+  { name: "film-night-inverted", id: "film", values: { stock: "cinestill", leak: 0.4 }, tone: { invert: true, grain: 1 } },
+  { name: "film-bw-no-grain", id: "film", values: { stock: "trix" }, tone: { grain: 0, light: -0.3 } },
   { name: "infrared", id: "infrared" },
   { name: "infrared-pink", id: "infrared", values: { hue: 1, amount: 0.7 }, tone: { contrast: 1.3 } },
   { name: "infrared-night", id: "infrared", values: { mode: "night", scope: 0.8 } },
@@ -78,6 +83,8 @@ describe("the Light and colour effects", () => {
     });
 
     it.each([
+      ["film", {}],
+      ["film", { stock: "cinestill", halation: 1, leak: 1 }],
       ["infrared", {}],
       ["infrared", { mode: "night" }],
       ["infrared", { mode: "xray" }],
@@ -89,6 +96,9 @@ describe("the Light and colour effects", () => {
 
   // a draft is the full render made smaller (see effects.test.ts)
   it.each([
+    ["film", {}, 4],
+    ["film", { stock: "gold", leak: 1, halation: 1 }, 4],
+    ["film", { stock: "trix" }, 2],
     ["infrared", {}, 2],
     ["infrared", { mode: "night", scope: 1 }, 4],
     ["infrared", { mode: "xray" }, 4],

@@ -1180,7 +1180,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "film",
     name: "Film",
     category: "light",
-    unbuilt: true,
     description: "A film look: its own tone curve, halation round the lights, and grain.",
     kind: "stock",
     settings: [

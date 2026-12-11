@@ -1199,7 +1199,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "plate",
     name: "Wet plate",
     category: "light",
-    unbuilt: true,
     description: "An old wet-plate photograph: poured, soft and aged.",
     kind: "kind",
     settings: [

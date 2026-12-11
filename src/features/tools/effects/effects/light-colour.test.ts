@@ -30,6 +30,10 @@ const CASES: Case[] = [
   { name: "palette", id: "palette" },
   { name: "palette-chips-hue", id: "palette", values: { layout: "chips", colours: 8, codes: "rgb", order: "hue" } },
   { name: "palette-bands-light", id: "palette", values: { layout: "bands", colours: 4, codes: "none", order: "light", margin: 0, ink: "#f0e8d8", paper: "#1a1a1a" }, tone: { contrast: 1.3 } },
+  { name: "plate", id: "plate" },
+  { name: "plate-ambrotype-warm-aged", id: "plate", values: { kind: "ambrotype", edge: 1, focus: 1, age: 1, warm: 1, seed: 23 } },
+  { name: "plate-daguerreotype-cool", id: "plate", values: { kind: "daguerreotype", age: 0.8, warm: 0, focus: 0 }, tone: { contrast: 1.3, light: 0.1 } },
+  { name: "plate-tintype-clean-inverted", id: "plate", values: { edge: 0, age: 0, focus: 0.2 }, tone: { invert: true } },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -104,6 +108,8 @@ describe("the Light and colour effects", () => {
       ["veil", { where: "light", dots: "image", reach: 1 }],
       ["palette", { layout: "bands" }],
       ["palette", { layout: "chips" }],
+      ["plate", {}],
+      ["plate", { kind: "daguerreotype", age: 1 }],
     ] as const)("%s (%j) draws much the same", async (id, values) => {
       const floats = await draw({ name: id, id, values }, false, 2), there = await draw({ name: id, id, values }, false, 2, page);
       expect(difference(there, floats).mean).toBeLessThan(1);
@@ -128,6 +134,9 @@ describe("the Light and colour effects", () => {
     ["palette", {}, 4],
     ["palette", { layout: "chips", colours: 8 }, 4],
     ["palette", { layout: "bands" }, 2],
+    ["plate", {}, 4],
+    ["plate", { kind: "ambrotype", edge: 1, focus: 1, age: 1 }, 4],
+    ["plate", { kind: "daguerreotype", age: 1 }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

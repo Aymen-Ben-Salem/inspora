@@ -49,11 +49,12 @@ out vec4 o_col;
 void main() { o_col = vec4(1.0); }`;
 
 // Marks laid over a surface: a quad round the pixels each one touches, a pixel taking the share of it the mark covers.
-// Kind 0, specks: squares, one under a pixel putting a faint pixel down; 1, rectangles; 2, strokes with round caps.
+// Kind 0, specks: squares, one under a pixel putting a faint pixel down; 1, rectangles; 2, strokes with round caps;
+// 3, sprites: a cell of an atlas drawn into a rectangle, read between its texels.
 const MARK_VERTEX = `#version 300 es
 in vec2 a_corner;
-in vec4 a_shape; // specks and rectangles: centre x, y, width, height; strokes: the two ends
-in vec2 a_line;  // the stroke's width, the mark's opacity
+in vec4 a_shape; // specks, rectangles and sprites: centre x, y, width, height; strokes: the two ends
+in vec2 a_line;  // the stroke's width or the sprite's cell, the mark's opacity
 in vec3 a_rgb;
 uniform vec2 u_size;
 uniform int u_kind;
@@ -82,10 +83,21 @@ in vec4 v_shape;
 in vec2 v_line;
 in vec3 v_rgb;
 uniform int u_kind;
+uniform sampler2D u_atlas;
+uniform vec2 u_cell;  // an atlas cell's size, texels
+uniform int u_per;    // cells to a row of the atlas
 out vec4 o_col;
 void main() {
   vec2 px = floor(gl_FragCoord.xy);
   float cover;
+  if (u_kind == 3) {
+    vec2 uv = (px + 0.5 - (v_shape.xy - v_shape.zw * 0.5)) / v_shape.zw;
+    int i = int(v_line.x + 0.5);
+    vec4 t = texture(u_atlas, (vec2(i % u_per, i / u_per) * u_cell + uv * u_cell) / vec2(textureSize(u_atlas, 0)));
+    float inside = step(0.0, uv.x) * step(0.0, uv.y) * step(uv.x, 1.0) * step(uv.y, 1.0);
+    o_col = vec4(t.rgb * v_rgb / 255.0, v_line.y * t.a * inside);
+    return;
+  }
   if (u_kind == 2) {
     vec2 a = v_shape.xy, ab = v_shape.zw - a, p = px + 0.5 - a;
     float d = length(p - ab * clamp(dot(p, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0)), w = v_line.x;
@@ -525,7 +537,7 @@ export class Gpu {
 
   // ------------------------------------------------------------ marks
 
-  private markParts: { prog: WebGLProgram; size: WebGLUniformLocation; kind: WebGLUniformLocation; vao: WebGLVertexArrayObject; buffer: WebGLBuffer } | null = null;
+  private markParts: { prog: WebGLProgram; size: WebGLUniformLocation; kind: WebGLUniformLocation; atlas: WebGLUniformLocation | null; cell: WebGLUniformLocation | null; per: WebGLUniformLocation | null; vao: WebGLVertexArrayObject; buffer: WebGLBuffer } | null = null;
 
   private markProgram() {
     if (this.markParts) return this.markParts;
@@ -552,7 +564,8 @@ export class Gpu {
       gl.vertexAttribDivisor(at, 1);
     }
     gl.bindVertexArray(this.vao);
-    return (this.markParts = { prog, size: gl.getUniformLocation(prog, "u_size")!, kind: gl.getUniformLocation(prog, "u_kind")!, vao, buffer });
+    const at = (name: string) => gl.getUniformLocation(prog, name);
+    return (this.markParts = { prog, size: at("u_size")!, kind: at("u_kind")!, atlas: at("u_atlas"), cell: at("u_cell"), per: at("u_per"), vao, buffer });
   }
 
   /**
@@ -561,9 +574,11 @@ export class Gpu {
    * "lighter"). 9 floats a mark, in the target's pixels, y down: its shape (4), a stroke's width, its opacity, and its
    * colour as r, g, b bytes. The shape of a speck or a rectangle is its centre x, y, its width and height; a speck
    * under a pixel puts a faint pixel down, its opacity times its area (his Dust). A stroke's is its two ends, and its
-   * caps are round. The target's alpha channel is left as it was.
+   * caps are round. A sprite's is the rectangle it is drawn into; its stroke width is the number of its cell in
+   * `atlas` (cells `cell` texels in size, `per` to a row), and its colour multiplies the cell's. The target's alpha
+   * channel is left as it was.
    */
-  marks(target: Surface, kind: "specks" | "rects" | "strokes", marks: Float32Array, blend: "over" | "add" = "over") {
+  marks(target: Surface, kind: "specks" | "rects" | "strokes" | "sprites", marks: Float32Array, blend: "over" | "add" = "over", atlas?: { surface: Surface; cell: readonly [number, number]; per: number }) {
     const gl = this.gl, p = this.markProgram(), count = Math.floor(marks.length / 9);
     if (!count) return;
     if (this.bind(target) !== gl.FRAMEBUFFER_COMPLETE) throw new GpuError(`The GPU can't draw into a ${target.format} target.`);
@@ -572,7 +587,20 @@ export class Gpu {
       gl.viewport(0, 0, target.width, target.height);
       gl.useProgram(p.prog);
       gl.uniform2f(p.size, target.width, target.height);
-      gl.uniform1i(p.kind, kind === "specks" ? 0 : kind === "rects" ? 1 : 2);
+      gl.uniform1i(p.kind, kind === "specks" ? 0 : kind === "rects" ? 1 : kind === "strokes" ? 2 : 3);
+      if (kind === "sprites") {
+        if (!atlas) throw new GpuError("Sprites need an atlas.");
+        if (atlas.surface === target) throw new GpuError("Sprites read their atlas from the target they draw into.");
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, atlas.surface.tex);
+        gl.uniform1i(p.atlas, 0);
+        gl.uniform2f(p.cell, atlas.cell[0], atlas.cell[1]);
+        gl.uniform1i(p.per, atlas.per);
+      } else {
+        // no atlas: unit 0 holds nothing, so it can never be the target (a feedback loop stops the draw)
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      }
       gl.bindVertexArray(p.vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, p.buffer);
       gl.bufferData(gl.ARRAY_BUFFER, marks.subarray(0, count * 9), gl.STREAM_DRAW);

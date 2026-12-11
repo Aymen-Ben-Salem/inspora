@@ -137,12 +137,13 @@ const H = {
   },
 
   /** Marks laid over a surface of one colour (gpu.marks, 9 numbers a mark): its pixels, RGBA bytes in base64. */
-  async marks(width: number, height: number, ground: readonly number[], kind: "specks" | "rects" | "strokes", marks: readonly number[], blend: "over" | "add"): Promise<string> {
+  async marks(width: number, height: number, ground: readonly number[], kind: "specks" | "rects" | "strokes" | "sprites", marks: readonly number[], blend: "over" | "add", atlas?: { width: number; height: number; pixels: readonly number[]; cell: [number, number]; per: number }): Promise<string> {
     const { gpu } = await gpuWithCard();
     const s = gpu.upload(width, height, "rgba8", Uint8Array.from({ length: width * height * 4 }, (_, i) => ground[i % 4]));
-    gpu.marks(s, kind, new Float32Array(marks), blend);
+    const a = atlas ? gpu.upload(atlas.width, atlas.height, "rgba8", Uint8Array.from(atlas.pixels)) : null;
+    gpu.marks(s, kind, new Float32Array(marks), blend, a && atlas ? { surface: a, cell: atlas.cell, per: atlas.per } : undefined);
     const bytes = gpu.read(s) as Uint8Array;
-    gpu.release(s);
+    gpu.release(s, a);
     return toBase64(bytes);
   },
 

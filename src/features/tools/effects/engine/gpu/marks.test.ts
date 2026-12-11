@@ -31,8 +31,9 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(() => harness?.close());
 
-const drawn = async (kind: "specks" | "rects" | "strokes", marks: number[], blend: "over" | "add" = "over", ground = GROUND) =>
-  bytesOf(await harness.page.evaluate(([w, h, g, k, m, b]) => window.H.marks(w, h, g, k, m, b), [W, H, ground, kind, marks, blend] as const));
+type Atlas = { width: number; height: number; pixels: number[]; cell: [number, number]; per: number };
+const drawn = async (kind: "specks" | "rects" | "strokes" | "sprites", marks: number[], blend: "over" | "add" = "over", ground = GROUND, atlas?: Atlas) =>
+  bytesOf(await harness.page.evaluate(([w, h, g, k, m, b, a]) => window.H.marks(w, h, g, k, m, b, a), [W, H, ground, kind, marks, blend, atlas] as const));
 const worst = (a: ArrayLike<number>, b: ArrayLike<number>) => Array.from(a).reduce((m, v, i) => Math.max(m, Math.abs(v - b[i])), 0);
 
 describe("marks laid over a surface", () => {
@@ -62,6 +63,16 @@ describe("marks laid over a surface", () => {
     expect(at(2, 4)[0]).toBeGreaterThan(0);
     expect(at(10, 4)).toEqual([0, 0, 0]);
     expect(at(6, 1)).toEqual([0, 0, 0]);
+  });
+
+  it("adds a sprite's atlas cell, by its own colour and opacity, where it is drawn", async () => {
+    // two cells of 2 × 2: white, then clear
+    const atlas: Atlas = { width: 4, height: 2, pixels: [...Array(8)].flatMap((_, i) => (i % 4 < 2 ? [255, 255, 255, 255] : [0, 0, 0, 0])), cell: [2, 2], per: 2 };
+    const black = [0, 0, 0, 255], px = await drawn("sprites", [3, 3, 2, 2, 0, 0.5, 255, 128, 0, 8, 3, 2, 2, 1, 1, 255, 255, 255], "add", black, atlas);
+    const at = (x: number, y: number) => Array.from(px.slice((y * W + x) * 4, (y * W + x) * 4 + 3));
+    for (const [x, y] of [[2, 2], [3, 2], [2, 3], [3, 3]]) expect(at(x, y)).toEqual([128, 64, 0]);
+    expect(at(4, 3)).toEqual([0, 0, 0]);
+    expect(at(8, 3)).toEqual([0, 0, 0]); // the clear cell adds nothing
   });
 
   it("leaves the alpha channel as it was", async () => {

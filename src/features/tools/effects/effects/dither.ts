@@ -1,22 +1,22 @@
 import { lightMarks, type Rgb, rgbOf } from "../engine/colour";
 import { choice, type Effect, num } from "../engine/effect";
-import { blur, clamp01, coverage, toned } from "../engine/grid";
+import { clamp01, coverage, toned } from "../engine/grid";
 import { type Cells, dither, DIFFUSE, drawCells, isOrdered, SHADERS, threshold } from "../engine/helpers/cells";
 import { fieldOf, readGrid } from "../engine/helpers/read";
-import { ghash } from "../engine/random";
 
 // Dither: a few colours, with ordered or diffused dots carrying the tones, in your inks or a machine's palette.
 // Ported from his `ditherNew`, `retroColourNew` and `drawCellsNew` (effects.js at dd71277), with their Blue noise,
 // Sized dots and e-paper palette. Blue noise opens on plain cells: his opened on Sized dots at gap 0.08, the look of
-// the post it came from (ticket 08). E-paper colour's inks are a published driver's, not his, which were measured
-// from that post.
+// the post it came from (ticket 08). His sized dot and e-paper surface were shaped after posts too, so ours are our
+// own: a round dot whose area follows the tone, and the panel's inks with no surface of his. E-paper colour's inks are
+// a published driver's, not his, which were measured from that post.
 
 /**
  * A machine's colours. A ramp is matched by tone, as the hardware did; the others by colour. `decide`: the colours a
  * driver dithers against, one for each of `colours`, which are how the inks look; `rgb`: by plain RGB distance, as a
- * panel driver's quantiser does. `surface`: an e-paper panel's mottle over the picture.
+ * panel driver's quantiser does.
  */
-type Retro = { readonly ramp?: true; readonly colours: readonly string[]; readonly decide?: readonly string[]; readonly rgb?: true; readonly surface?: true };
+type Retro = { readonly ramp?: true; readonly colours: readonly string[]; readonly decide?: readonly string[]; readonly rgb?: true };
 
 /** The machines' own colours. A ramp is matched by tone, as the hardware did; the others by colour. */
 export const RETRO: Readonly<Record<string, Retro>> = {
@@ -44,7 +44,6 @@ export const RETRO: Readonly<Record<string, Retro>> = {
     colours: ["#000000", "#a1a4a5", "#d0be47", "#9c484b", "#3d3b5e", "#3a5b46"],
     decide: ["#000000", "#ffffff", "#ffff00", "#ff0000", "#0000ff", "#00ff00"],
     rgb: true,
-    surface: true,
   },
 };
 
@@ -116,19 +115,6 @@ function retroColour(grid: Uint8Array, field: Float32Array, cols: number, rows: 
   return q;
 }
 
-/**
- * An e-paper panel's surface, one grey a cell for an overlay: a soft mottle a few cells wide, and each cell a touch
- * lighter or darker, as its particles never settle quite evenly. 128 changes nothing.
- */
-export function paperMottle(cols: number, rows: number): Uint8Array {
-  const n = cols * rows, mottle = new Float32Array(n), out = new Uint8Array(n);
-  for (let j = 0, k = 0; j < rows; j++) for (let i = 0; i < cols; i++, k++) mottle[k] = ghash(i >> 2, j >> 2, 41) - 0.5;
-  const M = blur(mottle, cols, rows, 3);
-  for (let j = 0, k = 0; j < rows; j++)
-    for (let i = 0; i < cols; i++, k++) out[k] = Math.max(0, Math.min(255, Math.round(128 + 255 * (M[k] * 0.06 + (ghash(i, j, 7) - 0.5) * 0.03))));
-  return out;
-}
-
 const ditherEffect: Effect = {
   shaders: SHADERS,
   render(gpu, input) {
@@ -143,7 +129,7 @@ const ditherEffect: Effect = {
       background = byLight[byLight.length - 1];
       if (!retro.ramp) {
         const decide = retro.decide?.map((hex) => rgbOf(hex)) ?? palette;
-        cells = { cols, rows, idx: retroColour(grid, field, cols, rows, decide, !!retro.rgb, method, tone), tones: palette, skip: -1, surface: retro.surface ? paperMottle(cols, rows) : undefined };
+        cells = { cols, rows, idx: retroColour(grid, field, cols, rows, decide, !!retro.rgb, method, tone), tones: palette, skip: -1 };
       }
       else {
         // a ramp is tones, lightest first: the plain dither with the machine's shades

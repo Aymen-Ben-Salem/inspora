@@ -185,10 +185,19 @@ function screenText(mode: "play" | "rec", seed: number, full: { width: number; h
   return { bitmap: canvas.transferToImageBitmap(), top, bottom };
 }
 
-/** Blurs `src` along its rows, a radius a channel: a new surface the caller releases. */
+/**
+ * Texture reads one draw of a blur along the rows may make: an export 8192 px tall reads about 300 a pixel, which in one
+ * draw held the GPU, and the page's frames, for 280–400 ms on a laptop's integrated GPU.
+ */
+const STRIP_READS = 6e8;
+
+/** Blurs `src` along its rows, a radius a channel: a new surface the caller releases. Drawn in strips of rows when heavy. */
 function along(gpu: Gpu, src: Surface, r: [number, number, number, number]): Surface {
-  const out = gpu.target(src.width, src.height, src.format);
-  gpu.draw(ALONG, out, { u_src: src, u_r: r, u_reach: Math.max(...r) });
+  const out = gpu.target(src.width, src.height, src.format), reach = Math.max(...r), strip = Math.max(1, Math.floor(STRIP_READS / (src.width * (2 * reach + 1))));
+  for (let y = 0; y < src.height; y += strip) {
+    gpu.draw(ALONG, out, { u_src: src, u_r: r, u_reach: reach }, undefined, [y, Math.min(src.height, y + strip)]);
+    if (strip < src.height) gpu.flush();
+  }
   return out;
 }
 

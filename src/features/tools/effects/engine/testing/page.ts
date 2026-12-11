@@ -136,11 +136,11 @@ const H = {
     return toBase64(bytes);
   },
 
-  /** Squares laid over a surface of one colour (gpu.squares, 7 numbers a square): its pixels, RGBA bytes in base64. */
-  async squares(width: number, height: number, ground: readonly number[], squares: readonly number[]): Promise<string> {
+  /** Marks laid over a surface of one colour (gpu.marks, 9 numbers a mark): its pixels, RGBA bytes in base64. */
+  async marks(width: number, height: number, ground: readonly number[], kind: "specks" | "rects" | "strokes", marks: readonly number[], blend: "over" | "add"): Promise<string> {
     const { gpu } = await gpuWithCard();
     const s = gpu.upload(width, height, "rgba8", Uint8Array.from({ length: width * height * 4 }, (_, i) => ground[i % 4]));
-    gpu.squares(s, new Float32Array(squares));
+    gpu.marks(s, kind, new Float32Array(marks), blend);
     const bytes = gpu.read(s) as Uint8Array;
     gpu.release(s);
     return toBase64(bytes);

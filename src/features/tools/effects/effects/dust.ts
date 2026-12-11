@@ -124,13 +124,13 @@ const dustEffect: Effect = {
       for (let c = 0; c < cells; c++) at4.set([blown.from[c * 2], blown.from[c * 2 + 1]], c * 4);
       const from = gpu.upload(WRAP, rows, "rgba32f", at4), read = gpu.target(WRAP, rows);
       gpu.draw(COLOURS, read, { u_pic: pic, u_from: from });
-      const rgb = gpu.read(read) as Uint8Array, kx = input.size.width / W, ky = input.size.height / H, specks = blown.specks, laid = new Float32Array((specks.length / 5) * 7);
+      const rgb = gpu.read(read) as Uint8Array, kx = input.size.width / W, ky = input.size.height / H, specks = blown.specks, laid = new Float32Array((specks.length / 5) * 9);
       gpu.release(from, read);
-      for (let s = 0, o = 0; s < specks.length; s += 5, o += 7) {
+      for (let s = 0, o = 0; s < specks.length; s += 5, o += 9) {
         const c = specks[s + 4] * 4;
-        laid.set([specks[s] * kx, specks[s + 1] * ky, specks[s + 2] * ky, specks[s + 3], rgb[c], rgb[c + 1], rgb[c + 2]], o);
+        laid.set([specks[s] * kx, specks[s + 1] * ky, specks[s + 2] * ky, specks[s + 2] * ky, 0, specks[s + 3], rgb[c], rgb[c + 1], rgb[c + 2]], o);
       }
-      gpu.squares(out, laid);
+      gpu.marks(out, "specks", laid);
     }
     gpu.release(pic);
     return out;

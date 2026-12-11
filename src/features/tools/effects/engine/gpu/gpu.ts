@@ -48,31 +48,54 @@ precision mediump float;
 out vec4 o_col;
 void main() { o_col = vec4(1.0); }`;
 
-// Squares laid over a surface: a quad round the pixels each one touches, a pixel taking the share of it the square covers
-const SQUARE_VERTEX = `#version 300 es
+// Marks laid over a surface: a quad round the pixels each one touches, a pixel taking the share of it the mark covers.
+// Kind 0, specks: squares, one under a pixel putting a faint pixel down; 1, rectangles; 2, strokes with round caps.
+const MARK_VERTEX = `#version 300 es
 in vec2 a_corner;
-in vec4 a_square; // centre x, y (pixels, y down), side, opacity
+in vec4 a_shape; // specks and rectangles: centre x, y, width, height; strokes: the two ends
+in vec2 a_line;  // the stroke's width, the mark's opacity
 in vec3 a_rgb;
 uniform vec2 u_size;
-out vec4 v_square;
+uniform int u_kind;
+out vec4 v_shape;
+out vec2 v_line;
 out vec3 v_rgb;
 void main() {
-  float h = a_square.z * 0.5;
-  vec2 p = mix(floor(a_square.xy - h), ceil(a_square.xy + h), a_corner);
-  v_square = a_square;
+  vec2 lo, hi;
+  if (u_kind == 2) {
+    float r = a_line.x * 0.5 + 1.0;
+    lo = floor(min(a_shape.xy, a_shape.zw) - r);
+    hi = ceil(max(a_shape.xy, a_shape.zw) + r);
+  } else {
+    lo = floor(a_shape.xy - a_shape.zw * 0.5);
+    hi = ceil(a_shape.xy + a_shape.zw * 0.5);
+  }
+  v_shape = a_shape;
+  v_line = a_line;
   v_rgb = a_rgb;
-  gl_Position = vec4(p / u_size * 2.0 - 1.0, 0.0, 1.0);
+  gl_Position = vec4(mix(lo, hi, a_corner) / u_size * 2.0 - 1.0, 0.0, 1.0);
 }`;
-const SQUARE_FRAGMENT = `#version 300 es
+const MARK_FRAGMENT = `#version 300 es
 precision highp float;
-in vec4 v_square;
+precision highp int;
+in vec4 v_shape;
+in vec2 v_line;
 in vec3 v_rgb;
+uniform int u_kind;
 out vec4 o_col;
 void main() {
   vec2 px = floor(gl_FragCoord.xy);
-  float z = v_square.z, h = z * 0.5, thin = z < 1.0 ? 1.0 - z : 0.0; // a square under a pixel is a faint pixel
-  vec2 c = clamp(min(px + 1.0, v_square.xy + h) - max(px, v_square.xy - h) + thin, 0.0, 1.0);
-  o_col = vec4(v_rgb / 255.0, v_square.w * min(1.0, z * z) * c.x * c.y);
+  float cover;
+  if (u_kind == 2) {
+    vec2 a = v_shape.xy, ab = v_shape.zw - a, p = px + 0.5 - a;
+    float d = length(p - ab * clamp(dot(p, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0)), w = v_line.x;
+    cover = clamp(max(w * 0.5, 0.5) + 0.5 - d, 0.0, 1.0) * min(1.0, w); // a stroke under a pixel wide is a fainter one a pixel wide
+  } else {
+    vec2 h = v_shape.zw * 0.5, thin = u_kind == 0 ? max(1.0 - v_shape.zw, 0.0) : vec2(0.0); // a speck under a pixel is a faint pixel
+    vec2 c = clamp(min(px + 1.0, v_shape.xy + h) - max(px, v_shape.xy - h) + thin, 0.0, 1.0);
+    cover = c.x * c.y * (u_kind == 0 ? min(1.0, v_shape.z * v_shape.w) : 1.0);
+  }
+  o_col = vec4(v_rgb / 255.0, v_line.y * cover);
 }`;
 
 const isSurface = (v: UniformValue): v is Surface => typeof v === "object" && v !== null && "tex" in v;
@@ -500,24 +523,22 @@ export class Gpu {
     }
   }
 
-  // ------------------------------------------------------------ squares
+  // ------------------------------------------------------------ marks
 
-  private squareParts: { prog: WebGLProgram; size: WebGLUniformLocation; vao: WebGLVertexArrayObject; buffer: WebGLBuffer } | null = null;
+  private markParts: { prog: WebGLProgram; size: WebGLUniformLocation; kind: WebGLUniformLocation; vao: WebGLVertexArrayObject; buffer: WebGLBuffer } | null = null;
 
-  private squareProgram() {
-    if (this.squareParts) return this.squareParts;
+  private markProgram() {
+    if (this.markParts) return this.markParts;
     const gl = this.gl, prog = gl.createProgram()!;
-    for (const [type, source] of [[gl.VERTEX_SHADER, SQUARE_VERTEX], [gl.FRAGMENT_SHADER, SQUARE_FRAGMENT]] as const) {
+    for (const [type, source] of [[gl.VERTEX_SHADER, MARK_VERTEX], [gl.FRAGMENT_SHADER, MARK_FRAGMENT]] as const) {
       const shader = gl.createShader(type)!;
       gl.shaderSource(shader, source);
       gl.compileShader(shader);
       gl.attachShader(prog, shader);
     }
-    gl.bindAttribLocation(prog, 0, "a_corner");
-    gl.bindAttribLocation(prog, 1, "a_square");
-    gl.bindAttribLocation(prog, 2, "a_rgb");
+    ["a_corner", "a_shape", "a_line", "a_rgb"].forEach((name, at) => gl.bindAttribLocation(prog, at, name));
     gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new GpuError(`The square program failed to build: ${gl.getProgramInfoLog(prog)}`);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new GpuError(`The mark program failed to build: ${gl.getProgramInfoLog(prog)}`);
     const vao = gl.createVertexArray()!, corners = gl.createBuffer()!, buffer = gl.createBuffer()!;
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, corners);
@@ -525,24 +546,25 @@ export class Gpu {
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 0);
-    gl.vertexAttribDivisor(1, 1);
-    gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 28, 16);
-    gl.vertexAttribDivisor(2, 1);
+    for (const [at, size, offset] of [[1, 4, 0], [2, 2, 16], [3, 3, 24]]) {
+      gl.enableVertexAttribArray(at);
+      gl.vertexAttribPointer(at, size, gl.FLOAT, false, 36, offset);
+      gl.vertexAttribDivisor(at, 1);
+    }
     gl.bindVertexArray(this.vao);
-    return (this.squareParts = { prog, size: gl.getUniformLocation(prog, "u_size")!, vao, buffer });
+    return (this.markParts = { prog, size: gl.getUniformLocation(prog, "u_size")!, kind: gl.getUniformLocation(prog, "u_kind")!, vao, buffer });
   }
 
   /**
-   * Squares laid over `target` one after another, each in its colour at its opacity, as a canvas putting them down in
-   * turn would: 7 floats a square, its centre x and y (the target's pixels, y down), its side, its opacity and its
-   * colour as r, g, b bytes. A pixel takes the share of it a square covers; a square under a pixel puts a faint
-   * pixel down, its opacity times its area. Its alpha channel is left as it was.
+   * Marks laid over `target` one after another, as a canvas putting them down in turn would: each in its colour at
+   * its opacity, a pixel taking the share of it the mark covers, laid over (`over`) or added (`add`, a canvas's
+   * "lighter"). 9 floats a mark, in the target's pixels, y down: its shape (4), a stroke's width, its opacity, and its
+   * colour as r, g, b bytes. The shape of a speck or a rectangle is its centre x, y, its width and height; a speck
+   * under a pixel puts a faint pixel down, its opacity times its area (his Dust). A stroke's is its two ends, and its
+   * caps are round. The target's alpha channel is left as it was.
    */
-  squares(target: Surface, squares: Float32Array) {
-    const gl = this.gl, p = this.squareProgram(), count = Math.floor(squares.length / 7);
+  marks(target: Surface, kind: "specks" | "rects" | "strokes", marks: Float32Array, blend: "over" | "add" = "over") {
+    const gl = this.gl, p = this.markProgram(), count = Math.floor(marks.length / 9);
     if (!count) return;
     if (this.bind(target) !== gl.FRAMEBUFFER_COMPLETE) throw new GpuError(`The GPU can't draw into a ${target.format} target.`);
     target.mipped = false;
@@ -550,11 +572,12 @@ export class Gpu {
       gl.viewport(0, 0, target.width, target.height);
       gl.useProgram(p.prog);
       gl.uniform2f(p.size, target.width, target.height);
+      gl.uniform1i(p.kind, kind === "specks" ? 0 : kind === "rects" ? 1 : 2);
       gl.bindVertexArray(p.vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, p.buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, squares.subarray(0, count * 7), gl.STREAM_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, marks.subarray(0, count * 9), gl.STREAM_DRAW);
       gl.enable(gl.BLEND);
-      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, blend === "add" ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, count);
     } finally {
       gl.disable(gl.BLEND);

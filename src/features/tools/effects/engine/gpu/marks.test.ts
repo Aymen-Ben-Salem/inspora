@@ -1,0 +1,71 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bytesOf, type Harness, openHarness } from "../testing/browser";
+
+// gpu.marks: specks and rectangles against the CPU's own way of laying them down one after another (his Dust specks,
+// a canvas's fillRect), and strokes by what a round-capped line covers and adds.
+
+const W = 12, H = 8, GROUND = [240, 240, 240, 255];
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/** Specks or rectangles laid down on the CPU, rounding to bytes after each, as a canvas's ImageData does. */
+function reference(kind: "specks" | "rects", marks: readonly number[]): Uint8ClampedArray {
+  const d = new Uint8ClampedArray(W * H * 4).map((_, i) => GROUND[i % 4]);
+  for (let p = 0; p < marks.length; p += 9) {
+    const [cx, cy, w, h, , opacity, r, g, b] = marks.slice(p, p + 9), specks = kind === "specks";
+    const a0 = opacity * (specks ? Math.min(1, w * h) : 1), tx = specks && w < 1 ? 1 - w : 0, ty = specks && h < 1 ? 1 - h : 0;
+    const x0 = Math.max(0, Math.floor(cx - w / 2)), x1 = Math.min(W - 1, Math.ceil(cx + w / 2) - 1), y0 = Math.max(0, Math.floor(cy - h / 2)), y1 = Math.min(H - 1, Math.ceil(cy + h / 2) - 1);
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++) {
+        const a = a0 * clamp01(Math.min(x + 1, cx + w / 2) - Math.max(x, cx - w / 2) + tx) * clamp01(Math.min(y + 1, cy + h / 2) - Math.max(y, cy - h / 2) + ty), o = (y * W + x) * 4;
+        d[o] += (r - d[o]) * a;
+        d[o + 1] += (g - d[o + 1]) * a;
+        d[o + 2] += (b - d[o + 2]) * a;
+      }
+  }
+  return d;
+}
+
+let harness: Harness;
+beforeAll(async () => {
+  harness = await openHarness();
+}, 120_000);
+afterAll(() => harness?.close());
+
+const drawn = async (kind: "specks" | "rects" | "strokes", marks: number[], blend: "over" | "add" = "over", ground = GROUND) =>
+  bytesOf(await harness.page.evaluate(([w, h, g, k, m, b]) => window.H.marks(w, h, g, k, m, b), [W, H, ground, kind, marks, blend] as const));
+const worst = (a: ArrayLike<number>, b: ArrayLike<number>) => Array.from(a).reduce((m, v, i) => Math.max(m, Math.abs(v - b[i])), 0);
+
+describe("marks laid over a surface", () => {
+  it.each([
+    ["a speck on whole pixels", [4, 3, 2, 2, 0, 1, 200, 30, 40]],
+    ["a speck between pixels, half opaque", [5.3, 4.6, 3.2, 3.2, 0, 0.5, 20, 60, 220]],
+    ["a speck under a pixel", [2.4, 2.7, 0.4, 0.4, 0, 0.9, 0, 0, 0]],
+    ["a speck across the edge", [0.5, 7.2, 3, 3, 0, 1, 10, 200, 10]],
+    ["two specks overlapping, the later on top", [6, 4, 4, 4, 0, 0.8, 255, 0, 0, 7, 4.5, 3, 3, 0, 0.7, 0, 0, 255]],
+  ])("lays %s as the CPU does", async (_, marks) => {
+    expect(worst(await drawn("specks", marks), reference("specks", marks))).toBeLessThanOrEqual(1);
+  });
+
+  it.each([
+    ["a rectangle between pixels", [5.3, 4.6, 3.2, 2.24, 0, 0.6, 20, 60, 220]],
+    ["a rectangle under a pixel, by its area", [2.5, 2.5, 0.5, 0.35, 0, 1, 0, 0, 0]],
+  ])("lays %s as a canvas fills it", async (_, marks) => {
+    expect(worst(await drawn("rects", marks), reference("rects", marks))).toBeLessThanOrEqual(1);
+  });
+
+  it("adds a stroke with round caps: full inside, a part at its caps, nothing past them", async () => {
+    const black = [0, 0, 0, 255], px = await drawn("strokes", [3, 4, 9, 4, 2, 0.5, 200, 100, 40], "add", black), at = (x: number, y: number) => Array.from(px.slice((y * W + x) * 4, (y * W + x) * 4 + 3));
+    expect(at(6, 3)).toEqual([100, 50, 20]);
+    expect(at(6, 4)).toEqual([100, 50, 20]);
+    expect(at(9, 3)[0]).toBeGreaterThan(0); // the cap: its centre 0.71 px from the end, within the radius of 1
+    expect(at(9, 3)[0]).toBeLessThan(100);
+    expect(at(2, 4)[0]).toBeGreaterThan(0);
+    expect(at(10, 4)).toEqual([0, 0, 0]);
+    expect(at(6, 1)).toEqual([0, 0, 0]);
+  });
+
+  it("leaves the alpha channel as it was", async () => {
+    const px = await drawn("specks", [6, 4, 4, 4, 0, 0.5, 0, 0, 0]);
+    for (let i = 3; i < px.length; i += 4) expect(px[i]).toBe(255);
+  });
+});

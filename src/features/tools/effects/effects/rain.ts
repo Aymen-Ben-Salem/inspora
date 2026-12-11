@@ -2,6 +2,7 @@ import { choice, type Effect, num } from "../engine/effect";
 import { averagedMain } from "../engine/helpers/averaged";
 import { monoFamily } from "../engine/helpers/fonts";
 import { groundModel } from "../engine/helpers/ground";
+import { type Kept, keptFor } from "../engine/helpers/kept";
 import { readGrid } from "../engine/helpers/read";
 import { bilinear, blur, clamp01, smooth, tunedColours } from "../engine/grid";
 import { boxBlur, resize } from "../engine/gpu/passes";
@@ -223,8 +224,10 @@ function glyphAtlas(glyphs: readonly Glyph[], gpx: number, family: string) {
 }
 
 /** Two round lights, 128 texels across, in one atlas: the dot (a solid core, a soft edge), then the halo. */
+let lightsKept: Uint8Array | null = null;
 function lightsAtlas(): Uint8Array {
-  const S = 128, out = new Uint8Array(S * 2 * S * 4);
+  if (lightsKept) return lightsKept;
+  const S = 128, out = (lightsKept = new Uint8Array(S * 2 * S * 4));
   const stops = [
     [[0, 1], [0.35, 0.9], [0.6, 0.25], [1, 0]],
     [[0, 1], [0.15, 0.55], [0.45, 0.12], [1, 0]],
@@ -244,6 +247,20 @@ function lightsAtlas(): Uint8Array {
     }
   return out;
 }
+
+/** A white sprite's record for gpu.marks: its centre, size, atlas cell and opacity. */
+function mark(marks: Float32Array, i: number, x: number, y: number, w: number, h: number, cell: number, alpha: number) {
+  const o = i * 9;
+  marks[o] = x;
+  marks[o + 1] = y;
+  marks[o + 2] = w;
+  marks[o + 3] = h;
+  marks[o + 4] = cell;
+  marks[o + 5] = alpha;
+  marks[o + 6] = marks[o + 7] = marks[o + 8] = 255;
+}
+
+const lightsOf: Kept<{ G: Float32Array; LG: Float32Array }> = new WeakMap();
 
 const BLACK = `
 void main() { o_col = vec4(0.0, 0.0, 0.0, 1.0); }`;
@@ -283,7 +300,11 @@ const rainEffect: Effect = {
     const { width: W, height: H } = input.full, { values, colours } = input, w = input.size.width, h = input.size.height, kx = w / W, ky = h / H;
     // the light, on a grid about 420 rows tall
     const gq = Math.max(1, H / 420), gw = Math.max(2, Math.round(W / gq)), gh = Math.max(2, Math.round(H / gq));
-    const G = rainLight(readGrid(gpu, input.source, gw, gh), gw, gh, input.tone), LG = blur(G, gw, gh, 1);
+    const lightGrid = readGrid(gpu, input.source, gw, gh), { tone } = input;
+    const { G, LG } = keptFor(lightsOf, lightGrid, `${tone.contrast}|${tone.light}|${tone.invert}`, () => {
+      const G = rainLight(lightGrid, gw, gh, tone);
+      return { G, LG: blur(G, gw, gh, 1) };
+    });
     const lightAt = (x: number, y: number) => Math.max(0, bilinear(LG, gw, gh, x / gq, y / gq)) ** 0.8; // a little lift: a face in mid tone still rains
     const glyphs = glyphsOf(choice(values, "glyphs"));
     const rain = rainOf(input.seed, { size: num(values, "size"), density: num(values, "density"), tail: num(values, "tail"), depth: num(values, "depth") }, glyphs.length, W, H, lightAt);
@@ -297,7 +318,7 @@ const rainEffect: Effect = {
       // set at the full size; a draft reads the atlas averaged down (its mipmaps), so its glyphs are the full ones made smaller
       const atlas = glyphAtlas(glyphs, layer.gpx, family), cells = gpu.upload(atlas.width, atlas.height, "rgba8", atlas.data), n = layer.glyphs.length / 4, marks = new Float32Array(n * 9);
       if (kx < 1 || ky < 1) gpu.mipmaps(cells);
-      for (let i = 0; i < n; i++) marks.set([layer.glyphs[i * 4] * kx, layer.glyphs[i * 4 + 1] * ky, atlas.cw * kx, atlas.ch * ky, layer.glyphs[i * 4 + 2], layer.glyphs[i * 4 + 3], 255, 255, 255], i * 9);
+      for (let i = 0; i < n; i++) mark(marks, i, layer.glyphs[i * 4] * kx, layer.glyphs[i * 4 + 1] * ky, atlas.cw * kx, atlas.ch * ky, layer.glyphs[i * 4 + 2], layer.glyphs[i * 4 + 3]);
       gpu.marks(light, "sprites", marks, "add", { surface: cells, cell: [atlas.cw, atlas.ch], per: atlas.per });
       gpu.release(cells);
     }
@@ -305,7 +326,7 @@ const rainEffect: Effect = {
       const n = list.length / 4, marks = new Float32Array(n * 9);
       for (let i = 0; i < n; i++) {
         const r = list[i * 4 + 2];
-        marks.set([list[i * 4] * kx, list[i * 4 + 1] * ky, 2 * r * kx, 2 * r * ky, cell, list[i * 4 + 3], 255, 255, 255], i * 9);
+        mark(marks, i, list[i * 4] * kx, list[i * 4 + 1] * ky, 2 * r * kx, 2 * r * ky, cell, list[i * 4 + 3]);
       }
       gpu.marks(light, "sprites", marks, "add", { surface: lights, cell: [128, 128], per: 2 });
     };

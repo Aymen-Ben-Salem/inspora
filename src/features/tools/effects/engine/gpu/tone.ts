@@ -89,8 +89,11 @@ void main() {
   o_col = vec4(g + dn / 255.0, 1.0);
 }`;
 
-/** Glow's halo, at most 240 rows tall: his bloom with the dispersion, to be screened over the layer. */
-function glowHalo(gpu: Gpu, src: Surface): Surface {
+/**
+ * A bloom's halo, at most 240 rows tall, to be screened over the picture: his `bloom`, and with a dispersion his
+ * `bloomSplit` (Glow's, GLOW_DISPERSION). Effects that glow (CRT) take it with none. Linear filtering reads it.
+ */
+export function bloomHalo(gpu: Gpu, src: Surface, dispersion: number): Surface {
   const h = Math.max(8, Math.min(src.height, 240)), w = Math.max(8, Math.round((h * src.width) / src.height));
   gpu.mipmaps(src);
   const small = sample(gpu, { surface: src, rect: WHOLE, key: "" }, w, h);
@@ -99,10 +102,11 @@ function glowHalo(gpu: Gpu, src: Surface): Surface {
   const pre = gpu.target(w, h, fmt);
   gpu.draw(GLOW_PRE, pre, { u_src: small, u_top: Math.floor(Math.log2(Math.max(w, h))) });
   gpu.release(small);
-  const m = DISPERSION.widths(GLOW_DISPERSION), radii = (k: number): [number, number, number, number] => [0, 1, 2, 2].map((c) => Math.max(1, Math.round(h * k * m[c]))) as [number, number, number, number];
-  const b1 = blur3(gpu, pre, Math.max(1, Math.round(h * 0.01))), b2 = blur3(gpu, pre, radii(0.035)), b3 = blur3(gpu, pre, radii(0.1)), b4 = blur3(gpu, b3, radii(0.12));
+  const m = DISPERSION.widths(dispersion), radii = (k: number): [number, number, number, number] => [0, 1, 2, 2].map((c) => Math.max(1, Math.round(h * k * m[c]))) as [number, number, number, number];
+  const b1 = blur3(gpu, pre, Math.max(1, Math.round(h * 0.01))), b2 = blur3(gpu, pre, radii(0.035)), b3 = blur3(gpu, pre, radii(0.1));
+  const b4 = dispersion > 0 ? blur3(gpu, b3, radii(0.12)) : null; // the warm ring far out, which a bloom with no dispersion lacks
   const halo = gpu.target(w, h, fmt);
-  gpu.draw(GLOW_SUM, halo, { u_b1: b1, u_b2: b2, u_b3: b3, u_b4: b4, u_g3: DISPERSION.wideGain(GLOW_DISPERSION), u_w4: DISPERSION.ringWeight(GLOW_DISPERSION) });
+  gpu.draw(GLOW_SUM, halo, { u_b1: b1, u_b2: b2, u_b3: b3, u_b4: b4 ?? b3, u_g3: DISPERSION.wideGain(dispersion), u_w4: DISPERSION.ringWeight(dispersion) });
   gpu.release(pre, b1, b2, b3, b4);
   return halo;
 }
@@ -160,7 +164,7 @@ export function post(gpu: Gpu, drawn: Surface, tone: PostTone, paper: Rgb, seed:
     src = lensSplit(gpu, drawn, tone.chroma);
     gpu.release(drawn);
   }
-  const halo = tone.glow > 0 ? glowHalo(gpu, src) : null;
+  const halo = tone.glow > 0 ? bloomHalo(gpu, src, GLOW_DISPERSION) : null;
   const W = src.width, H = src.height, g = Math.max(1, H / 1100);
   const out = gpu.target(W, H, "rgba8");
   gpu.draw(FINISH, out, {

@@ -37,6 +37,9 @@ export type GpuFacts = {
   parallelCompile: boolean;
 };
 
+/** The pixels one draw covers at most: past it, a pass is drawn in strips of rows (draw). */
+const STRIP_PIXELS = 4_000_000;
+
 export class GpuError extends Error {}
 
 const POLY_VERTEX = `#version 300 es
@@ -369,8 +372,13 @@ export class Gpu {
 
   // ------------------------------------------------------------ passes
 
-  /** Runs a program over the whole of a target (or the canvas, with null), setting its uniforms by name. */
-  draw(program: Program | string, target: Surface | null, uniforms: Uniforms = {}, size?: { width: number; height: number }) {
+  /**
+   * Runs a program over the whole of a target (or the canvas, with null), setting its uniforms by name; with `rows`
+   * [from, to), over those rows alone, so a heavy pass can be drawn a strip at a time (see flush). A target over
+   * STRIP_PIXELS is drawn so on its own, the same pixels: one draw over an export's 54 million pixels held the GPU,
+   * and the page's frames with it, for 100 ms and more on a laptop's integrated GPU.
+   */
+  draw(program: Program | string, target: Surface | null, uniforms: Uniforms = {}, size?: { width: number; height: number }, rows?: readonly [number, number]) {
     const gl = this.gl, p = typeof program === "string" ? this.program(program) : program;
     if (this.bind(target) !== gl.FRAMEBUFFER_COMPLETE) throw new GpuError(`The GPU can't draw into a ${target?.format} target.`);
     if (target) target.mipped = false;
@@ -391,7 +399,23 @@ export class Gpu {
       }
       this.set(u, value);
     }
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const strip = rows ? rows[1] - rows[0] : Math.max(1, Math.floor(STRIP_PIXELS / w)), from = rows?.[0] ?? 0, to = rows?.[1] ?? h;
+    if (!rows && strip >= h) {
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return;
+    }
+    gl.enable(gl.SCISSOR_TEST);
+    for (let y = from; y < to; y += strip) {
+      gl.scissor(0, y, w, Math.min(to, y + strip) - y);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (!rows) gl.flush();
+    }
+    gl.disable(gl.SCISSOR_TEST);
+  }
+
+  /** Hands the GPU what it was given so far: between strips of a heavy pass, so the page's own frames can be drawn between them. */
+  flush() {
+    this.gl.flush();
   }
 
   private set(u: { loc: WebGLUniformLocation; type: number }, value: Exclude<UniformValue, Surface>) {

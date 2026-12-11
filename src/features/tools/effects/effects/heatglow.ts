@@ -21,12 +21,12 @@
  */
 import { choice, type Effect, num } from "../engine/effect";
 import { boxBlur } from "../engine/gpu/passes";
-import { bilinear, blur, blur3, clamp01, smooth, steadyTone } from "../engine/grid";
+import { bilinearAt, blur, blur3, clamp01, kthSmallest, smooth, steadyTone, taps } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { type Key, otsu64, subjectKey } from "../engine/helpers/key";
-import { oklabOfBytes } from "../engine/helpers/oklab";
+import { oklabOfBytes, oklabOfBytesInto } from "../engine/helpers/oklab";
 import { readGrid } from "../engine/helpers/read";
 
 // Heat glow: the subject lifted off its ground and set burning on a dark backdrop, a hot core that cools to the halo
@@ -95,29 +95,30 @@ export function heatOf(pd: Uint8Array, K: Key, L: Layout, mode: Mode, fill: Fill
   const { fw, fh, gs, pw, ph, px0, py0, Lr } = L, np = pw * ph, kc = K.cols, kr = K.rows, t = K.t;
   const cf = mode === "auto" ? smooth(0.3, 0.75, K.conf) : 1, Mc = K.M, keep = blur(Float32Array.from(Mc, (v) => smooth(0.2, 0.5, v)), kc, kr, 3); // ground specks out, a margin round the subject in
   // the distance to the ground model at full detail
-  const Dp = new Float32Array(np), Lf = new Float32Array(np), sx = kc / pw, sy = kr / ph;
+  const Dp = new Float32Array(np), Lf = new Float32Array(np), sx = kc / pw, sy = kr / ph, X = taps(kc, pw, (i) => (i + 0.5) * sx), Y = taps(kr, ph, (j) => (j + 0.5) * sy), c = new Float64Array(3);
   for (let j = 0; j < ph; j++) {
     for (let i = 0; i < pw; i++) {
-      const k = j * pw + i, c = oklabOfBytes(pd[k * 4], pd[k * 4 + 1], pd[k * 4 + 2]), cx = (i + 0.5) * sx, cy = (j + 0.5) * sy, gl = bilinear(K.G[0], kc, kr, cx, cy);
+      const k = j * pw + i, gl = bilinearAt(K.G[0], kc, X, i, Y, j);
+      oklabOfBytesInto(pd[k * 4], pd[k * 4 + 1], pd[k * 4 + 2], c, 0);
       Lf[k] = c[0];
-      Dp[k] = mode === "dark" ? Math.max(0, gl - c[0]) * 1.2 : mode === "light" ? Math.max(0, c[0] - gl) * 1.2 : Math.hypot(c[0] - gl, c[1] * 1.7 - bilinear(K.G[1], kc, kr, cx, cy), c[2] * 1.7 - bilinear(K.G[2], kc, kr, cx, cy));
+      Dp[k] = mode === "dark" ? Math.max(0, gl - c[0]) * 1.2 : mode === "light" ? Math.max(0, c[0] - gl) * 1.2 : Math.hypot(c[0] - gl, c[1] * 1.7 - bilinearAt(K.G[1], kc, X, i, Y, j), c[2] * 1.7 - bilinearAt(K.G[2], kc, X, i, Y, j));
     }
   }
   const light = cf < 1 ? lightKey(Lf, pw, ph, K) : null, tl = light?.tl ?? 0.5;
   let top = t * 3;
   {
-    const sub: number[] = [];
-    for (let k = 0; k < np; k += 7) if (Dp[k] > t) sub.push(Dp[k]);
-    sub.sort((p, q) => p - q);
-    if (sub.length) top = Math.max(t * 1.5, sub[Math.floor(sub.length * 0.85)]);
+    let ns = 0;
+    for (let k = 0; k < np; k += 7) if (Dp[k] > t) ns++;
+    const sub = new Float32Array(ns);
+    for (let k = 0, m = 0; k < np; k += 7) if (Dp[k] > t) sub[m++] = Dp[k];
+    if (ns) top = Math.max(t * 1.5, kthSmallest(sub, Math.floor(ns * 0.85)));
   }
   const Mp = new Float32Array(np), fb = ph * 0.16, rc = ph * 0.3, M2 = light && fill === "dots" ? new Float32Array(np) : null;
   let tl2 = 0;
   if (M2) { // a second, darker level: drawn as a line only
-    const v: number[] = [];
-    for (let k = 0; k < np; k += 5) v.push(Lf[k]);
-    v.sort((p, q) => p - q);
-    tl2 = Math.min(tl - 0.08, v[(v.length * 0.4) | 0]);
+    const v = new Float32Array(Math.ceil(np / 5));
+    for (let k = 0, m = 0; k < np; k += 5) v[m++] = Lf[k];
+    tl2 = Math.min(tl - 0.08, kthSmallest(v, (v.length * 0.4) | 0));
   }
   const inset = (i: number, j: number) => { // the inset to a box with round corners, rc in from each side
     const qx = Math.max(0, rc - Math.min(i + 0.5, pw - i - 0.5)), qy = Math.max(0, rc - Math.min(j + 0.5, ph - j - 0.5));
@@ -125,10 +126,10 @@ export function heatOf(pd: Uint8Array, K: Key, L: Layout, mode: Mode, fill: Fill
   };
   for (let j = 0; j < ph; j++) {
     for (let i = 0; i < pw; i++) {
-      const k = j * pw + i, cx = (i + 0.5) * sx, cy = (j + 0.5) * sy, q = 1 - smooth(0, fb, inset(i, j)); // 1 at the box's edge
+      const k = j * pw + i, q = 1 - smooth(0, fb, inset(i, j)); // 1 at the box's edge
       const v = Dp[k] * (1 - 0.75 * q); // near the box's edge the subject needs more to count, so its outline turns away along its own forms
-      const mk = Math.max(smooth(t * 0.6, t * 1.2, v) * smooth(0.04, 0.3, bilinear(keep, kc, kr, cx, cy)), smooth(0.7, 0.95, bilinear(Mc, kc, kr, cx, cy) * (1 - q))); // the coarse key fills the subject's own ground-coloured patches
-      const kl = light ? smooth(0.3, 0.8, bilinear(light.keepL, kc, kr, cx, cy)) : 0;
+      const mk = Math.max(smooth(t * 0.6, t * 1.2, v) * smooth(0.04, 0.3, bilinearAt(keep, kc, X, i, Y, j)), smooth(0.7, 0.95, bilinearAt(Mc, kc, X, i, Y, j) * (1 - q))); // the coarse key fills the subject's own ground-coloured patches
+      const kl = light ? smooth(0.3, 0.8, bilinearAt(light.keepL, kc, X, i, Y, j)) : 0;
       const ml = light ? smooth(tl - 0.035, tl + 0.035, Lf[k] - 0.3 * q) * kl : 0;
       Mp[k] = cf * mk + (1 - cf) * ml;
       if (M2) M2[k] = smooth(tl2 - 0.03, tl2 + 0.03, Lf[k] - 0.3 * q) * kl;
@@ -293,10 +294,10 @@ const heatglow: Effect = {
     const mode = choice(values, "subject") as Mode, fill = choice(values, "fill") as Fill, L = layoutOf(W, H, size), { fw, fh, gs, pw, ph, px0, py0, Lr } = L;
     const grid = readGrid(gpu, input.source, pw, ph);
     const src = keptFor(kept, grid, `${fw}x${fh}|${tone.contrast}|${tone.light}|${tone.invert}|${mode}|${fill}`, () => heatOf(tonedBytes(grid, tone), subjectKey(gpu, input.source, pw, ph), L, mode, fill));
-    const d = gpu.upload(pw, ph, "r32f", src.D), s0 = gpu.target(fw, fh, gpu.floatOne);
+    const d = gpu.uploadKept(pw, ph, "r32f", src.D), s0 = gpu.target(fw, fh, gpu.floatOne);
     gpu.draw(FILL, s0, { u_d: d, u_at: [px0, py0] });
     const S = boxBlur(gpu, s0, Math.max(1, Math.round((0.005 * Lr) / gs)), 1), B = boxBlur(gpu, s0, Math.max(1, Math.round((0.018 * Lr) / gs)), 3);
-    const G = gpu.upload(src.gw, src.gh, "r32f", src.G), c2 = colours.ink2, c4 = colours.ink3, m3 = c2.map((v, i) => (v + c4[i]) / 2), gm = (m3[0] + m3[1] + m3[2]) / 3;
+    const G = gpu.uploadKept(src.gw, src.gh, "r32f", src.G), c2 = colours.ink2, c4 = colours.ink3, m3 = c2.map((v, i) => (v + c4[i]) / 2), gm = (m3[0] + m3[1] + m3[2]) / 3;
     const heat = gpu.target(fw, fh);
     gpu.draw(HEAT, heat, {
       u_s: S,

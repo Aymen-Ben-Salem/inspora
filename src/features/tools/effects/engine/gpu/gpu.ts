@@ -40,6 +40,9 @@ export type GpuFacts = {
 /** The pixels one draw covers at most: past it, a pass is drawn in strips of rows (draw). */
 const STRIP_PIXELS = 4_000_000;
 
+/** The tags kept() remembers per anchor, the last used: a tone drag tags a kept grid's surfaces anew at every step. */
+const KEPT_TAGS = 32;
+
 export class GpuError extends Error {}
 
 const POLY_VERTEX = `#version 300 es
@@ -133,6 +136,9 @@ export class Gpu {
   private stencilFormat: number | null = null;
   private spareBytes = 0;
   private lentCount = 0;
+  /** What each surface from kept() still holds, until it is lent as a plain target or drawn into; and by its anchor (the last KEPT_TAGS tags). */
+  private readonly holds = new WeakMap<Surface, { anchor: WeakRef<object>; tag: string }>();
+  private readonly keptOn = new WeakMap<object, Map<string, Surface>>();
   private readonly vao: WebGLVertexArrayObject;
   private readonly parallel: { COMPLETION_STATUS_KHR: number } | null;
 
@@ -285,8 +291,11 @@ export class Gpu {
     width = Math.max(1, Math.round(width));
     height = Math.max(1, Math.round(height));
     const list = this.spare.get(`${width}x${height}:${format}`);
-    const s = list?.pop();
-    if (s) {
+    if (list?.length) { // one still holding kept work (see kept) only when no other fits
+      let i = list.length - 1;
+      while (i > 0 && this.holds.has(list[i])) i--;
+      const [s] = list.splice(i, 1);
+      this.holds.delete(s);
       this.spareBytes -= s.bytes;
       s.mipped = false;
       this.lentCount++;
@@ -350,6 +359,37 @@ export class Gpu {
     return s;
   }
 
+  /**
+   * A surface `make` draws from work the caller keeps and never changes (`anchor`, a kept grid or result; `tag`, all else
+   * it was drawn from: sizes, settings), lent again as it is while it is still spare, without drawing it again. It goes
+   * back with release() like any other; never draw into it.
+   */
+  kept(anchor: object, tag: string, make: () => Surface): Surface {
+    const s = this.keptOn.get(anchor)?.get(tag), held = s && this.holds.get(s);
+    if (s && held && held.anchor.deref() === anchor && held.tag === tag) {
+      const list = this.spare.get(`${s.width}x${s.height}:${s.format}`), i = list ? list.indexOf(s) : -1;
+      if (i >= 0) {
+        list!.splice(i, 1);
+        this.spareBytes -= s.bytes;
+        this.lentCount++;
+        return s;
+      }
+    }
+    const made = make();
+    this.holds.set(made, { anchor: new WeakRef(anchor), tag });
+    let tags = this.keptOn.get(anchor);
+    if (!tags) this.keptOn.set(anchor, (tags = new Map()));
+    tags.delete(tag);
+    tags.set(tag, made);
+    if (tags.size > KEPT_TAGS) tags.delete(tags.keys().next().value!);
+    return made;
+  }
+
+  /** upload() for data the caller never changes once made (a kept result, a fixed table): sent once (see kept). */
+  uploadKept(width: number, height: number, format: Format, data: ArrayBufferView): Surface {
+    return this.kept(data, `${width}x${height}:${format}`, () => this.upload(width, height, format, data));
+  }
+
   /** A surface from a decoded picture (rows top first, alpha not premultiplied), its own size. */
   uploadImage(image: ImageBitmap): Surface {
     const s = this.target(image.width, image.height, "rgba8"), gl = this.gl;
@@ -381,7 +421,10 @@ export class Gpu {
   draw(program: Program | string, target: Surface | null, uniforms: Uniforms = {}, size?: { width: number; height: number }, rows?: readonly [number, number]) {
     const gl = this.gl, p = typeof program === "string" ? this.program(program) : program;
     if (this.bind(target) !== gl.FRAMEBUFFER_COMPLETE) throw new GpuError(`The GPU can't draw into a ${target?.format} target.`);
-    if (target) target.mipped = false;
+    if (target) {
+      target.mipped = false;
+      this.holds.delete(target);
+    }
     const w = target?.width ?? size!.width, h = target?.height ?? size!.height;
     gl.viewport(0, 0, w, h);
     gl.useProgram(p.prog);
@@ -607,6 +650,7 @@ export class Gpu {
     if (!count) return;
     if (this.bind(target) !== gl.FRAMEBUFFER_COMPLETE) throw new GpuError(`The GPU can't draw into a ${target.format} target.`);
     target.mipped = false;
+    this.holds.delete(target);
     try {
       gl.viewport(0, 0, target.width, target.height);
       gl.useProgram(p.prog);

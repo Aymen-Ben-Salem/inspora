@@ -149,6 +149,61 @@ const H = {
     return toBase64(bytes);
   },
 
+  /**
+   * gpu.uploadKept, step by step on 3 × 2 surfaces: which surface each step got (a, b… in the order they first came)
+   * and the first byte it holds, and the surfaces left lent. The data is changed behind uploadKept's back between steps
+   * (which its callers never do), so a step that sent it again shows the change.
+   */
+  async keptUploads() {
+    const { gpu } = await gpuWithCard();
+    const before = gpu.lent, data = Uint8Array.from({ length: 24 }, (_, i) => i * 10), other = Uint8Array.from(data, (v) => 255 - v);
+    const names = new Map<Surface, string>(), steps: string[] = [];
+    const name = (s: Surface) => names.get(s) ?? (names.set(s, String.fromCharCode(97 + names.size)), names.get(s)!);
+    const take = (s: Surface) => {
+      steps.push(`${name(s)} ${gpu.read(s)[0]}`);
+      gpu.release(s);
+    };
+    take(gpu.uploadKept(3, 2, "rgba8", data));
+    data[0] = 7;
+    take(gpu.uploadKept(3, 2, "rgba8", data)); // spare and still holding it: lent as it is
+    const plain = gpu.target(3, 2); // the only spare one, so taken though it holds data
+    name(plain);
+    const kept = gpu.uploadKept(3, 2, "rgba8", data); // sent again, to a new surface
+    name(kept);
+    gpu.release(plain, kept);
+    const t = gpu.target(3, 2); // the plain one, though the kept one went back last
+    steps.push(name(t));
+    gpu.release(t);
+    take(gpu.uploadKept(3, 2, "rgba8", data));
+    const drawn = gpu.uploadKept(3, 2, "rgba8", data);
+    gpu.draw("void main() { o_col = vec4(1.0); }", drawn); // drawn into: it holds the data no more
+    gpu.release(drawn);
+    data[0] = 9;
+    take(gpu.uploadKept(3, 2, "rgba8", data));
+    take(gpu.uploadKept(3, 2, "rgba8", other)); // other data: sent, into the spare one holding none
+    return { steps, left: gpu.lent - before };
+  },
+
+  /** gpu.kept: how many times `make` ran over three asks, two with one tag, and whether the second got the first's surface. */
+  async keptSurfaces() {
+    const { gpu } = await gpuWithCard();
+    const before = gpu.lent, anchor = {};
+    let made = 0;
+    const make = () => {
+      made++;
+      const s = gpu.target(5, 3);
+      gpu.draw("void main() { o_col = vec4(0.5); }", s);
+      return s;
+    };
+    const a = gpu.kept(anchor, "x", make);
+    gpu.release(a);
+    const b = gpu.kept(anchor, "x", make);
+    gpu.release(b);
+    const c = gpu.kept(anchor, "y", make);
+    gpu.release(c);
+    return { made, same: a === b, left: gpu.lent - before };
+  },
+
   /** The tone pass on a plain colour or the card's ground. */
   async tone(width: number, height: number, pixels: string, tone: { glow: number; chroma: number; vignette: number; grain: number }, paper: [number, number, number]): Promise<string> {
     const { gpu } = await gpuWithCard();

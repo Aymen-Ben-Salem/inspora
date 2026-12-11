@@ -21,7 +21,7 @@
  */
 import { choice, type Effect, num } from "../engine/effect";
 import { boxBlur } from "../engine/gpu/passes";
-import { bilinear, blur, blur3, clamp01, smooth } from "../engine/grid";
+import { bilinear, blur, blur3, clamp01, smooth, steadyTone } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
 import { type Kept, keptFor } from "../engine/helpers/kept";
@@ -289,7 +289,7 @@ function tonedBytes(grid: Uint8Array, tone: { contrast: number; light: number; i
 const heatglow: Effect = {
   shaders: [FILL, HEAT, OUT],
   render(gpu, input) {
-    const { width: W, height: H } = input.full, { values, colours, tone } = input, size = num(values, "size");
+    const { width: W, height: H } = input.full, { values, colours } = input, tone = steadyTone(input.tone), size = num(values, "size");
     const mode = choice(values, "subject") as Mode, fill = choice(values, "fill") as Fill, L = layoutOf(W, H, size), { fw, fh, gs, pw, ph, px0, py0, Lr } = L;
     const grid = readGrid(gpu, input.source, pw, ph);
     const src = keptFor(kept, grid, `${fw}x${fh}|${tone.contrast}|${tone.light}|${tone.invert}|${mode}|${fill}`, () => heatOf(tonedBytes(grid, tone), subjectKey(gpu, input.source, pw, ph), L, mode, fill));

@@ -1,5 +1,5 @@
 import { type Effect, num } from "../engine/effect";
-import { bilinear, blur, blur3, clamp01, smooth, toned } from "../engine/grid";
+import { bilinear, blur, blur3, clamp01, smooth, steadyTone, toned } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
 import { type Kept, keptFor } from "../engine/helpers/kept";
@@ -208,7 +208,7 @@ const dusts = new Map<string, ImageBitmap>();
 const photogram: Effect = {
   shaders: [PRINT],
   render(gpu, input) {
-    const { width: W, height: H } = input.full, { values, colours, tone, seed } = input;
+    const { width: W, height: H } = input.full, { values, colours, seed } = input, tone = steadyTone(input.tone);
     const rows = Math.min(H, 760), cols = Math.max(4, Math.round((W * rows) / H)), layers = num(values, "layers"), edges = num(values, "edges");
     const grid = readGrid(gpu, input.source, cols, rows), key = subjectKey(gpu, input.source, W, H);
     const F = keptFor(kept, grid, `${tone.contrast}|${tone.light}|${layers}|${edges}`, () => analyse(grid, cols, rows, key, tone, layers, edges));

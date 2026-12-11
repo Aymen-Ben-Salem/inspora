@@ -2,7 +2,7 @@ import { rgbOf } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { boxBlur } from "../engine/gpu/passes";
-import { bilinear, blur, blur3, clamp01, smooth } from "../engine/grid";
+import { bilinear, blur, blur3, clamp01, smooth, steadyTone } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
 import { type Kept, keptFor } from "../engine/helpers/kept";
@@ -98,10 +98,10 @@ export function comps(test: (k: number) => boolean, cols: number, rows: number):
     while (sp) {
       const k = st[--sp], i = k % cols;
       cnt++;
-      if (i > 0 && id[k - 1] < 0 && test(k - 1)) [id[k - 1], st[sp++]] = [c, k - 1];
-      if (i < cols - 1 && id[k + 1] < 0 && test(k + 1)) [id[k + 1], st[sp++]] = [c, k + 1];
-      if (k >= cols && id[k - cols] < 0 && test(k - cols)) [id[k - cols], st[sp++]] = [c, k - cols];
-      if (k < n - cols && id[k + cols] < 0 && test(k + cols)) [id[k + cols], st[sp++]] = [c, k + cols];
+      if (i > 0 && id[k - 1] < 0 && test(k - 1)) id[(st[sp++] = k - 1)] = c;
+      if (i < cols - 1 && id[k + 1] < 0 && test(k + 1)) id[(st[sp++] = k + 1)] = c;
+      if (k >= cols && id[k - cols] < 0 && test(k - cols)) id[(st[sp++] = k - cols)] = c;
+      if (k < n - cols && id[k + cols] < 0 && test(k + cols)) id[(st[sp++] = k + cols)] = c;
     }
     size.push(cnt);
   }
@@ -334,17 +334,30 @@ export function depthOf(L: Float32Array, A: Float32Array, B: Float32Array, cols:
   return { D, far };
 }
 
-/** The front at depth f: the signed distance to it in pixels (+ behind it), on a grid twice the work grid's. */
+/** The depth on the front's grid, twice the work grid's: the same for every Position, so it is kept with the depth. */
+export function frontGrid(Dg: Float32Array, cols: number, rows: number, W: number, H: number) {
+  const r2 = Math.min(H, rows * 2), c2 = Math.max(4, Math.round((W * r2) / H)), D2 = new Float32Array(c2 * r2), s2 = cols / c2;
+  for (let j = 0, k = 0; j < r2; j++) for (let i = 0; i < c2; i++, k++) D2[k] = bilinear(Dg, cols, rows, (i + 0.5) * s2, (j + 0.5) * s2);
+  return { D2, c2, r2 };
+}
+
+/** The front at depth f: the signed distance to it in pixels (+ behind it), on the front's grid. */
 export function frontOf(Dg: Float32Array, cols: number, rows: number, f: number, W: number, H: number) {
-  const r2 = Math.min(H, rows * 2), c2 = Math.max(4, Math.round((W * r2) / H)), n2 = c2 * r2, M = new Uint8Array(n2), s2 = cols / c2, px2 = H / r2;
-  for (let j = 0, k = 0; j < r2; j++) for (let i = 0; i < c2; i++, k++) M[k] = bilinear(Dg, cols, rows, (i + 0.5) * s2, (j + 0.5) * s2) < f ? 1 : 0;
+  return frontAt(frontGrid(Dg, cols, rows, W, H), f, H);
+}
+
+export function frontAt({ D2, c2, r2 }: ReturnType<typeof frontGrid>, f: number, H: number) {
+  const n2 = c2 * r2, M = new Uint8Array(n2), px2 = H / r2;
+  for (let k = 0; k < n2; k++) M[k] = D2[k] < f ? 1 : 0;
   // pieces smaller than ~0.05 H on either side fold into their surround: no stray loops round a speck
   const minA = (0.05 * r2) ** 2 * 0.8;
   for (const side of [1, 0]) {
     const cc = comps((k) => M[k] === side, c2, r2);
     for (let k = 0; k < n2; k++) if (cc.id[k] >= 0 && cc.size[cc.id[k]] < minA) M[k] = 1 - side;
   }
-  const E1 = edt(M, c2, r2), E2 = edt(Uint8Array.from(M, (v) => 1 - v), c2, r2), SD0 = new Float32Array(n2);
+  const inv = new Uint8Array(n2);
+  for (let k = 0; k < n2; k++) inv[k] = 1 - M[k];
+  const E1 = edt(M, c2, r2), E2 = edt(inv, c2, r2), SD0 = new Float32Array(n2);
   for (let k = 0; k < n2; k++) SD0[k] = (M[k] ? E1[k] - 0.5 : 0.5 - E2[k]) * px2;
   return { SD: blur3(SD0, c2, r2, 1), c2, r2 };
 }
@@ -462,20 +475,21 @@ function labOf(gpu: Gpu, input: EffectInput, cols: number, rows: number) {
   return { grid: g2, L: blur(Lc, cols, rows, 1), A: blur(Ac, cols, rows, 1), B: blur(Bc, cols, rows, 1) };
 }
 
-type Fields = { F: Float32Array; Dd: Float32Array };
+/** Per picture and tone: the work grid (depth, its slopes, the wash) and the depth on the front's grid. */
+type Fields = { F: Float32Array; G2: ReturnType<typeof frontGrid> };
 const depths: Kept<Fields> = new WeakMap();
-const fronts: Kept<ReturnType<typeof frontOf>> = new WeakMap();
+const fronts: Kept<ReturnType<typeof frontAt>> = new WeakMap();
 const RIM_LUT = ramp(RIM, 256), WASH_LUT = ramp(WASH, 512);
 
 const depthscan: Effect = {
   shaders: [PICK, EMIT, SCAN, ...TONED_SHADERS],
   render(gpu, input) {
-    const { width: W, height: H } = input.full, { values, tone, seed } = input, mode = choice(values, "depth") as Depth;
+    const { width: W, height: H } = input.full, { values, seed } = input, tone = steadyTone(input.tone), mode = choice(values, "depth") as Depth;
     const rows = Math.min(H, 360), cols = Math.max(4, Math.round((W * rows) / H)), n = cols * rows;
     const pic = tonedPicture(gpu, input, W, H);
     const key = `${W}x${H}|${mode}|${tone.contrast}|${tone.light}|${tone.invert}|${seed}`, anchor = readGrid(gpu, input.source, cols * 2, rows * 2);
-    const { F, Dd } = keptFor(depths, anchor, key, () => {
-      const { L, A, B } = labOf(gpu, input, cols, rows), Dp = depthOf(L, A, B, cols, rows, mode);
+    const { F, G2 } = keptFor(depths, anchor, key, () => {
+      const { L, A, B } = labOf(gpu, { ...input, tone }, cols, rows), Dp = depthOf(L, A, B, cols, rows, mode);
       // the subject is the nearest thing (Auto or Subject): its depth lifted to 0.6..1, softened at its outline
       let D = Dp.D;
       const su = mode === "auto" || mode === "subject" ? subjectOf(gpu, input.source, input.full) : null;
@@ -506,9 +520,9 @@ const depthscan: Effect = {
           out.set([D[k], gx, gy, nz], k * 4);
         }
       }
-      return { F: out, Dd: D };
+      return { F: out, G2: frontGrid(D, cols, rows, W, H) };
     });
-    const at = 0.01 + 0.98 * num(values, "at"), front = keptFor(fronts, anchor, `${key}|${at}`, () => frontOf(Dd, cols, rows, at, W, H));
+    const at = 0.01 + 0.98 * num(values, "at"), front = keptFor(fronts, anchor, `${key}|${at}`, () => frontAt(G2, at, H));
     const f = gpu.upload(cols, rows, "rgba32f", F), sd = gpu.upload(front.c2, front.r2, "r32f", front.SD);
     const rim = gpu.upload(256, 1, "rgba32f", RIM_LUT), wash = gpu.upload(512, 1, "rgba32f", WASH_LUT), wp = H * (0.008 + 0.026 * num(values, "width"));
     const ew = Math.ceil(W / 4), eh = Math.ceil(H / 4), emit = gpu.target(ew, eh, gpu.float);

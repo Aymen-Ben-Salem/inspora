@@ -1,7 +1,7 @@
 import { type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { blur3 } from "../engine/gpu/passes";
-import { smooth } from "../engine/grid";
+import { kthSmallest, smooth, steadyTone } from "../engine/grid";
 import { readGrid } from "../engine/helpers/read";
 import { TONED_SHADERS, tonedPicture } from "../engine/helpers/toned";
 import { mulberry32, valueNoise } from "../engine/random";
@@ -153,10 +153,13 @@ function fbm(px: number, py: number, oct: number, o: number): number {
 type Drift = { angle: number; size: number; drift: number; cover: number; smoke: number; seed: number };
 
 /**
- * The fog's fields on the coarse grid (gw × gh cells of `cell` working pixels, h the working copy's height): the fog
- * (soft-edged banks), its flow across and down, and the glow's lumps, four a cell; and the mottle, one a cell.
+ * The fog's noise on the coarse grid (gw × gh cells of `cell` working pixels, h the working copy's height), which only
+ * its angle, size, drift and seed move: the banks' depth and its spread, the flow's way (cos, sin), the lumps and the
+ * mottle. Kept, so a drag of Amount, Cover, Smoke or Shine draws from it.
  */
-export function fogFields(gw: number, gh: number, cell: number, h: number, s: Drift): { flow: Float32Array; mottle: Float32Array } {
+type Noise = { D: Float32Array; T: Float32Array; cosA: Float64Array; sinA: Float64Array; mottle: Float32Array; lo: number; hi: number; flows: Map<string, Float32Array> };
+
+function fogNoise(gw: number, gh: number, cell: number, h: number, s: Omit<Drift, "cover" | "smoke">): Noise {
   const gn = gw * gh, so = mulberry32(s.seed * 97 + 5)() * 40, A = (s.angle * Math.PI) / 180, dx = Math.cos(A), dy = Math.sin(A), F = 1 / (0.22 + 0.7 * s.size), dr = s.drift * 6;
   const D = new Float32Array(gn), AN = new Float32Array(gn), T = new Float32Array(gn), mottle = new Float32Array(gn * 4);
   for (let j = 0; j < gh; j++) {
@@ -171,15 +174,53 @@ export function fogFields(gw: number, gh: number, cell: number, h: number, s: Dr
       mottle[k * 4] = fbm(ux * 2.6, uy * 2.6, 3, 71);
     }
   }
-  const srt = Float32Array.from(D).sort(), lo = srt[(gn * 0.04) | 0], hi = srt[(gn * 0.96) | 0], c0 = 1.2 - 1.4 * s.cover, Lmax = (0.012 + 0.08 * s.smoke) * h, flow = new Float32Array(gn * 4);
+  const cosA = new Float64Array(gn), sinA = new Float64Array(gn);
+  for (let k = 0; k < gn; k++) {
+    cosA[k] = Math.cos(AN[k]);
+    sinA[k] = Math.sin(AN[k]);
+  }
+  return { D, T, cosA, sinA, mottle, lo: kthSmallest(D.slice(), (gn * 0.04) | 0), hi: kthSmallest(D.slice(), (gn * 0.96) | 0), flows: new Map() };
+}
+
+/** The fog (soft-edged banks), its flow across and down, and the glow's lumps, four a cell, from the noise. */
+function fogFlow({ D, T, cosA, sinA, lo, hi }: Noise, cover: number, smoke: number, h: number): Float32Array {
+  const gn = D.length, c0 = 1.2 - 1.4 * cover, Lmax = (0.012 + 0.08 * smoke) * h, flow = new Float32Array(gn * 4);
   for (let k = 0; k < gn; k++) {
     const m = smooth(c0 - 0.24, c0 + 0.2, (D[k] - lo) / Math.max(1e-4, hi - lo)), len = Lmax * m * (0.6 + 0.8 * T[k]); // soft bank edges: a hard rim reads as a pasted cloud
     flow[k * 4] = m;
-    flow[k * 4 + 1] = Math.cos(AN[k]) * len;
-    flow[k * 4 + 2] = Math.sin(AN[k]) * len;
+    flow[k * 4 + 1] = cosA[k] * len;
+    flow[k * 4 + 2] = sinA[k] * len;
     flow[k * 4 + 3] = 0.5 + 0.95 * smooth(0.25, 0.78, T[k]);
   }
-  return { flow, mottle };
+  return flow;
+}
+
+/** The fog's fields on the coarse grid: the flow (fogFlow) and the mottle, one a cell. */
+export function fogFields(gw: number, gh: number, cell: number, h: number, s: Drift): { flow: Float32Array; mottle: Float32Array } {
+  const noise = fogNoise(gw, gh, cell, h, s);
+  return { flow: fogFlow(noise, s.cover, s.smoke, h), mottle: noise.mottle };
+}
+
+/** fogFlow, the last two kept on the noise: a drag of Amount or Shine uploads the same flow (gpu.uploadKept). */
+function keptFlow(noise: Noise, cover: number, smoke: number, h: number): Float32Array {
+  const key = `${cover}|${smoke}|${h}`;
+  let flow = noise.flows.get(key);
+  if (flow) noise.flows.delete(key);
+  else flow = fogFlow(noise, cover, smoke, h);
+  noise.flows.set(key, flow);
+  if (noise.flows.size > 2) noise.flows.delete(noise.flows.keys().next().value!);
+  return flow;
+}
+
+const noises = new Map<string, Noise>(); // the last two: a drag of Amount, Cover, Smoke or Shine works from the same noise
+function keptNoise(gw: number, gh: number, cell: number, h: number, s: Omit<Drift, "cover" | "smoke">): Noise {
+  const key = `${gw}x${gh}|${cell}|${h}|${s.angle}|${s.size}|${s.drift}|${s.seed}`;
+  let found = noises.get(key);
+  if (found) noises.delete(key);
+  else found = fogNoise(gw, gh, cell, h, s);
+  noises.set(key, found);
+  if (noises.size > 2) noises.delete(noises.keys().next().value!);
+  return found;
 }
 
 /** The 92nd percentile of the toned working copy's light, 0..255 (his p80): where the lights start. */
@@ -206,31 +247,44 @@ function blurred(gpu: Gpu, src: Surface, r: number): Surface {
 const fog: Effect = {
   shaders: [LIGHTS, SMOKE, VEIL, GLOW, FOG, ...TONED_SHADERS],
   render(gpu, input) {
-    const { width: W, height: H } = input.full, { values, tone, seed } = input, amt = num(values, "amount"), smokeK = num(values, "smoke");
+    const { width: W, height: H } = input.full, { values, seed } = input, tone = steadyTone(input.tone), amt = num(values, "amount"), smokeK = num(values, "smoke");
     // the working copy: about 540 rows, laid out on the full render
-    const q = Math.max(1, H / 540), w = Math.max(2, Math.round(W / q)), h = Math.max(2, Math.round(H / q));
-    const p80 = lightLevel(readGrid(gpu, input.source, w, h), tone), thr = Math.min(0.9, Math.max(0.3, p80 / 255 + 0.05)); // the lights stand out from most of the frame: white type on blue, not a pale ground
-    const small = tonedPicture(gpu, input, w, h), lights = gpu.target(w, h, gpu.float);
-    gpu.draw(LIGHTS, lights, { u_small: small, u_thr: thr });
+    const q = Math.max(1, H / 540), w = Math.max(2, Math.round(W / q)), h = Math.max(2, Math.round(H / q)), grid = readGrid(gpu, input.source, w, h);
+    const p80 = lightLevel(grid, tone), thr = Math.min(0.9, Math.max(0.3, p80 / 255 + 0.05)); // the lights stand out from most of the frame: white type on blue, not a pale ground
+    // the smoke's levels, the glow's blurs and the veil hang on the picture and its tone alone: kept on the GPU, so a
+    // drag of any setting draws from them (the working copy and its lights are drawn only when one is missing)
+    const keep = (tag: string, make: () => Surface) => gpu.kept(grid, `${w}x${h}|${tone.contrast}|${tone.light}|${tone.invert}|${gpu.float}|${tag}`, make);
+    let small: Surface | null = null, lights: Surface | null = null;
+    const smallOf = () => (small ??= tonedPicture(gpu, { ...input, tone }, w, h));
+    const lightsOf = () => {
+      if (!lights) gpu.draw(LIGHTS, (lights = gpu.target(w, h, gpu.float)), { u_small: smallOf(), u_thr: thr });
+      return lights;
+    };
     // the smoke's blur levels, in gamma space, each blurring the last further (sigma adds in squares)
     const RAD = [0.003, 0.016, 0.036, 0.075].map((v) => Math.round(v * h)), levels: Surface[] = [];
-    let prev = small, pr = 0;
-    for (const r of RAD) {
-      prev = blurred(gpu, prev, Math.round(Math.sqrt(Math.max(0, r ** 2 - pr ** 2))));
+    let prev = smallOf, pr = 0;
+    for (const [i, r] of RAD.entries()) {
+      const from = prev, by = Math.round(Math.sqrt(Math.max(0, r ** 2 - pr ** 2))), level = keep(`level ${i}|${RAD.slice(0, i + 1)}`, () => blurred(gpu, from(), by));
+      prev = () => level;
       pr = r;
-      levels.push(prev);
+      levels.push(level);
     }
-    const g0 = blurred(gpu, lights, Math.round(0.02 * h)), g1 = blurred(gpu, g0, Math.round(0.045 * h)), g2 = blurred(gpu, lights, Math.max(1, RAD[0]));
-    gpu.release(lights);
+    const g0 = keep(`g0|${thr}`, () => blurred(gpu, lightsOf(), Math.round(0.02 * h))), g1 = keep(`g1|${thr}`, () => blurred(gpu, g0, Math.round(0.045 * h)));
+    const g2 = keep(`g2|${thr}|${RAD[0]}`, () => blurred(gpu, lightsOf(), Math.max(1, RAD[0])));
+    gpu.release(small, lights);
     // the fog's fields on the coarse grid
     const cell = Math.max(1, h / 180), gw = Math.ceil(w / cell) + 2, gh = Math.ceil(h / cell) + 2;
-    const fields = fogFields(gw, gh, cell, h, { angle: num(values, "angle"), size: num(values, "size"), drift: num(values, "drift"), cover: num(values, "cover"), smoke: smokeK, seed });
-    const flow = gpu.upload(gw, gh, "rgba32f", fields.flow), mottle = gpu.upload(gw, gh, "rgba32f", fields.mottle);
-    const smoke = gpu.target(w, h, gpu.float), veil = gpu.target(w, h, gpu.float), glow = gpu.target(w, h, gpu.float);
+    const noise = keptNoise(gw, gh, cell, h, { angle: num(values, "angle"), size: num(values, "size"), drift: num(values, "drift"), seed });
+    const flow = gpu.uploadKept(gw, gh, "rgba32f", keptFlow(noise, num(values, "cover"), smokeK, h)), mottle = gpu.uploadKept(gw, gh, "rgba32f", noise.mottle);
+    const smoke = gpu.target(w, h, gpu.float), glow = gpu.target(w, h, gpu.float);
     gpu.draw(SMOKE, smoke, { u_f: flow, u_l0: levels[0], u_l1: levels[1], u_l2: levels[2], u_l3: levels[3], u_amt: amt, u_deep: (0.35 + 0.65 * smokeK) * 2.6, u_cell: cell });
-    gpu.draw(VEIL, veil, { u_l3: levels[3], u_ll: linear(Math.min(255, p80)) }); // the frame's light level: fog over a night scene stays dim, over a day scene it is a pale veil
+    const veil = keep(`veil|${RAD}|${p80}`, () => { // the frame's light level: fog over a night scene stays dim, over a day scene it is a pale veil
+      const v = gpu.target(w, h, gpu.float);
+      gpu.draw(VEIL, v, { u_l3: levels[3], u_ll: linear(Math.min(255, p80)) });
+      return v;
+    });
     gpu.draw(GLOW, glow, { u_f: flow, u_g0: g0, u_g1: g1, u_g2: g2, u_amt: amt, u_gk: num(values, "shine") * 2.4, u_cell: cell });
-    gpu.release(small, ...levels, g0, g1, g2, flow);
+    gpu.release(...levels, g0, g1, g2, flow);
     const pic = tonedPicture(gpu, input), out = gpu.target(input.size.width, input.size.height);
     gpu.draw(FOG, out, { u_pic: pic, u_smoke: smoke, u_veil: veil, u_glow: glow, u_hz: mottle, u_small: [w, h], u_amt: amt, u_hzK: 0.7 * amt, u_cell: cell });
     gpu.release(pic, smoke, veil, glow, mottle);

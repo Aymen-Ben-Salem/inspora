@@ -59,6 +59,9 @@ const CASES: Case[] = [
   { name: "tracker", id: "tracker", scale: 4 },
   { name: "tracker-cctv-green", id: "tracker", values: { look: "cctv", colour: "green", boxes: 8, sens: 0.8, seed: 21 }, scale: 4 },
   { name: "tracker-minimal-orange-one", id: "tracker", values: { look: "minimal", colour: "orange", boxes: 1, sens: 0.2 }, tone: { invert: true }, scale: 4 },
+  { name: "flipdot", id: "flipdot", values: { detail: 24 }, scale: 3 },
+  { name: "flipdot-ordered-turning", id: "flipdot", values: { detail: 16, method: "ordered", flip: 0.6, seed: 5 }, scale: 3 },
+  { name: "flipdot-two-tone-yellow-inverted", id: "flipdot", values: { detail: 30, method: "threshold", level: 0.4, ink: "#f5c518", ink2: "#24262b", paper: "#121316" }, tone: { invert: true }, scale: 3 },
 ];
 
 /** Effects that need float targets: on a device without them they refuse in words, as Paint does. */
@@ -137,6 +140,8 @@ describe("the Pixel and Glitch effects", () => {
     ["voxel", { detail: 16, height: 1, colours: 5 }, 2],
     ["tracker", {}, 4],
     ["tracker", { look: "cctv", colour: "green", boxes: 8 }, 4],
+    ["flipdot", { detail: 24 }, 3],
+    ["flipdot", { detail: 16, method: "ordered", flip: 0.6 }, 3],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

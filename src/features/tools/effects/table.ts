@@ -407,7 +407,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "flipdot",
     name: "Flip-dot",
     category: "pixel",
-    unbuilt: true,
     description: "A sign of discs, each flipped to its light or dark side.",
     kind: "method",
     settings: [

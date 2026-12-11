@@ -56,6 +56,9 @@ const CASES: Case[] = [
   { name: "voxel", id: "voxel", values: { detail: 30 }, scale: 2 },
   { name: "voxel-tall-few", id: "voxel", values: { detail: 16, height: 1, colours: 5, paper: "#e9e4da" }, scale: 2 },
   { name: "voxel-flat-fine", id: "voxel", values: { detail: 60, height: 0 }, scale: 2 },
+  { name: "tracker", id: "tracker", scale: 4 },
+  { name: "tracker-cctv-green", id: "tracker", values: { look: "cctv", colour: "green", boxes: 8, sens: 0.8, seed: 21 }, scale: 4 },
+  { name: "tracker-minimal-orange-one", id: "tracker", values: { look: "minimal", colour: "orange", boxes: 1, sens: 0.2 }, tone: { invert: true }, scale: 4 },
 ];
 
 /** Effects that need float targets: on a device without them they refuse in words, as Paint does. */
@@ -132,6 +135,8 @@ describe("the Pixel and Glitch effects", () => {
     ["burn", { aim: "point", from: "bottom", at: 0.45, ember: 1, ash: 1 }, 2],
     ["voxel", { detail: 30 }, 2],
     ["voxel", { detail: 16, height: 1, colours: 5 }, 2],
+    ["tracker", {}, 4],
+    ["tracker", { look: "cctv", colour: "green", boxes: 8 }, 4],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

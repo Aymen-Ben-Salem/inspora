@@ -500,7 +500,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "tracker",
     name: "Tracker",
     category: "pixel",
-    unbuilt: true,
     description: "Boxes and labels that lock on to what stands out.",
     kind: "look",
     settings: [

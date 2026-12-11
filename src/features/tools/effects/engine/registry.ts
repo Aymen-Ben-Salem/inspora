@@ -23,6 +23,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   stamp: () => import("../effects/stamp"),
   typewriter: () => import("../effects/typewriter"),
   // Pixel and Glitch (ticket 08)
+  pixel: () => import("../effects/pixel"),
   dither: () => import("../effects/dither"),
   // Drawn (ticket 09)
   paint: () => import("../effects/paint"),

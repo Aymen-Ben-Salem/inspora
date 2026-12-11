@@ -371,7 +371,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "pixel",
     name: "Pixel",
     category: "pixel",
-    unbuilt: true,
     description: "Big pixels in a palette taken from the picture.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 12, max: 240, step: 1, value: 64 },

@@ -1,0 +1,93 @@
+import { fileURLToPath } from "node:url";
+import type { BrowserContext, Page } from "playwright-core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bytesOf, type Harness, openHarness } from "../engine/testing/browser";
+import { difference, draftMatch, type Rgba, stored } from "../engine/testing/compare";
+
+// The Pixel and Glitch effects of ticket 08, each drawn on the test card at fixed settings and compared with its
+// stored result (results/<case>.png; UPDATE_RESULTS=1 writes them again). Runs on SwiftShader in headless Chromium.
+// Dither's first kinds are in effects.test.ts with the other effects of ticket 04; the kinds ticket 08 adds are here.
+
+const W = 160, H = 100;
+// scale: the card drawn this many times larger, for marks too fine to read on the card itself (glyphs, screen text)
+type Case = { name: string; id: string; values?: Record<string, number | string>; tone?: Record<string, number | boolean>; palette?: string; scale?: number };
+const CASES: Case[] = [
+  { name: "pixel", id: "pixel", values: { detail: 24 } },
+  { name: "pixel-few-round-gap", id: "pixel", values: { detail: 30, colours: 4, gap: 0.3, shape: "round" } },
+  { name: "pixel-palette-square-gap", id: "pixel", values: { detail: 20, gap: 0.15, paper: "#f2efe6" }, palette: "#1d3557,#e63946,#f1c453" },
+  { name: "pixel-inverted", id: "pixel", values: { detail: 24, colours: 6 }, tone: { invert: true, contrast: 1.3 } },
+];
+
+const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
+let harness: Harness;
+
+async function draw(c: Case, draft = false, scale = 1, page: Page = harness.page): Promise<Rgba> {
+  const width = W * scale, height = H * scale;
+  const b64 = await page.evaluate((args) => window.H.effect(args), { id: c.id, values: c.values, tone: c.tone, palette: c.palette, width, height, draft });
+  return { width: draft ? width / 2 : width, height: draft ? height / 2 : height, data: bytesOf(b64) };
+}
+
+beforeAll(async () => {
+  harness = await openHarness();
+}, 120_000);
+afterAll(() => harness?.close());
+
+/** The harness in a context of its own, on a device without the WebGL extensions `hidden` (a pattern) names (as print.test.ts). */
+async function openDevice(hidden: string): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await harness.page.context().browser()!.newContext(), page = await context.newPage();
+  await page.addInitScript((pattern: string) => {
+    const named = new RegExp(pattern), get = WebGL2RenderingContext.prototype.getExtension as (this: WebGL2RenderingContext, name: string) => unknown;
+    WebGL2RenderingContext.prototype.getExtension = function (this: WebGL2RenderingContext, name: string) {
+      return named.test(name) ? null : get.call(this, name);
+    } as WebGL2RenderingContext["getExtension"];
+  }, hidden);
+  await page.goto(`${harness.url}/`);
+  await page.waitForFunction(() => "H" in window);
+  return { context, page };
+}
+
+describe("the Pixel and Glitch effects", () => {
+  it.each(CASES)("$name draws as stored", async (c) => {
+    const actual = await draw(c, false, c.scale);
+    const diff = difference(actual, await stored(result(c.name), actual));
+    expect(diff.mean, c.name).toBeLessThan(1);
+    expect(diff.off, c.name).toBeLessThan(0.005);
+    expect(harness.errors).toEqual([]);
+  });
+
+  it.each(CASES)("$name gives back every surface it draws with, full and draft", async (c) => {
+    for (const draft of [false, true]) {
+      const left = await harness.page.evaluate((args) => window.H.leftBehind(args), { id: c.id, values: c.values, tone: c.tone, palette: c.palette, width: W, height: H, draft, post: true });
+      expect(left, draft ? "draft" : "full").toBe(0);
+    }
+  });
+
+  // A draft is the full render made smaller (effects.test.ts says why): each of its pixels lies between the darkest
+  // and lightest of the four it stands for.
+  it.each([["pixel", { detail: 24 }, 2]] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
+    const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
+    expect(draftMatch(draft, full)).toBeGreaterThan(0.99);
+  });
+
+  // A device that can't draw into floats, or only into 16-bit ones, takes its own path (Inspora Tools spec,
+  // Robustness), and each effect draws much the same there.
+  describe.each([
+    { device: "can't draw into floats", hidden: "^EXT_color_buffer_(half_)?float$", floatTargets: "none" },
+    { device: "draws into 16-bit floats only", hidden: "^EXT_color_buffer_float$", floatTargets: "16f" },
+  ])("on a device that $device", ({ hidden, floatTargets }) => {
+    let context: BrowserContext, page: Page;
+    beforeAll(async () => {
+      ({ context, page } = await openDevice(hidden));
+    }, 120_000);
+    afterAll(() => context?.close());
+
+    it("takes that path", async () => {
+      expect((await page.evaluate(() => window.H.facts())).floatTargets).toBe(floatTargets);
+    });
+
+    it.each([...new Map(CASES.map((c) => [c.id, c])).values()].map((c) => [c.id, c.values ?? {}, c.scale ?? 1] as const))("%s (%j) draws much the same", async (id, values, scale) => {
+      const floats = await draw({ name: id, id, values }, false, scale), there = await draw({ name: id, id, values }, false, scale, page);
+      expect(difference(there, floats).mean).toBeLessThan(1);
+    });
+  });
+});

@@ -40,6 +40,10 @@ const CASES: Case[] = [
   { name: "glitch-smear-right-tilt", id: "glitch", values: { mode: "smear", dir: "right", angle: 20, low: 0.2, high: 0.8 } },
   { name: "glitch-hue-up-whole", id: "glitch", values: { by: "hue", dir: "up", length: 1, low: 0 } },
   { name: "glitch-inks-left-inverted", id: "glitch", values: { colour: "ink", dir: "left", angle: -30, length: 0.4 }, tone: { invert: true } },
+  { name: "stretch", id: "stretch" },
+  { name: "stretch-bent-up-point", id: "stretch", values: { dir: "up", aim: "point", at: 0.4, bend: 0.6, bands: 2 } },
+  { name: "stretch-slit-right", id: "stretch", values: { mode: "slit", dir: "right", aim: "point", at: 0.5, warp: 0.7, bands: 4, seed: 19 } },
+  { name: "stretch-wave-left-inverted", id: "stretch", values: { mode: "wave", dir: "left", aim: "point", at: 0.3 }, tone: { invert: true, contrast: 1.2 } },
 ];
 
 /** Effects that need float targets: on a device without them they refuse in words, as Paint does. */
@@ -106,6 +110,8 @@ describe("the Pixel and Glitch effects", () => {
     ["vhs", { track: 1, noise: 0.9, crease: 1, osd: "rec" }, 3],
     ["glitch", {}, 2],
     ["glitch", { mode: "smear", dir: "right", angle: 20 }, 2],
+    ["stretch", { dir: "up", aim: "point", at: 0.4, bend: 0.6 }, 2],
+    ["stretch", { mode: "slit", dir: "right", aim: "point", at: 0.5, warp: 0.7 }, 2],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);

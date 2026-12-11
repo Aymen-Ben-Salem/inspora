@@ -579,7 +579,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "stretch",
     name: "Pixel stretch",
     category: "glitch",
-    unbuilt: true,
     description: "The picture as it is up to a line, then pulled out, sliced or waved.",
     kind: "mode",
     settings: [

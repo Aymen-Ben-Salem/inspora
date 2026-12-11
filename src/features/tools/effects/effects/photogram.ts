@@ -1,10 +1,10 @@
 import { type Effect, num } from "../engine/effect";
-import { bilinear, blur, blur3, clamp01, smooth, steadyTone, toned } from "../engine/grid";
+import { bilinear, bilinearAt, blur, blur3, clamp01, kthSmallest, smooth, steadyTone, taps, toned } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { type Key, subjectKey } from "../engine/helpers/key";
-import { oklabOfBytes } from "../engine/helpers/oklab";
+import { oklabOfBytesInto } from "../engine/helpers/oklab";
 import { fieldOf, readGrid } from "../engine/helpers/read";
 import { mulberry32, valueNoise } from "../engine/random";
 
@@ -42,25 +42,24 @@ type Fields = { Q: Float32Array; V: Float32Array; R: Float32Array; M: Float32Arr
 
 export function analyse(data: Uint8Array, cols: number, rows: number, key: Key, tone: { contrast: number; light: number }, layers: number, edges: number): Fields {
   const n = cols * rows, L = toned(fieldOf(data, cols, rows), tone.contrast, tone.light), Lab = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) Lab.set(oklabOfBytes(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]), i * 3);
+  for (let i = 0; i < n; i++) oklabOfBytesInto(data[i * 4], data[i * 4 + 1], data[i * 4 + 2], Lab, i * 3);
   // 1. the subject keyed off its ground; on a busy photo, its darker part (about 40% of the print) on a softened copy
-  const kc = key.cols, kr = key.rows, t = key.t, cf = smooth(0.3, 0.75, key.conf), sx = kc / cols, sy = kr / rows;
+  const kc = key.cols, kr = key.rows, t = key.t, cf = smooth(0.3, 0.75, key.conf), sx = kc / cols, sy = kr / rows, X = taps(kc, cols, (x) => (x + 0.5) * sx), Y = taps(kr, rows, (y) => (y + 0.5) * sy);
   const keep = blur(Float32Array.from(key.M, (v) => smooth(0.2, 0.5, v)), kc, kr, 3); // ground specks out, a margin round the subject in
   let M: Float32Array = new Float32Array(n), C: Float32Array = new Float32Array(n), Lb: Float32Array | null = null, tl = 0;
   if (cf < 1) {
     Lb = blur3(L, cols, rows, Math.max(1, Math.round(rows * 0.008)));
-    const v: number[] = [];
-    for (let i = 0; i < n; i += 13) v.push(Lb[i]);
-    v.sort((p, q) => p - q);
-    tl = v[(v.length * 0.4) | 0];
+    const v = new Float32Array(Math.ceil(n / 13));
+    for (let i = 0, m = 0; i < n; i += 13) v[m++] = Lb[i];
+    tl = kthSmallest(v, (v.length * 0.4) | 0);
   }
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
-      const i = y * cols + x, cx = (x + 0.5) * sx, cy = (y + 0.5) * sy;
+      const i = y * cols + x;
       let m = 0, c = 0;
       if (cf > 0) {
-        const e = Math.hypot(Lab[i * 3] - bilinear(key.G[0], kc, kr, cx, cy), Lab[i * 3 + 1] * 1.7 - bilinear(key.G[1], kc, kr, cx, cy), Lab[i * 3 + 2] * 1.7 - bilinear(key.G[2], kc, kr, cx, cy));
-        m = cf * Math.max(smooth(t * 0.6, t * 1.2, e) * smooth(0.04, 0.3, bilinear(keep, kc, kr, cx, cy)), smooth(0.7, 0.95, bilinear(key.M, kc, kr, cx, cy))); // the coarse key fills the subject's own ground-coloured patches
+        const e = Math.hypot(Lab[i * 3] - bilinearAt(key.G[0], kc, X, x, Y, y), Lab[i * 3 + 1] * 1.7 - bilinearAt(key.G[1], kc, X, x, Y, y), Lab[i * 3 + 2] * 1.7 - bilinearAt(key.G[2], kc, X, x, Y, y));
+        m = cf * Math.max(smooth(t * 0.6, t * 1.2, e) * smooth(0.04, 0.3, bilinearAt(keep, kc, X, x, Y, y)), smooth(0.7, 0.95, bilinearAt(key.M, kc, X, x, Y, y))); // the coarse key fills the subject's own ground-coloured patches
         c = cf * clamp01((e - t * 0.6) / 0.6);
       }
       if (Lb) { // a little lighter: a whole scene printed at full density reads as soot
@@ -83,7 +82,9 @@ export function analyse(data: Uint8Array, cols: number, rows: number, key: Key, 
   }
   // 3. veins, as a field peaked on each line: the subject's outline, and every thin dense ridge along its middle only, at
   // an even width (compared with the strongest ridge within two cells: a soft non-maximum suppression)
-  const V = new Float32Array(n), Qs = blur3(Float32Array.from(Ds, (v) => smooth(0.08, 0.14, v)), cols, rows, 1), thr = 0.03 + 0.12 * (1 - edges);
+  const Qd = new Float32Array(n);
+  for (let i = 0; i < n; i++) Qd[i] = smooth(0.08, 0.14, Ds[i]);
+  const V = new Float32Array(n), Qs = blur3(Qd, cols, rows, 1), thr = 0.03 + 0.12 * (1 - edges);
   const ra = Math.max(1, Math.round(rows * 0.0025)), Rg = new Float32Array(n);
   let Mx: Float32Array = new Float32Array(n);
   if (edges > 0) {
@@ -202,7 +203,20 @@ function drawDust(W: number, H: number, dust: number, ink: string, r: () => numb
   return canvas.transferToImageBitmap();
 }
 
-const kept: Kept<Fields> = new WeakMap();
+/** The analysis as the print reads it: density, veins, their rim and the subject packed four a cell, and the veins' spread. */
+type Packed = { packed: Float32Array; Ev: Float32Array; Q: Float32Array };
+function packedOf({ Q, V, R, M, Ev }: Fields): Packed {
+  const n = Q.length, packed = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    packed[i * 4] = Q[i];
+    packed[i * 4 + 1] = V[i];
+    packed[i * 4 + 2] = R[i];
+    packed[i * 4 + 3] = M[i];
+  }
+  return { packed, Ev, Q };
+}
+
+const kept: Kept<Packed> = new WeakMap();
 const dusts = new Map<string, ImageBitmap>();
 
 const photogram: Effect = {
@@ -211,10 +225,8 @@ const photogram: Effect = {
     const { width: W, height: H } = input.full, { values, colours, seed } = input, tone = steadyTone(input.tone);
     const rows = Math.min(H, 760), cols = Math.max(4, Math.round((W * rows) / H)), layers = num(values, "layers"), edges = num(values, "edges");
     const grid = readGrid(gpu, input.source, cols, rows), key = subjectKey(gpu, input.source, W, H);
-    const F = keptFor(kept, grid, `${tone.contrast}|${tone.light}|${layers}|${edges}`, () => analyse(grid, cols, rows, key, tone, layers, edges));
-    const n = cols * rows, packed = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) packed.set([F.Q[i], F.V[i], F.R[i], F.M[i]], i * 4);
-    const fields = gpu.upload(cols, rows, "rgba32f", packed), ev = gpu.upload(cols, rows, "r32f", F.Ev);
+    const F = keptFor(kept, grid, `${tone.contrast}|${tone.light}|${layers}|${edges}`, () => packedOf(analyse(grid, cols, rows, key, tone, layers, edges)));
+    const fields = gpu.uploadKept(cols, rows, "rgba32f", F.packed), ev = gpu.uploadKept(cols, rows, "r32f", F.Ev);
     const r = mulberry32(seed * 131 + 17), ox = r() * 97, oy = r() * 97, dust = num(values, "dust");
     const inkHex = `#${colours.ink.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
     let dustTexture = gpu.upload(1, 1, "rgba8", new Uint8Array(4));

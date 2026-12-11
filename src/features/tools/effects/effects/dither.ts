@@ -63,11 +63,12 @@ function retroColour(grid: Uint8Array, field: Float32Array, cols: number, rows: 
       e[i * 3 + j] = tone.invert ? 1 - t : t;
     }
   }
+  const flat = Float64Array.from(pal.flat()), inks = pal.length; // read flat: the search runs for every cell
   const near = (r: number, g: number, b: number) => {
     let bj = 0, bd = Infinity;
     if (rgb) {
-      for (let j = 0; j < pal.length; j++) {
-        const [pr, pg, pb] = pal[j], dd = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2;
+      for (let j = 0; j < inks; j++) {
+        const pr = flat[j * 3], pg = flat[j * 3 + 1], pb = flat[j * 3 + 2], dd = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2;
         if (dd < bd) {
           bd = dd;
           bj = j;
@@ -75,8 +76,8 @@ function retroColour(grid: Uint8Array, field: Float32Array, cols: number, rows: 
       }
       return bj;
     }
-    for (let j = 0; j < pal.length; j++) {
-      const [pr, pg, pb] = pal[j], dr = r - pr, dg = g - pg, db = b - pb, dl = 0.2126 * dr + 0.7152 * dg + 0.0722 * db;
+    for (let j = 0; j < inks; j++) {
+      const pr = flat[j * 3], pg = flat[j * 3 + 1], pb = flat[j * 3 + 2], dr = r - pr, dg = g - pg, db = b - pb, dl = 0.2126 * dr + 0.7152 * dg + 0.0722 * db;
       const dd = 0.3 * dr * dr + 0.59 * dg * dg + 0.11 * db * db + 1.5 * dl * dl;
       if (dd < bd) {
         bd = dd;

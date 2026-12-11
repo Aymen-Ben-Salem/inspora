@@ -195,11 +195,10 @@ export function edgeCharsOnCpu(fine: Uint8Array, cols: number, rows: number, ton
   return edgeChars(blur3(toned(fineLight(fine, cols, rows), tone.contrast, tone.light), cols * 4, rows * 4, 1), cols, rows, edges);
 }
 
-// The fine edges on the GPU, as edgeCharsOnCpu finds them: the light's and its square's means a cell, blurred, the
-// guided filter's two coefficients a cell, blurred, the tone a sample with them read between cells, three boxes of
-// radius 1, then a cell's 16 Sobel samples binned and its character's code (EDGE_CODES) written, so only cols × rows
-// come back.
-// The fine grid's light, stretched as grid.ts `stretchedLight` stretches it, from its RGBA bytes
+// The fine edges on the GPU, as edgeCharsOnCpu finds them: the light stretched from the picture, its and its square's
+// means a cell, blurred, the guided filter's two coefficients a cell, blurred, the tone a sample with them read between
+// cells, three boxes of radius 1, then a cell's 16 Sobel samples binned and its character's code (EDGE_CODES) written,
+// so only cols × rows come back. First, the fine grid's light, stretched as grid.ts `stretchedLight` stretches it.
 const STRETCH = `
 uniform sampler2D u_pic;
 uniform vec2 u_stretch;       // from, span

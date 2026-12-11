@@ -192,11 +192,11 @@ export function rainLight(grid: ArrayLike<number>, cols: number, rows: number, t
 
 /** The atlases made last, by glyph set, size and family: a drag of anything but Size or Glyphs draws the same ones. */
 const atlases = new Map<string, ReturnType<typeof drawAtlas>>();
-function glyphAtlas(set: string, glyphs: readonly Glyph[], gpx: number, family: string) {
+function glyphAtlas(set: string, gpx: number, family: string) {
   const key = `${set}|${gpx}|${family}`;
   let atlas = atlases.get(key);
   if (atlas) atlases.delete(key);
-  else atlas = drawAtlas(glyphs, gpx, family);
+  else atlas = drawAtlas(glyphsOf(set), gpx, family);
   atlases.set(key, atlas);
   if (atlases.size > 6) atlases.delete(atlases.keys().next().value!);
   return atlas;
@@ -341,7 +341,7 @@ const rainEffect: Effect = {
     for (const layer of rain.layers) {
       if (!layer.glyphs.length) continue;
       // set at the full size; a draft reads the atlas averaged down (its mipmaps), so its glyphs are the full ones made smaller
-      const atlas = glyphAtlas(set, glyphs, layer.gpx, family), cells = gpu.upload(atlas.width, atlas.height, "rgba8", atlas.data), n = layer.glyphs.length / 4, marks = new Float32Array(n * 9);
+      const atlas = glyphAtlas(set, layer.gpx, family), cells = gpu.upload(atlas.width, atlas.height, "rgba8", atlas.data), n = layer.glyphs.length / 4, marks = new Float32Array(n * 9);
       if (kx < 1 || ky < 1) gpu.mipmaps(cells);
       for (let i = 0; i < n; i++) mark(marks, i, layer.glyphs[i * 4] * kx, layer.glyphs[i * 4 + 1] * ky, atlas.cw * kx, atlas.ch * ky, layer.glyphs[i * 4 + 2], layer.glyphs[i * 4 + 3]);
       gpu.marks(light, "sprites", marks, "add", { surface: cells, cell: [atlas.cw, atlas.ch], per: atlas.per });

@@ -1,5 +1,5 @@
 import type { Rgb } from "../engine/colour";
-import { choice, type Effect, num } from "../engine/effect";
+import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import { blur, clamp01, steadyTone, toned } from "../engine/grid";
 import { edgeRing, groundModel, plainness, ringBlur } from "../engine/helpers/ground";
 import { type Kept, keptFor } from "../engine/helpers/kept";
@@ -35,7 +35,7 @@ export type SortSettings = {
   seed: number;
 };
 
-type Tone = { contrast: number; light: number; invert: boolean };
+type Tone = EffectInput["tone"];
 
 /** A studio shot: every side of the edge ring is smooth (his `glitchStudio`); `B` is T's ringBlur with edgeRing's. */
 function studio(T: Float32Array, B: Float32Array, cols: number, rows: number, ring: number): boolean {
@@ -327,12 +327,12 @@ const glitchEffect: Effect = {
       seed: input.seed,
     };
     const inks = colours.original ? null : { ink: colours.ink, paper: colours.paper };
-    const R0=performance.now();const picture = keptFor(sorted, grid, JSON.stringify([s, tone, inks]), () => sortedPicture(grid, cols, rows, s, tone, inks), 2);
-    const R1=performance.now();const pic = gpu.upload(picture.len, picture.cross, "rgba8", picture.bytes);
+    const picture = keptFor(sorted, grid, JSON.stringify([s, tone, inks]), () => sortedPicture(grid, cols, rows, s, tone, inks), 2);
+    const pic = gpu.upload(picture.len, picture.cross, "rgba8", picture.bytes);
     if (!picture.onSide && cols === input.size.width && rows === input.size.height) return pic;
     const out = gpu.target(input.size.width, input.size.height);
     gpu.draw(SHOW, out, { u_sorted: pic, u_hard: inks !== null && input.size.width > cols, u_onSide: picture.onSide });
-    gpu.release(pic);const R2=performance.now();console.log(`at ${R0.toFixed(0)} picture ${(R1-R0).toFixed(0)} gpu ${(R2-R1).toFixed(0)}`);
+    gpu.release(pic);
     return out;
   },
 };

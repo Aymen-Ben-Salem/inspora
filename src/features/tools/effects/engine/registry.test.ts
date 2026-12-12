@@ -17,7 +17,7 @@ describe("the effect registry", () => {
       expect(typeof effect.render, id).toBe("function");
       expect(effect.shaders.length, id).toBeGreaterThan(0);
     }
-  });
+  }, 20_000); // every effect's module, each loaded and compiled: over 5 s when other suites run beside it
 
   it("leaves no kind unbuilt in an effect that is built", () => {
     const unbuilt = EFFECTS.filter((e) => !e.unbuilt).flatMap((e) => allSettings(e).flatMap((s) => (s.type === "choice" ? s.options.filter((o) => o.unbuilt).map((o) => `${e.id}.${s.key}.${o.value}`) : [])));

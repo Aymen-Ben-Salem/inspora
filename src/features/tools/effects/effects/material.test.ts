@@ -23,6 +23,10 @@ const CASES: Case[] = [
   { name: "knit", id: "knit" },
   { name: "knit-rib-coarse", id: "knit", values: { kind: "rib", detail: 20, colours: 5, fuzz: 1, seed: 12 } },
   { name: "knit-fine-no-fuzz", id: "knit", values: { detail: 90, fuzz: 0, paper: "#e8e0d0" }, tone: { contrast: 1.3 } },
+  { name: "chrome", id: "chrome" },
+  { name: "chrome-gold-melted-deep", id: "chrome", values: { metal: "gold", melt: 1, depth: 1, keep: 0 } },
+  { name: "chrome-holo-kept", id: "chrome", values: { metal: "holo", keep: 1, melt: 0 }, tone: { contrast: 1.3, light: 0.1 } },
+  { name: "chrome-black", id: "chrome", values: { metal: "black", depth: 0.1 } },
 ];
 
 /** Settings each device path draws much the same with. */
@@ -35,6 +39,8 @@ const DEVICE: [string, Values][] = [
   ["stitch", { detail: 30, paper: "#1d2230" }],
   ["knit", {}],
   ["knit", { kind: "rib", detail: 30 }],
+  ["chrome", {}],
+  ["chrome", { metal: "holo", depth: 1 }],
 ];
 
 /** Settings whose draft is the full render made smaller, on the card times the given scale. */
@@ -51,6 +57,9 @@ const DRAFTS: [string, Values, number][] = [
   ["knit", {}, 4],
   ["knit", { kind: "rib", detail: 120, fuzz: 1 }, 4],
   ["knit", { detail: 24 }, 2],
+  ["chrome", {}, 4],
+  ["chrome", { metal: "copper", melt: 1, depth: 1 }, 4],
+  ["chrome", { metal: "holo", keep: 0 }, 2],
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));

@@ -1397,7 +1397,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "chrome",
     name: "Chrome",
     category: "material",
-    unbuilt: true,
     description: "Melted into polished metal.",
     kind: "metal",
     settings: [

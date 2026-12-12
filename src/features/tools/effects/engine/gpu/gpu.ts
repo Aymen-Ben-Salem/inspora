@@ -695,7 +695,10 @@ export class Gpu {
       for (let top = 0; top < height; top += band) {
         const rows = Math.min(band, height - top);
         if (!fill || fill.height !== rows) {
-          if (fill) this.keepFill(fill);
+          if (fill) {
+            this.keepFill(fill);
+            fill = null; // kept now: if fillFor throws, finally must not keep it again
+          }
           fill = this.fillFor(width, rows, true);
         }
         gl.bindFramebuffer(gl.FRAMEBUFFER, fill.fb);
@@ -762,7 +765,7 @@ export class Gpu {
 
   // ------------------------------------------------------------ marks
 
-  private markParts: { prog: WebGLProgram; size: WebGLUniformLocation; atlas: WebGLUniformLocation | null; cell: WebGLUniformLocation | null; per: WebGLUniformLocation | null; vao: WebGLVertexArrayObject; buffer: WebGLBuffer; kinds: WebGLBuffer } | null = null;
+  private markParts: { prog: WebGLProgram; size: WebGLUniformLocation; atlas: WebGLUniformLocation | null; cell: WebGLUniformLocation | null; per: WebGLUniformLocation | null; vao: WebGLVertexArrayObject; buffer: WebGLBuffer; kinds: WebGLBuffer; corners: WebGLBuffer } | null = null;
 
   private markProgram() {
     if (this.markParts) return this.markParts;
@@ -793,7 +796,7 @@ export class Gpu {
     gl.vertexAttribDivisor(4, 1);
     gl.bindVertexArray(this.vao);
     const at = (name: string) => gl.getUniformLocation(prog, name);
-    return (this.markParts = { prog, size: at("u_size")!, atlas: at("u_atlas"), cell: at("u_cell"), per: at("u_per"), vao, buffer, kinds });
+    return (this.markParts = { prog, size: at("u_size")!, atlas: at("u_atlas"), cell: at("u_cell"), per: at("u_per"), vao, buffer, kinds, corners });
   }
 
   /**
@@ -915,7 +918,7 @@ export class Gpu {
         this.gl.deleteBuffer(p.buffer);
         this.gl.deleteVertexArray(p.vao);
       }
-      if (this.markParts) this.gl.deleteBuffer(this.markParts.kinds);
+      if (this.markParts) for (const b of [this.markParts.kinds, this.markParts.corners]) this.gl.deleteBuffer(b);
       this.destroy(this.noise);
     }
     this.spare.clear();

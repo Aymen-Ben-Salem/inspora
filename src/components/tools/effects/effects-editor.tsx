@@ -472,7 +472,7 @@ export function EffectsEditor({ works, media }: Props) {
     const effect = picked ? effectById(picked.effect) : undefined;
     if (!picked || !effect || effect.ownColours) return say(picked ? `${effect?.name ?? "This effect"} keeps your picture’s colours.` : "Add an effect to shuffle its colours.");
     const roles = shownRoles(effect, picked);
-    if (!roles.length) return;
+    if (!roles.length) return say(`${effect.name} keeps your picture’s colours here.`); // its only colour is hidden for these settings
     const now = roles.map((r) => String(picked.values[r.key] ?? "")).filter(Boolean);
     const colours = shuffleColours({ colours: now.length >= 2 ? now : ["#1e1e1d", "#f4f1ea"], locks: now.map(() => false) }).colours;
     change(coloursChange(effect, picked, colours, null));

@@ -1,6 +1,6 @@
 import { choice, type Effect, num } from "../engine/effect";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
-import { blur3 } from "../engine/grid";
+import { blur3, steadyTone } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { FILM_STEPS, filmSurface } from "../engine/helpers/film";
 import { type Kept, keptFor } from "../engine/helpers/kept";
@@ -19,7 +19,7 @@ import { mulberry32, valueNoise } from "../engine/random";
 // it, strongest on the slopes; Lights follows this picture's own light (its percentiles), and every surface keeps a
 // little foil, as a real card does.
 //
-// Thin film (after @colton__tollett's thin-film shading): the card is a flag in a slow ripple seen from in front, the
+// Thin film: the card is a flag in a slow ripple seen from in front, the
 // film's thickness drifting across it; its chroma alone is added to the picture, a few levels of 255, more where the
 // ripple turns the card away. Oil slick (his own): a film of oil on dark water, its thickness a swirled noise, clean
 // water below a level and a real slick's rim at each edge, its reflection added in linear light over the picture.
@@ -224,7 +224,7 @@ const holo: Effect = {
   render(gpu, input) {
     const { width: W, height: H } = input.full, { values, tone, seed } = input, kind = Math.max(0, KINDS.indexOf(choice(values, "pattern")));
     const rows = Math.max(1, Math.min(Math.round(H), 360)), cols = Math.max(4, Math.round((W * rows) / H)), grid = readGrid(gpu, input.source, cols, rows);
-    const L = keptFor(lightsKept, grid, `${tone.contrast}|${tone.light}|${tone.invert}`, () => lightsOf(grid, cols * rows, tone));
+    const steady = steadyTone(tone), L = keptFor(lightsKept, grid, `${steady.contrast}|${steady.light}|${steady.invert}`, () => lightsOf(grid, cols * rows, steady));
     const pic = tonedPicture(gpu, input), filmMuted = filmSurface(gpu), raw = filmSurface(gpu, "raw");
     const relief = kind < 4 ? gpu.uploadKept(cols, rows, "rgba32f", keptFor(reliefs, grid, `${seed}`, () => reliefOf(grid, cols, rows, seed))) : null;
     const orows = Math.max(1, Math.min(Math.round(H), 420)), ocols = Math.max(4, Math.round((W * orows) / H));
@@ -256,7 +256,7 @@ const holo: Effect = {
     gpu.release(pic, filmMuted, raw);
     if (relief) gpu.release(relief);
     if (oil) gpu.release(oil);
-    const sparkle = num(values, "sparkle");
+    const sparkle = kind < 4 ? num(values, "sparkle") : 0; // Thin film and Oil slick hide Sparkle, so it can't draw there
     if (sparkle > 0) {
       const { glows, crosses } = starsOf(L, cols, rows, W, H, sparkle, seed), kx = input.size.width / W, ky = input.size.height / H, k = Math.min(kx, ky);
       for (let o = 0; o < glows.length; o += 9) {

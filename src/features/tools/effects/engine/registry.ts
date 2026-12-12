@@ -42,6 +42,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   // Drawn (ticket 09)
   contour: () => import("../effects/contour"),
   crosshatch: () => import("../effects/crosshatch"),
+  filings: () => import("../effects/filings"),
   lineart: () => import("../effects/lineart"),
   lines: () => import("../effects/lines"),
   oneline: () => import("../effects/oneline"),

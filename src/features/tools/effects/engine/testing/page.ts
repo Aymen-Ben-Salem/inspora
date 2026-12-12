@@ -206,6 +206,26 @@ const H = {
   },
 
   /**
+   * The multisampled buffers gpu.coverage makes for each of `sizes` filled in turn, on a Gpu of its own with a spare
+   * budget of `budget` bytes; after each fill, `plain` targets of its size are lent and given back, as an effect's
+   * passes give theirs back between fills. 0 for a fill that took a kept buffer.
+   */
+  async fillsMade(sizes: readonly (readonly [number, number])[], budget: number, plain: number): Promise<number[]> {
+    const canvas = new OffscreenCanvas(1, 1), gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false }) as WebGL2RenderingContext;
+    const gpu = new Gpu(gl, budget), make = gl.createRenderbuffer.bind(gl), made: number[] = [];
+    let count = 0;
+    gl.createRenderbuffer = () => (count++, make());
+    for (const [w, h] of sizes) {
+      const before = count;
+      gpu.release(gpu.coverage(w, h, [[1, 1, w - 1, 1, w - 1, h - 1, 1, h - 1]], 1));
+      made.push(count - before);
+      gpu.release(...Array.from({ length: plain }, () => gpu.target(w, h)));
+    }
+    gpu.dispose();
+    return made;
+  },
+
+  /**
    * gpu.uploadKept, step by step on 3 × 2 surfaces: which surface each step got (a, b… in the order they first came)
    * and the first byte it holds, and the surfaces left lent. The data is changed behind uploadKept's back between steps
    * (which its callers never do), so a step that sent it again shows the change.

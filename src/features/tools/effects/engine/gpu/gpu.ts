@@ -143,6 +143,8 @@ void main() {
 /** The most pixels paint() fills at once: a larger picture is filled in bands of rows. */
 const PAINT_BAND = 1 << 22;
 
+/** How many fill buffers are kept for the next fill of their size: Iron filings fills at three sizes a render. */
+const KEPT_FILLS = 3;
 /** The most a fill buffer may take, in bytes, before it takes fewer samples. */
 const FILL_BUDGET = 320 * 2 ** 20;
 
@@ -164,7 +166,7 @@ export class Gpu {
   private readonly programs = new Map<string, Program>();
   private readonly compiling = new Map<string, WebGLProgram>();
   private readonly spare = new Map<string, Surface[]>();
-  /** Multisampled buffers coverage() and paint() fill, kept for their next call at their size: the last two, in the spare budget. */
+  /** Multisampled buffers coverage() and paint() fill, kept for their next call at their size: the last KEPT_FILLS, in the spare budget. */
   private fills: Fill[] = [];
   /** The stencil format coverage() fills with, found at its first call: some drivers want depth with their stencil. */
   private stencilFormat: number | null = null;
@@ -371,8 +373,10 @@ export class Gpu {
   }
 
   /**
-   * Frees spare targets and fill buffers until they fit `budget` bytes, the largest first; a target still holding kept
-   * work (see kept) only once the others are gone, the one given back longest ago first. Kept work is often the
+   * Frees spare targets and fill buffers until they fit `budget` bytes: plain targets first, the largest first, then
+   * the fill buffers, the largest first, then the targets still holding kept work (see kept), the one given back
+   * longest ago first. A fill buffer takes far longer to make again than a plain target (its check waits on the GPU):
+   * freed first, a fill as tall as the frame was made again before every fill of a render. Kept work is often the
    * largest spare there is, and freeing it first made every render draw it again.
    */
   trim(budget: number) {
@@ -382,7 +386,7 @@ export class Gpu {
     all.sort((a, b) => back(a.s) - back(b.s) || b.bytes - a.bytes);
     const fills = [...this.fills].sort((a, b) => b.bytes - a.bytes);
     while (this.spareBytes > budget && (all.length || fills.length)) {
-      if (fills.length && (!all.length || back(all[0].s) > 0 || fills[0].bytes >= all[0].bytes)) {
+      if (fills.length && (!all.length || back(all[0].s) > 0)) {
         const fill = fills.shift()!;
         this.fills.splice(this.fills.indexOf(fill), 1);
         this.spareBytes -= fill.bytes;
@@ -774,7 +778,7 @@ export class Gpu {
   private keepFill(fill: Fill) {
     this.fills.push(fill);
     this.spareBytes += fill.bytes;
-    if (this.fills.length > 2) {
+    if (this.fills.length > KEPT_FILLS) {
       const oldest = this.fills.shift()!;
       this.spareBytes -= oldest.bytes;
       this.destroyFill(oldest);

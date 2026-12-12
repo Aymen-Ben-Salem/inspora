@@ -21,4 +21,21 @@ describe("coverage", () => {
     expect(fresh).toEqual([100, 96, 250, 1200]);
     expect(again).toEqual(fresh);
   });
+
+  // A fill makes a multisampled colour and stencil buffer, and checking them waits on the GPU: a fill of a size made
+  // lately takes its buffer back. Iron filings fills at three sizes a render, and on a tall portrait its plain targets
+  // given back between fills pushed past the spare budget, which let the full size's buffer go before every fill.
+  it("keeps the buffers of the last three sizes it filled", async () => {
+    const made = await harness.page.evaluate(() => window.H.fillsMade([[32, 32], [48, 48], [64, 64], [32, 32], [48, 48]], 64 * 2 ** 20, 0));
+    expect(made.slice(0, 3).every((m) => m > 0)).toBe(true);
+    expect(made.slice(3)).toEqual([0, 0]);
+  });
+
+  it("lets plain spare targets go before a fill's buffers when the spare budget is passed", async () => {
+    // a 64 × 64 fill takes 32 to 160 KiB (4 or 8 samples, a colour byte and one to four of stencil each), under the
+    // budget; its twelve plain targets 192 KiB, which pass it with the fill
+    const made = await harness.page.evaluate(() => window.H.fillsMade([[64, 64], [64, 64]], 200 * 2 ** 10, 12));
+    expect(made[0]).toBeGreaterThan(0);
+    expect(made[1]).toBe(0);
+  });
 });

@@ -150,9 +150,9 @@ const H = {
   },
 
   /** Convex polygons painted each in its colour (gpu.paint): the surface's pixels, RGBA bytes in base64. */
-  async paint(width: number, height: number, polygons: readonly (readonly number[] | null)[], rgb: readonly number[]): Promise<string> {
+  async paint(width: number, height: number, polygons: readonly (readonly number[] | null)[], rgb: readonly number[], most?: number): Promise<string> {
     const { gpu } = await gpuWithCard();
-    const s = gpu.paint(width, height, polygons, rgb);
+    const s = gpu.paint(width, height, polygons, rgb, most);
     const bytes = gpu.read(s) as Uint8Array;
     gpu.release(s);
     return toBase64(bytes);

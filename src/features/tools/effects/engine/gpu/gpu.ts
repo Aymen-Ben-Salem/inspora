@@ -58,8 +58,9 @@ const PAINT_VERTEX = `#version 300 es
 in vec2 a_pos;
 in vec3 a_rgb;
 uniform vec2 u_size;
+uniform float u_top; // the first row of the band being filled
 out vec3 v_rgb;
-void main() { v_rgb = a_rgb; gl_Position = vec4(a_pos / u_size * 2.0 - 1.0, 0.0, 1.0); }`;
+void main() { v_rgb = a_rgb; gl_Position = vec4((a_pos - vec2(0.0, u_top)) / u_size * 2.0 - 1.0, 0.0, 1.0); }`;
 const PAINT_FRAGMENT = `#version 300 es
 precision mediump float;
 in vec3 v_rgb;
@@ -130,6 +131,9 @@ void main() {
   }
   o_col = vec4(v_rgb / 255.0, v_line.y * cover);
 }`;
+
+/** The most pixels paint() fills at once: a larger picture is filled in bands of rows. */
+const PAINT_BAND = 1 << 22;
 
 /** The kinds of mark gpu.marks lays, and the number each goes by when one draw mixes them. */
 export const MARK_KINDS = { specks: 0, rects: 1, strokes: 2, sprites: 3 } as const;
@@ -628,7 +632,7 @@ export class Gpu {
     }
   }
 
-  private painter: { prog: WebGLProgram; size: WebGLUniformLocation; vao: WebGLVertexArrayObject; buffer: WebGLBuffer } | null = null;
+  private painter: { prog: WebGLProgram; size: WebGLUniformLocation; top: WebGLUniformLocation; vao: WebGLVertexArrayObject; buffer: WebGLBuffer } | null = null;
 
   private paintProgram() {
     if (this.painter) return this.painter;
@@ -651,7 +655,7 @@ export class Gpu {
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 20, 8);
     gl.bindVertexArray(this.vao);
-    return (this.painter = { prog, size: gl.getUniformLocation(prog, "u_size")!, vao, buffer });
+    return (this.painter = { prog, size: gl.getUniformLocation(prog, "u_size")!, top: gl.getUniformLocation(prog, "u_top")!, vao, buffer });
   }
 
   /**
@@ -659,54 +663,90 @@ export class Gpu {
    * premultiplied, its alpha the share of each pixel they cover. A polygon is a run of points (x, y, x, y…) in the
    * surface's pixels, y down, its colour three floats 0..1 in `rgb`, one set a polygon. Polygons should not overlap:
    * where they do, the later one wins at each sample. Two sharing an edge leave no seam between them, as each sample
-   * falls in one of them; a canvas leaves a hairline there.
+   * falls in one of them; a canvas leaves a hairline there. More than `most` pixels are filled in bands of rows.
    */
-  paint(width: number, height: number, polygons: readonly (ArrayLike<number> | null)[], rgb: ArrayLike<number>): Surface {
-    const gl = this.gl, p = this.paintProgram(), fill = this.fillFor(width, height, true);
-    try {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fill.fb);
-      gl.viewport(0, 0, width, height);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.useProgram(p.prog);
-      gl.uniform2f(p.size, width, height);
-      gl.bindVertexArray(p.vao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, p.buffer);
-      const batch = 4000;
-      for (let start = 0; start < polygons.length; start += batch) {
-        const end = Math.min(polygons.length, start + batch);
-        let fans = 0;
-        for (let q = start; q < end; q++) fans += Math.max(0, (polygons[q]?.length ?? 0) / 2 - 2);
-        if (!fans) continue;
-        const data = new Float32Array(fans * 15);
-        let at = 0;
-        for (let q = start; q < end; q++) {
-          const poly = polygons[q];
-          if (!poly) continue;
-          const r = rgb[q * 3], g = rgb[q * 3 + 1], b = rgb[q * 3 + 2];
-          for (let i = 2; i + 3 < poly.length; i += 2)
-            for (const v of [0, i, i + 2]) {
-              data[at++] = poly[v]; data[at++] = poly[v + 1];
-              data[at++] = r; data[at++] = g; data[at++] = b;
-            }
-        }
-        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
-        gl.drawArrays(gl.TRIANGLES, 0, fans * 3);
+  paint(width: number, height: number, polygons: readonly (ArrayLike<number> | null)[], rgb: ArrayLike<number>, most = PAINT_BAND): Surface {
+    const gl = this.gl, p = this.paintProgram(), band = Math.max(1, Math.min(height, Math.floor(most / width)));
+    // the triangles, a batch at a time, each vertex with its polygon's colour: made once, drawn into every band
+    const batches: Float32Array[] = [], batch = 4000;
+    for (let start = 0; start < polygons.length; start += batch) {
+      const end = Math.min(polygons.length, start + batch);
+      let fans = 0;
+      for (let q = start; q < end; q++) fans += Math.max(0, (polygons[q]?.length ?? 0) / 2 - 2);
+      if (!fans) continue;
+      const data = new Float32Array(fans * 15);
+      let at = 0;
+      for (let q = start; q < end; q++) {
+        const poly = polygons[q];
+        if (!poly) continue;
+        const r = rgb[q * 3], g = rgb[q * 3 + 1], b = rgb[q * 3 + 2];
+        for (let i = 2; i + 3 < poly.length; i += 2)
+          for (const v of [0, i, i + 2]) {
+            data[at++] = poly[v]; data[at++] = poly[v + 1];
+            data[at++] = r; data[at++] = g; data[at++] = b;
+          }
       }
-      gl.bindVertexArray(this.vao);
-      const out = this.target(width, height, "rgba8");
-      this.bind(out);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fill.fb);
-      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      batches.push(data);
+    }
+    const out = this.target(width, height, "rgba8");
+    let fill: Fill | null = null, strip: Surface | null = null;
+    try {
+      // a large picture is filled in bands, so the multisampled buffer stays within what a GPU will give
+      for (let top = 0; top < height; top += band) {
+        const rows = Math.min(band, height - top);
+        if (!fill || fill.height !== rows) {
+          if (fill) this.keepFill(fill);
+          fill = this.fillFor(width, rows, true);
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fill.fb);
+        gl.viewport(0, 0, width, rows);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.useProgram(p.prog);
+        gl.uniform2f(p.size, width, rows);
+        gl.uniform1f(p.top, top);
+        gl.bindVertexArray(p.vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, p.buffer);
+        for (const data of batches) {
+          gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+          gl.drawArrays(gl.TRIANGLES, 0, data.length / 5);
+        }
+        gl.bindVertexArray(this.vao);
+        // a multisampled buffer resolves only into the same rectangle: a band goes through a surface of its own size
+        const whole = rows === height;
+        if (!whole && strip?.height !== rows) strip = this.swapStrip(strip, width, rows);
+        const to: Surface = whole ? out : strip!;
+        this.bind(to);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fill.fb);
+        gl.blitFramebuffer(0, 0, width, rows, 0, 0, width, rows, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        if (!whole) {
+          this.bind(out);
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, to.fb);
+          gl.blitFramebuffer(0, 0, width, rows, 0, top, width, top + rows, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        }
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      }
       out.mipped = false;
       return out;
+    } catch (e) {
+      this.release(out);
+      throw e;
     } finally {
       gl.bindVertexArray(this.vao);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      this.keepFill(fill);
+      if (fill) this.keepFill(fill);
+      this.release(strip);
     }
   }
+
+  /** A band's surface for paint(), width × rows, in place of the last one. */
+  private swapStrip(last: Surface | null, width: number, rows: number): Surface {
+    this.release(last);
+    const strip = this.target(width, rows, "rgba8");
+    if (this.bind(strip) !== this.gl.FRAMEBUFFER_COMPLETE) throw new GpuError("The GPU can't draw into an rgba8 target.");
+    return strip;
+  }
+
 
   /** A fill kept for the next call at its size and kind: the last two, in the spare budget. */
   private keepFill(fill: Fill) {

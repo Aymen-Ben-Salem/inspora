@@ -99,7 +99,7 @@ describe("marks laid over a surface", () => {
 });
 
 describe("polygons painted each in its colour", () => {
-  const painted = async (polygons: (number[] | null)[], rgb: number[]) => bytesOf(await harness.page.evaluate(([w, h, p, c]) => window.H.paint(w, h, p, c), [W, H, polygons, rgb] as const));
+  const painted = async (polygons: (number[] | null)[], rgb: number[], most?: number) => bytesOf(await harness.page.evaluate(([w, h, p, c, m]) => window.H.paint(w, h, p, c, m), [W, H, polygons, rgb, most] as const));
   const at = (px: Uint8Array, x: number, y: number) => Array.from(px.slice((y * W + x) * 4, (y * W + x) * 4 + 4));
 
   it("fills each polygon in its colour, leaves the rest clear and goes over a missing one", async () => {
@@ -117,5 +117,13 @@ describe("polygons painted each in its colour", () => {
     expect(half[3]).toBeGreaterThan(90);
     expect(half[3]).toBeLessThan(165);
     expect(Math.abs(half[0] - half[3])).toBeLessThanOrEqual(1);
+  });
+
+  it("paints a large picture in bands of rows as it would in one", async () => {
+    // a band's own scale can move a sample on an edge: one sample in eight is 32 levels
+    const polygons = [[0.5, 0.3, 11.2, 2.1, 9.4, 4.6, 1.3, 3.2], [0.4, 4.4, 9.6, 5.1, 7.5, 7.8]], rgb = [1, 0.5, 0, 0, 0.3, 1];
+    const bands = await painted(polygons, rgb, W * 3), one = await painted(polygons, rgb);
+    expect(worst(bands, one)).toBeLessThanOrEqual(32);
+    expect(bands.reduce((n, v, i) => n + Math.abs(v - one[i]), 0) / bands.length).toBeLessThan(1);
   });
 });

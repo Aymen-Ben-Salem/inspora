@@ -60,6 +60,10 @@ const CASES: Case[] = [
   { name: "flow-swirl", id: "flow", values: { kind: "swirl", amount: 0.3 } },
   { name: "flow-swirl-flat-inverted", id: "flow", values: { kind: "swirl", amount: 0.5, depth: 0, detail: 1, seed: 3 }, tone: { invert: true } },
   { name: "flow-marble-strong", id: "flow", values: { amount: 0.6, scale: 0.2, detail: 1 }, tone: { contrast: 1.3 } },
+  { name: "sequin", id: "sequin" },
+  { name: "sequin-gold-large-shiny", id: "sequin", values: { size: 9, finish: "gold", shine: 1 } },
+  { name: "sequin-picture-sewn-all-over", id: "sequin", values: { finish: "picture", backdrop: "sequin", simplify: 0, seed: 3 } },
+  { name: "sequin-aurora-ground-few", id: "sequin", values: { finish: "aurora", backdrop: "ground", paper: "#2f4a6b", colours: 5 }, tone: { contrast: 1.3 } },
 ];
 
 /** Settings each device path draws much the same with. */
@@ -89,6 +93,8 @@ const DEVICE: [string, Values][] = [
   ["felt", { simplify: 0.8, fibres: 1 }],
   ["flow", {}],
   ["flow", { kind: "swirl", amount: 0.3 }],
+  ["sequin", {}],
+  ["sequin", { finish: "silver", size: 8 }],
 ];
 
 /** Settings whose draft is the full render made smaller, on the card times the given scale. */
@@ -132,6 +138,9 @@ const DRAFTS: [string, Values, number][] = [
   ["flow", { kind: "melt", amount: 0.5 }, 4],
   ["flow", { kind: "comb", amount: 0.4 }, 2],
   ["flow", { kind: "swirl", amount: 0.3 }, 4],
+  ["sequin", {}, 4],
+  ["sequin", { size: 8, finish: "aurora" }, 4],
+  ["sequin", { simplify: 0 }, 2],
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));

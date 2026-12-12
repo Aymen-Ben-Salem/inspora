@@ -1375,7 +1375,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "sequin",
     name: "Sequin",
     category: "material",
-    unbuilt: true,
     description: "Sewn in rows of shining sequins.",
     kind: "finish",
     settings: [
@@ -1387,8 +1386,8 @@ export const EFFECTS: readonly EffectEntry[] = [
       { type: "number", key: "shine", label: "Shine", min: 0, max: 1, step: 0.01, value: 0.6 },
       { type: "number", key: "seed", label: "Seed", min: 1, max: 99, step: 1, value: 7 },
     ],
-    colours: { roles: [] },
-    ownColours: true,
+    colours: { roles: [{ key: "paper", label: "Ground", value: "#efe9df", when: [{ key: "backdrop", is: ["ground"] }] }] },
+    ownColours: false,
     tone: { contrast: 1, light: 0, grain: 0, glow: 0, chroma: 0, vignette: 0, invert: false },
     invert: true,
     files: [],

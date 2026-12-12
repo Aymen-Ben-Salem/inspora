@@ -46,6 +46,10 @@ const CASES: Case[] = [
   { name: "perler-kit-patches", id: "perler", values: { beads: "kit", iron: "patches", ironed: 0.6, detail: 30 } },
   { name: "perler-palette-loose-inverted", id: "perler", values: { beads: "perler", ironed: 0, border: 0, detail: 16 }, tone: { invert: true, contrast: 1.3 } },
   { name: "perler-melted", id: "perler", values: { grid: "hex", iron: "even", ironed: 1, detail: 20 } },
+  { name: "mosaic", id: "mosaic" },
+  { name: "mosaic-squares-wide-gap", id: "mosaic", values: { shape: "square", gap: 0.3, relief: 1, detail: 20, paper: "#3a3530" } },
+  { name: "mosaic-penny-palette", id: "mosaic", values: { shape: "penny", detail: 16, pal: "#1b3a5c,#e8c547,#c8553d,#f4efe6,#2e6b4f" } },
+  { name: "mosaic-triangles-seamless-inverted", id: "mosaic", values: { shape: "tri", gap: 0, relief: 0, colours: 6 }, tone: { invert: true } },
 ];
 
 /** Settings each device path draws much the same with. */
@@ -69,6 +73,8 @@ const DEVICE: [string, Values][] = [
   ["cutout", { edge: "torn", colour: "inks" }],
   ["perler", {}],
   ["perler", { grid: "hex", iron: "trail", ironed: 0.5 }],
+  ["mosaic", {}],
+  ["mosaic", { shape: "tri", relief: 1 }],
 ];
 
 /** Settings whose draft is the full render made smaller, on the card times the given scale. */
@@ -101,6 +107,10 @@ const DRAFTS: [string, Values, number][] = [
   ["perler", {}, 4],
   ["perler", { grid: "hex", iron: "trail", ironed: 0.5, detail: 30 }, 4],
   ["perler", { beads: "kit", iron: "patches", ironed: 0.7 }, 2],
+  ["mosaic", {}, 4],
+  ["mosaic", { shape: "square", gap: 0.2, relief: 1 }, 4],
+  ["mosaic", { shape: "penny" }, 2],
+  ["mosaic", { shape: "tri", gap: 0 }, 2],
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));

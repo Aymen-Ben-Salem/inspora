@@ -1543,7 +1543,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "mosaic",
     name: "Mosaic",
     category: "material",
-    unbuilt: true,
     description: "Tiles set in grout, following the picture's forms.",
     kind: "shape",
     settings: [

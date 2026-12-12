@@ -19,7 +19,7 @@ describe("the effect registry", () => {
     }
   }, 20_000); // every effect's module, each loaded and compiled: over 5 s when other suites run beside it
 
-  it("draws all 80 of the spec's effects in its 7 categories, every kind of each switched on", () => {
+  it("draws all 80 of the spec's effects in its 7 categories, none left unbuilt", () => {
     expect(EFFECTS.filter((e) => e.unbuilt)).toEqual([]);
     expect(new Set(registeredIds())).toEqual(new Set(EFFECTS.map((e) => e.id)));
     expect([...registeredIds()]).toHaveLength(80);

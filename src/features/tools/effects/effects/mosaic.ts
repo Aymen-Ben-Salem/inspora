@@ -292,7 +292,7 @@ const mosaic: Effect = {
     const k1 = `${W}x${H}|${rows}|${lay.shape}|${lay.seed}|${tone.contrast}|${tone.light}|${tone.invert}`, k2 = `${k1}|${lay.gap}`, key = `${k2}|${lay.colours}|${colours.palette.join(";")}`;
     const levelled = (g: Uint8Array, c: number, r: number) => nudgeOffGround(ownColours(g, c, r, tone, TILES), c, r);
     const sites = lay.shape === "cell" || lay.shape === "square" ? keptFor(siteKept, grid, k1, () => sitesOf(levelled(readGrid(gpu, input.source, cols * 2, rows * 2), cols * 2, rows * 2), W, H, lay), 2) : null;
-    const laid = keptFor(laidKept, grid, k2, () => laidOf(keptFor(subKept, grid, k1, () => levelled(grid, cols * SS, rows * SS), 2), sites, W, H, lay), 2);
+    const laid = keptFor(laidKept, grid, k2, () => laidOf(keptFor(subKept, grid, `${tone.contrast}|${tone.light}|${tone.invert}`, () => levelled(grid, cols * SS, rows * SS), 2), sites, W, H, lay), 2);
     const tiles = keptFor(kept, grid, key, () => colouredOf(laid, lay));
     const kx = w / W, ky = h / H, a = Math.min(1, num(values, "relief") * 2);
     const scaled = tiles.polys.map((p) => (p ? p.map((v, i) => v * (i & 1 ? ky : kx)) : null));

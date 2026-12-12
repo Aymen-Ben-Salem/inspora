@@ -1,4 +1,5 @@
 import { choice, type Effect, num } from "../engine/effect";
+import { RenderError } from "../engine/errors";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { blur3 as blurGpu } from "../engine/gpu/passes";
 import { blur, lightField, steadyTone, toned } from "../engine/grid";
@@ -16,7 +17,7 @@ import { mulberry32, valueNoise } from "../engine/random";
 // `swirlSim`, `swirlMap` and `drawSwirl` (effects.js at dd71277). Every kind is a map from each pixel back to where its
 // colour came from, worked out on a coarse grid of nodes and read between them: Marble, Melt and Comb on the GPU,
 // Swirl's fluid simulated on the CPU and every node traced back through it on the GPU. A node's place is kept in 16
-// bits of two bytes, so every device draws the same map.
+// bits of two bytes, so a device's own float rounding barely moves it.
 
 /** A place in the frame packed into two bytes: (v / 4L + 0.375) in 16 bits, L the frame's longer side, so places from -1.5L to 2.5L fit. */
 const PACK = `
@@ -340,7 +341,7 @@ export function atlasOf(S: Sim, maxSide: number): Atlas {
   const found = atlases.get(S);
   if (found?.steps === S.steps.length) return found;
   const { C, R } = S, T = S.steps.length, pairs = Math.max(1, Math.ceil(T / 2)), across = Math.max(1, Math.min(pairs, Math.floor(maxSide / C))), down = Math.ceil(pairs / across);
-  if (C > maxSide || down * R > maxSide) throw new Error("The swirl's fluid doesn't fit this GPU's textures.");
+  if (C > maxSide || down * R > maxSide) throw new RenderError("This picture is too long and thin for this device to draw Swirl. Try another kind or crop it.");
   const aw = across * C, ah = down * R, data = new Float32Array(aw * ah * 4), subs = new Float32Array(Math.max(1, T));
   for (let t = 0; t < T; t++) {
     const st = S.steps[t], tile = t >> 1, ox = (tile % across) * C, oy = Math.floor(tile / across) * R, half = (t & 1) * 2;

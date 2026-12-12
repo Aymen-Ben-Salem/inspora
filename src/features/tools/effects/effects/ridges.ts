@@ -1,5 +1,4 @@
-import type { Effect, EffectInput } from "../engine/effect";
-import { num } from "../engine/effect";
+import { type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
 import { blur, clamp01, steadyTone, toned } from "../engine/grid";
 import { blurX } from "../engine/helpers/fields";

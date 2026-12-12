@@ -1,8 +1,8 @@
-import type { Rgb } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
 import { bilinear, blur3 } from "../engine/grid";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
+import { PAPER } from "../engine/helpers/paper";
 import { Strokes } from "../engine/helpers/strokes";
 import { type Edges, xdog } from "../engine/helpers/xdog";
 import { mulberry32 } from "../engine/random";
@@ -16,7 +16,7 @@ import { mulberry32 } from "../engine/random";
 /** The shading layers: which, how far each turns from the form's way, and the darkness where it starts. */
 const LAYERS = [[0, 0, 0.12], [1, 0.62, 0.42], [2, -0.62, 0.68]] as const;
 
-type Look = { charcoal: boolean; pressure: number; length: number; seed: number; ink: Rgb; W: number; H: number };
+type Look = { charcoal: boolean; pressure: number; length: number; seed: number; W: number; H: number };
 
 /** The shading strokes, laid out over the full render: each x0, y0, x1, y1, width, opacity. */
 async function shading(edges: Edges, look: Look, step: (progress: number) => Promise<void>): Promise<Float32Array> {
@@ -43,17 +43,13 @@ const laid = new WeakMap<Edges, { key: string; strokes: Float32Array }>();
 /** Sketch's shading and edges for a layer, laid out over the full render; the strokes, laid out between checkpoints, are kept while the edges and settings stay. */
 export async function sketch(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "colours" | "values" | "seed" | "checkpoint">): Promise<{ edges: Edges; strokes: Float32Array }> {
   const { values, full } = input, edges = xdog(gpu, input, 0.45, 0.45);
-  const look: Look = { charcoal: choice(values, "medium") === "charcoal", pressure: num(values, "pressure"), length: num(values, "length"), seed: input.seed, ink: input.colours.ink, W: full.width, H: full.height };
+  const look: Look = { charcoal: choice(values, "medium") === "charcoal", pressure: num(values, "pressure"), length: num(values, "length"), seed: input.seed, W: full.width, H: full.height };
   const key = JSON.stringify(look), had = laid.get(edges);
   if (had?.key === key) return { edges, strokes: had.strokes };
   const strokes = await shading(edges, look, input.checkpoint ?? (async () => {}));
   laid.set(edges, { key, strokes });
   return { edges, strokes };
 }
-
-const PAPER = `
-uniform vec3 u_paper;
-void main() { o_col = vec4(u_paper, 1.0); }`;
 
 // The outline over the shading: the edges read smoothly between their cells, as his canvas enlarged them, inked at
 // Outline's strength.

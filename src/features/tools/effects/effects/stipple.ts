@@ -3,8 +3,8 @@ import { type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
 import { bilinear, blur, clamp01, smooth, steadyTone, toned } from "../engine/grid";
 import { bluePoints, TILE } from "../engine/helpers/blue-points";
-import type { Kept } from "../engine/helpers/kept";
-import { keptFor } from "../engine/helpers/kept";
+import { type Kept, keptLaidOut } from "../engine/helpers/kept";
+import { PAPER } from "../engine/helpers/paper";
 import { readGrid } from "../engine/helpers/read";
 import { Strokes } from "../engine/helpers/strokes";
 import { fieldEAOf } from "../engine/helpers/tone-ea";
@@ -83,9 +83,9 @@ function floorOf(grid: Uint8Array): number {
   return 0.5 * (lo / 255) * smooth(0.03, 0.12, lo / 255);
 }
 
-type Look = { detail: number; size: number; contrast: number; light: number; invert: boolean; marksLight: boolean; two: boolean; image: boolean; darkPaper: boolean; ink: Rgb; ink2: Rgb; seed: number; W: number; H: number };
+type Look = { detail: number; size: number; contrast: number; light: number; invert: boolean; marksLight: boolean; two: boolean; image: boolean; darkPaper: boolean; seed: number; W: number; H: number };
 
-async function layOut(grid: Uint8Array, cols: number, rows: number, look: Look, checkpoint: (progress: number) => Promise<void>): Promise<DotLayer[]> {
+async function layOut(grid: Uint8Array, cols: number, rows: number, look: Look, checkpoint: (progress: number) => Promise<void>): Promise<Laid[]> {
   const n = cols * rows, cell = look.H / rows, two = look.two, random = mulberry32(look.seed * 7919 + 1);
   const t = toned(fieldEAOf(grid, cols, rows), look.contrast, look.light), lo = floorOf(grid);
   for (let i = 0; i < n; i++) t[i] += lo * (1 - t[i]); // a picture with no true black (a blue sky at the top) keeps half its floor
@@ -145,12 +145,15 @@ async function layOut(grid: Uint8Array, cols: number, rows: number, look: Look, 
       rgb.set(markColour(grid[k], grid[k + 1], grid[k + 2], look.darkPaper), d);
     }
   }
-  const layers: DotLayer[] = [{ ink: look.ink, dots: dotsOf(xa, WA), rgb }];
-  if (B) layers.push({ ink: look.ink2, dots: dotsOf(xb, B[1]), rgb: null });
+  const layers: Laid[] = [{ dots: dotsOf(xa, WA), rgb }];
+  if (B) layers.push({ dots: dotsOf(xb, B[1]), rgb: null });
   return layers;
 }
 
-const kept: Kept<DotLayer[]> = new WeakMap();
+/** A layer as laid out: its ink is given when drawn (the first layer Ink, a second Ink 2), so a change of ink doesn't lay the dots out again. */
+type Laid = Omit<DotLayer, "ink">;
+
+const kept: Kept<Laid[]> = new WeakMap();
 const HEX = /^#[0-9a-f]{6}$/i;
 
 /** The dots for a layer, by ink, over the full render's frame (also what its SVG draws). Laid out once and kept. */
@@ -159,16 +162,11 @@ export async function stippleDots(gpu: Gpu, input: Pick<EffectInput, "source" | 
   const rows = Math.max(8, Math.round(num(values, "detail"))), cols = Math.max(8, Math.round(W / (H / rows))), grid = readGrid(gpu, input.source, cols, rows);
   const look: Look = {
     detail: rows, size: num(values, "size"), contrast: tone.contrast, light: tone.light, invert: tone.invert, marksLight: lightMarks(colours, tone.invert),
-    two: !colours.original && HEX.test(String(values.ink2 ?? "")), image: colours.original, darkPaper: lum(colours.paper) < 0.4, ink: colours.ink, ink2: colours.ink2, seed: input.seed, W, H,
+    two: !colours.original && HEX.test(String(values.ink2 ?? "")), image: colours.original, darkPaper: lum(colours.paper) < 0.4, seed: input.seed, W, H,
   };
-  const key = JSON.stringify(look), had = kept.get(grid)?.get(key);
-  const layers = had ?? (await layOut(grid, cols, rows, look, input.checkpoint ?? (async () => {})));
-  return keptFor(kept, grid, key, () => layers);
+  const layers = await keptLaidOut(kept, grid, JSON.stringify(look), () => layOut(grid, cols, rows, look, input.checkpoint ?? (async () => {})));
+  return layers.map((layer, i) => ({ ...layer, ink: i === 0 ? colours.ink : colours.ink2 }));
 }
-
-const PAPER = `
-uniform vec3 u_paper;
-void main() { o_col = vec4(u_paper, 1.0); }`;
 
 const stipple: Effect = {
   shaders: [PAPER],

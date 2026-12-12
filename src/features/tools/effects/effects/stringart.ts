@@ -4,7 +4,8 @@ import type { Gpu } from "../engine/gpu/gpu";
 import { boxBlur, windowOf } from "../engine/gpu/passes";
 import { bilinear, blur, clamp01, steadyTone } from "../engine/grid";
 import { edgeRing, ringSides, coons } from "../engine/helpers/ground";
-import { type Kept, keptFor } from "../engine/helpers/kept";
+import { type Kept, keptLaidOut } from "../engine/helpers/kept";
+import { PAPER } from "../engine/helpers/paper";
 import { readGrid } from "../engine/helpers/read";
 import { Strokes } from "../engine/helpers/strokes";
 import { ghash } from "../engine/random";
@@ -63,7 +64,7 @@ const lightOf = (grid: Uint8Array, n: number) => {
 };
 
 /** The subject against its ground, on the frame at 192 cells across: how plain the ground is (kp), plain and light or truly black (k), the subject mask and its box (fractions of the frame), or no box. */
-function subjectOf(grid: Uint8Array, cols: number, rows: number) {
+function subjectAgainstGround(grid: Uint8Array, cols: number, rows: number) {
   const n = cols * rows, L = lightOf(grid, n), { ring, r } = edgeRing(cols, rows), B = blur(L, cols, rows, r);
   let busy = 0, mean = 0, count = 0;
   for (let y = 0; y < rows; y++)
@@ -126,7 +127,7 @@ function subjectOf(grid: Uint8Array, cols: number, rows: number) {
 type Look = { pins: number; lines: number; square: boolean; contrast: number; light: number; invert: boolean; darkBoard: boolean; seed: number; W: number; H: number };
 
 /** The square of the frame (full render px) the board reads: centred, or fitted round a subject on a plain ground in steps of 2% of the frame. */
-function squareOf(subject: ReturnType<typeof subjectOf>, W: number, H: number): [number, number, number] {
+function squareOf(subject: ReturnType<typeof subjectAgainstGround>, W: number, H: number): [number, number, number] {
   const m = Math.min(W, H);
   if (!(subject.kp > 0.3) || !subject.box) return [(W - m) / 2, (H - m) / 2, m];
   const [x0, y0, x1, y1] = subject.box, q = m * 0.02, size = Math.round(Math.min(m, Math.max(m * 0.4, Math.max((x1 - x0) * W, (y1 - y0) * H) * 1.3)) / q) * q;
@@ -135,7 +136,7 @@ function squareOf(subject: ReturnType<typeof subjectOf>, W: number, H: number): 
 }
 
 /** The board's target lightness on READ × READ cells, from the square's grid. */
-function targetLight(grid: Uint8Array, subject: ReturnType<typeof subjectOf>, sq: [number, number, number], look: Look): Float32Array {
+function targetLight(grid: Uint8Array, subject: ReturnType<typeof subjectAgainstGround>, sq: [number, number, number], look: Look): Float32Array {
   const G = READ, n = G * G, L = lightOf(grid, n), Mk = new Float32Array(n), [fx, fy, size] = sq, { W, H } = look, cols = SUBJECT_COLS, rows = subject.M.length / cols;
   for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) Mk[y * G + x] = bilinear(subject.M, cols, rows, ((fx + ((x + 0.5) * size) / G) / W) * cols, ((fy + ((y + 0.5) * size) / G) / H) * rows);
   const Ls = blur(L, G, G, 1);
@@ -239,17 +240,13 @@ export async function stringArt(gpu: Gpu, input: Pick<EffectInput, "source" | "f
     pins: Math.round(num(values, "pins")), lines: Math.round(num(values, "lines")), square: choice(values, "shape") === "square", contrast: tone.contrast, light: tone.light,
     invert: tone.invert, darkBoard: lum(input.colours.paper) < 0.4, seed: input.seed, W, H,
   };
-  const rows = Math.max(8, Math.round((SUBJECT_COLS * H) / W)), whole = readGrid(gpu, input.source, SUBJECT_COLS, rows), key = JSON.stringify(look), had = kept.get(whole)?.get(key);
-  if (had) return keptFor(kept, whole, key, () => had);
-  const subject = subjectOf(whole, SUBJECT_COLS, rows), sq = squareOf(subject, W, H);
-  const grid = readGrid(gpu, windowOf(input.source, { x: sq[0] / W, y: sq[1] / H, w: sq[2] / W, h: sq[2] / H }), READ, READ);
-  const thread = await pick(owed(targetLight(grid, subject, sq, look), look), look, input.checkpoint ?? (async () => {}));
-  return keptFor(kept, whole, key, () => thread);
+  const rows = Math.max(8, Math.round((SUBJECT_COLS * H) / W)), whole = readGrid(gpu, input.source, SUBJECT_COLS, rows);
+  return keptLaidOut(kept, whole, JSON.stringify(look), () => {
+    const subject = subjectAgainstGround(whole, SUBJECT_COLS, rows), sq = squareOf(subject, W, H);
+    const grid = readGrid(gpu, windowOf(input.source, { x: sq[0] / W, y: sq[1] / H, w: sq[2] / W, h: sq[2] / H }), READ, READ);
+    return pick(owed(targetLight(grid, subject, sq, look), look), look, input.checkpoint ?? (async () => {}));
+  });
 }
-
-const PAPER = `
-uniform vec3 u_paper;
-void main() { o_col = vec4(u_paper, 1.0); }`;
 
 // A fine unsharp mask on the light: the sub-pixel chords get the crisp core a photo of thread has.
 const CRISP = `

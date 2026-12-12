@@ -96,7 +96,7 @@ describe("the Drawn effects", () => {
       const left = await harness.page.evaluate((args) => window.H.leftBehind(args), { id: c.id, values: c.values, tone: c.tone, palette: c.palette, width: W, height: H, draft, post: true });
       expect(left, draft ? "draft" : "full").toBe(0);
     }
-  });
+  }, 20_000); // four full layouts, none kept (each render uploads its picture anew): a fine Stipple takes most of 5 s
 
   // A draft is the full render made smaller (effects.test.ts says why): each of its pixels lies between the darkest
   // and lightest of the four it stands for.

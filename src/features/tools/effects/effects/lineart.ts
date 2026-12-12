@@ -4,7 +4,7 @@ import type { Gpu } from "../engine/gpu/gpu";
 import { bloomHalo } from "../engine/gpu/tone";
 import { blur, blur3, smooth, steadyTone, toned } from "../engine/grid";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
-import { type Kept, keptFor } from "../engine/helpers/kept";
+import { type Kept, keptFor, keptLaidOut } from "../engine/helpers/kept";
 import { fieldOf, readGrid } from "../engine/helpers/read";
 import { fieldEAOf, guided } from "../engine/helpers/tone-ea";
 import { ghash } from "../engine/random";
@@ -325,8 +325,7 @@ const edgeLook = (values: Values, tone: EffectInput["tone"]): EdgeLook => {
  */
 export async function inkedLines(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values" | "checkpoint">) {
   const { cols, rows } = gridOf(input.full, 1000), grid = readGrid(gpu, input.source, cols, rows), edge = edgeLook(input.values, input.tone), edgeKey = JSON.stringify(edge);
-  const had = edgesKept.get(grid)?.get(edgeKey), edges = had ?? (await inkEdges(grid, cols, rows, edge, input.checkpoint ?? (async () => {})));
-  keptFor(edgesKept, grid, edgeKey, () => edges);
+  const edges = await keptLaidOut(edgesKept, grid, edgeKey, () => inkEdges(grid, cols, rows, edge, input.checkpoint ?? (async () => {})));
   const look: InkLook = { weight: num(input.values, "weight"), wash: num(input.values, "wash"), night: choice(input.values, "mode") === "night" };
   return { cols, rows, ...keptFor(inkKept, grid, edgeKey + JSON.stringify(look), () => inkLines(edges, cols, rows, look)) };
 }

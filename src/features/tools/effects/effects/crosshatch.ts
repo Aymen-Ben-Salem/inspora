@@ -3,7 +3,7 @@ import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
 import { bilinear, blur, blur3, clamp01, smooth, steadyTone } from "../engine/grid";
 import { flowField, streams } from "../engine/helpers/flow";
-import { type Kept, keptFor } from "../engine/helpers/kept";
+import { type Kept, keptLaidOut } from "../engine/helpers/kept";
 import { drawRibbons, type Point, type Ribbon, SHADERS as RIBBON_SHADERS } from "../engine/helpers/lines";
 import { offGround } from "../engine/helpers/off-ground";
 import { readGrid } from "../engine/helpers/read";
@@ -68,6 +68,7 @@ async function layOut(grid: Uint8Array, cols: number, rows: number, look: Look, 
   const hw0 = sp * 0.5 * 0.3 * look.size, step = Math.max(sp * 0.35, H / 1200), R = Math.hypot(W, H) / 2 + sp, cx = W / 2, cy = H / 2, minRun = sp * 1.1;
   const width = (t: number, c: number, env: number) => hw0 * smooth(t, t + 0.14, c) * (0.8 + 0.75 * clamp01((c - t) / (1 - t)) ** 2) * Math.sqrt(Math.max(0, env));
   const paths: Ribbon[] = [];
+  await checkpoint(0.3 / starts.length); // the tone read; the flow lines next
   { // the first layer, along the forms
     const t = starts[0], gr = Math.min(rows, 160), gc = Math.max(8, Math.round((gr * W) / H));
     const resampled = new Float32Array(gc * gr);
@@ -145,8 +146,7 @@ export async function hatching(gpu: Gpu, input: Pick<EffectInput, "source" | "fu
   const { width: W, height: H } = input.full, { values } = input, tone = steadyTone(input.tone), detail = num(values, "detail"), sp = H / Math.max(6, Math.round(detail));
   const cols = Math.max(8, Math.round(W / (sp / 3))), rows = Math.max(8, Math.round(H / (sp / 3))), grid = readGrid(gpu, input.source, cols, rows);
   const look: Look = { detail, levels: num(values, "levels"), angle: num(values, "angle"), size: num(values, "size"), hand: choice(values, "pen") === "hand", contrast: tone.contrast, light: tone.light, marksLight: lightMarks(input.colours, tone.invert), seed: input.seed, W, H };
-  const key = JSON.stringify(look), paths = kept.get(grid)?.get(key) ?? (await layOut(grid, cols, rows, look, input.checkpoint ?? (async () => {})));
-  return keptFor(kept, grid, key, () => paths);
+  return keptLaidOut(kept, grid, JSON.stringify(look), () => layOut(grid, cols, rows, look, input.checkpoint ?? (async () => {})));
 }
 
 const crosshatch: Effect = {

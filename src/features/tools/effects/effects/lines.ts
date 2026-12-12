@@ -3,6 +3,7 @@ import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import { blur, coverage } from "../engine/grid";
 import type { Gpu } from "../engine/gpu/gpu";
 import { drawRibbons, type LineStyle, lines, SHADERS as RIBBON_SHADERS } from "../engine/helpers/lines";
+import { PAPER } from "../engine/helpers/paper";
 import { fieldOf, readGrid } from "../engine/helpers/read";
 import { Strokes } from "../engine/helpers/strokes";
 
@@ -43,10 +44,6 @@ export function chevrons(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | 
     }
   return { points, width: Math.max(0.7, cell * 0.09 * num(values, "weight")) };
 }
-
-const PAPER = `
-uniform vec3 u_paper;
-void main() { o_col = vec4(u_paper, 1.0); }`;
 
 const linesEffect: Effect = {
   shaders: [PAPER, ...RIBBON_SHADERS],

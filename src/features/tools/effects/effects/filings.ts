@@ -4,7 +4,8 @@ import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { bilinear, blur, clamp01, smooth, steadyTone, toned } from "../engine/grid";
 import { bluePoints, TILE } from "../engine/helpers/blue-points";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
-import { type Kept, keptFor } from "../engine/helpers/kept";
+import { type Kept, keptLaidOut } from "../engine/helpers/kept";
+import { PAPER } from "../engine/helpers/paper";
 import { fieldOf, readGrid } from "../engine/helpers/read";
 import { Strokes } from "../engine/helpers/strokes";
 import { mulberry32, valueNoise } from "../engine/random";
@@ -339,13 +340,8 @@ const kept: Kept<Layout> = new WeakMap();
 export async function filingsLayout(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values" | "seed" | "checkpoint">): Promise<Layout> {
   const { width: W, height: H } = input.full, { values } = input, tone = steadyTone(input.tone), cols = Math.max(8, Math.round((ROWS * W) / H)), raw = readGrid(gpu, input.source, cols, ROWS);
   const look: Look = { amount: num(values, "amount"), length: num(values, "length"), bristles: num(values, "bristles"), haze: num(values, "haze"), contrast: tone.contrast, light: tone.light, invert: tone.invert, seed: input.seed, W, H };
-  const key = JSON.stringify(look), plan = kept.get(raw)?.get(key) ?? (await layOut(raw, cols, look, input.checkpoint ?? (async () => {})));
-  return keptFor(kept, raw, key, () => plan);
+  return keptLaidOut(kept, raw, JSON.stringify(look), () => layOut(raw, cols, look, input.checkpoint ?? (async () => {})));
 }
-
-const PAPER = `
-uniform vec3 u_paper;
-void main() { o_col = vec4(u_paper, 1.0); }`;
 
 // Up to four buckets laid over in turn, each its coverage in one colour at its opacity, as his canvas filled them.
 const BUCKETS = `

@@ -681,7 +681,7 @@ export const EFFECTS: readonly EffectEntry[] = [
       { type: "number", key: "amount", label: "Filings", min: 0, max: 1, step: 0.01, value: 0.55 },
       { type: "number", key: "length", label: "Length", min: 0.3, max: 2, step: 0.01, value: 1 },
       { type: "number", key: "bristles", label: "Bristles", min: 0, max: 1, step: 0.01, value: 0.3, tip: "Spiky piles where the picture is darkest." },
-      { type: "number", key: "haze", label: "Depth", min: 0, max: 1, step: 0.01, value: 0.35, tip: "Blurred filings further back in the oil." },
+      { type: "number", key: "haze", label: "Depth", min: 0, max: 1, step: 0.01, value: 0.35, tip: "Blurred filings further back, out of focus behind the sharp ones." },
       { type: "number", key: "seed", label: "Shake", min: 1, max: 99, step: 1, value: 7 },
     ],
     colours: { roles: [{ key: "ink", label: "Iron", value: "#1f1b17" }, { key: "paper", label: "Paper", value: "#e9e4d6" }] },

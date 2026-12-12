@@ -4,6 +4,7 @@ import type { Gpu } from "../engine/gpu/gpu";
 import { bilinear, blur, blur3, smooth, steadyTone } from "../engine/grid";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { offGround } from "../engine/helpers/off-ground";
+import { PAPER } from "../engine/helpers/paper";
 import { readGrid } from "../engine/helpers/read";
 import { Strokes } from "../engine/helpers/strokes";
 import { fieldEAOf, guided } from "../engine/helpers/tone-ea";
@@ -107,9 +108,12 @@ const lengthOf = (p: ArrayLike<number>) => {
 /** Contour's lines in one colour and width: polylines x, y, x, y… in the full render's pixels (also what its SVG draws). */
 export type ContourGroup = { readonly rgb: Rgb; readonly width: number; readonly lines: number[][] };
 
-type Look = { detail: number; levels: number; size: number; contrast: number; light: number; invert: boolean; marksLight: boolean; image: boolean; darkPaper: boolean; ink: Rgb; W: number; H: number };
+type Look = { detail: number; levels: number; size: number; contrast: number; light: number; invert: boolean; marksLight: boolean; image: boolean; darkPaper: boolean; W: number; H: number };
 
-function layOut(grid: Uint8Array, cols: number, rows: number, look: Look): ContourGroup[] {
+/** A group as laid out: its colour, or null for the ink, given when drawn so a change of ink doesn't trace the lines again. */
+type Laid = { readonly rgb: Rgb | null; readonly width: number; readonly lines: number[][] };
+
+function layOut(grid: Uint8Array, cols: number, rows: number, look: Look): Laid[] {
   const { W, H } = look, n = cols * rows, base = fieldEAOf(grid, cols, rows, 0.35);
   let T: Float32Array = new Float32Array(n);
   for (let i = 0; i < n; i++) {
@@ -137,15 +141,15 @@ function layOut(grid: Uint8Array, cols: number, rows: number, look: Look): Conto
     }
   const G = blur(slope, cols, rows, 1), dt = (hi - lo) / (nl + 1) || 0.05, minSp = H * 0.0075, gAt = (X: number, Y: number) => bilinear(G, cols, rows, X / sx + 0.5, Y / sy + 0.5);
   const link = new Int32Array(n * 4).fill(-1), px = new Float32Array(n * 2).fill(Number.NaN), py = new Float32Array(n * 2);
-  const width0 = (look.size * H) / 900, minOpen = H * 0.04, minLoop = H * 0.08, groups = new Map<string, { rgb: Rgb; width: number; lines: number[][] }>();
-  const put = (rgb: Rgb, width: number, line: number[]) => {
-    const key = `${rgb.join(",")}|${width.toFixed(2)}`;
+  const width0 = (look.size * H) / 900, minOpen = H * 0.04, minLoop = H * 0.08, groups = new Map<string, { rgb: Rgb | null; width: number; lines: number[][] }>();
+  const put = (rgb: Rgb | null, width: number, line: number[]) => {
+    const key = `${rgb?.join(",") ?? "ink"}|${width.toFixed(2)}`;
     let group = groups.get(key);
     if (!group) groups.set(key, (group = { rgb, width, lines: [] }));
     group.lines.push(line);
   };
   const emit = (line: number[], width: number) => {
-    if (!look.image) return put(look.ink, width, line);
+    if (!look.image) return put(null, width, line);
     let run = [line[0], line[1]], last: Rgb | null = null, lastKey = ""; // in the picture's colours: the line split into runs of one colour
     for (let q = 0; q < line.length; q += 2) {
       const i = Math.min(cols - 1, Math.max(0, Math.round(line[q] / sx))), j = Math.min(rows - 1, Math.max(0, Math.round(line[q + 1] / sy))), k = (j * cols + i) * 4;
@@ -212,7 +216,7 @@ function layOut(grid: Uint8Array, cols: number, rows: number, look: Look): Conto
   return [...groups.values()];
 }
 
-const kept: Kept<ContourGroup[]> = new WeakMap();
+const kept: Kept<Laid[]> = new WeakMap();
 
 /** The contours for a layer, by colour and width, over the full render's frame. */
 export function contours(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "colours" | "values">): ContourGroup[] {
@@ -220,14 +224,10 @@ export function contours(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | 
   const rows = Math.max(16, Math.round(num(values, "detail"))), cols = Math.max(16, Math.round(W / (H / rows))), grid = readGrid(gpu, input.source, cols, rows);
   const look: Look = {
     detail: rows, levels: num(values, "levels"), size: num(values, "size"), contrast: tone.contrast, light: tone.light, invert: tone.invert,
-    marksLight: lightMarks(colours, tone.invert), image: colours.original, darkPaper: lum(colours.paper) < 0.4, ink: colours.ink, W, H,
+    marksLight: lightMarks(colours, tone.invert), image: colours.original, darkPaper: lum(colours.paper) < 0.4, W, H,
   };
-  return keptFor(kept, grid, JSON.stringify(look), () => layOut(grid, cols, rows, look));
+  return keptFor(kept, grid, JSON.stringify(look), () => layOut(grid, cols, rows, look)).map((g) => ({ ...g, rgb: g.rgb ?? colours.ink }));
 }
-
-const PAPER = `
-uniform vec3 u_paper;
-void main() { o_col = vec4(u_paper, 1.0); }`;
 
 const contour: Effect = {
   shaders: [PAPER],

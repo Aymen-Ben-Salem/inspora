@@ -95,22 +95,30 @@ function clean(C: Float32Array, cols: number, rows: number, t: number, base: num
   return crowd;
 }
 
-type InkLook = Tone & { detail: number; thresh: number; weight: number; wash: number; night: boolean };
+type EdgeLook = Tone & { detail: number; thresh: number };
+type InkLook = { weight: number; wash: number; night: boolean };
+/** The slow part of the ink line, kept apart so a drag of Weight, Tone or the kind draws without it. */
+type Edges = { C: Float32Array; busy: Float32Array; LS: Float32Array; L: Float32Array };
 
-/** Ink, Blueprint, Neon and Night's line (A, 0..1 a cell) and Night's lit parts (null otherwise), on the grid. */
-function inkLines(grid: Uint8Array, cols: number, rows: number, look: InkLook): { A: Float32Array; lit: Float32Array | null } {
+/** The line before Weight and Tone (C, 0..1 a cell), the crowding, the smoothed and the toned light, on the grid; between checkpoints. */
+async function inkEdges(grid: Uint8Array, cols: number, rows: number, look: EdgeLook, step: (progress: number) => Promise<void>): Promise<Edges> {
   const n = cols * rows, base = fieldEAOf(grid, cols, rows), L = toned(base, look.contrast, look.light), sg = 0.6 + (1 - look.detail) * 2.6 * (rows / 700);
   const r1 = Math.max(1, Math.round(sg)), r2 = Math.max(2, Math.round(sg * 1.7)), eps = -0.004 - (1 - look.thresh) * 0.03, phi = 120;
   const LS = guided(L, L, cols, rows, Math.max(2, Math.round(rows * 0.01)), 0.012); // grass blades and leaves averaged, outlines kept
+  await step(0.2);
   const G1 = blur3(LS, cols, rows, r1), G2 = blur3(LS, cols, rows, r2), C = dog(G1, G2, eps, phi);
   const busy = clean(C, cols, rows, 0.2, Math.max(4, Math.round(rows * 0.018)), Math.round(rows * 0.08));
+  await step(0.4);
   // hysteresis: a more sensitive pass on the same field, kept where it runs into a firm line (it fills and joins the outlines)
   const Ch = dog(G1, G2, eps * 0.45, phi * 1.6, busy);
   clean(Ch, cols, rows, 0.3, Math.max(6, Math.round(rows * 0.035)), 0, C);
   for (let k = 0; k < n; k++) if (Ch[k] * 0.9 > C[k]) C[k] = Ch[k] * 0.9;
+  await step(0.55);
   // a second, finer and more sensitive pass for the long quiet lines the smoothing loses (dark hair on a dark backdrop, a
   // jaw in shade): only pieces at least about 5% of the height long, and only where its own marks don't crowd
-  const L0 = guided(L, L, cols, rows, Math.max(2, Math.round(rows * 0.006)), 0.004), Cw = dog(blur3(L0, cols, rows, r1), blur3(L0, cols, rows, r2), eps * 0.45, phi * 1.6), Mw = new Float32Array(n);
+  const L0 = guided(L, L, cols, rows, Math.max(2, Math.round(rows * 0.006)), 0.004);
+  await step(0.75);
+  const Cw = dog(blur3(L0, cols, rows, r1), blur3(L0, cols, rows, r2), eps * 0.45, phi * 1.6), Mw = new Float32Array(n);
   for (let k = 0; k < n; k++) Mw[k] = Cw[k] > 0.3 ? 1 : 0;
   clean(Cw, cols, rows, 0.3, Math.max(8, Math.round(rows * 0.05)), 0);
   for (let k = 0; k < n; k++) if (Cw[k] > 0.3) Mw[k] = 0; // what crowds is the short marks it dropped, not the long lines it kept
@@ -122,6 +130,12 @@ function inkLines(grid: Uint8Array, cols: number, rows: number, look: InkLook): 
   // where marks still crowd (foliage, a gravel road) they thin to a lighter hand: a mat of ink reads as dirt, not drawing
   const Dn = blur(C, cols, rows, Math.max(2, Math.round(rows * 0.012)));
   for (let k = 0; k < n; k++) C[k] *= 1 - 0.6 * smooth(0.25, 0.5, Dn[k]);
+  return { C, busy, LS, L };
+}
+
+/** Ink, Blueprint, Neon and Night's line (A, 0..1 a cell) and Night's lit parts (null otherwise), on the grid: the edges with Weight and Tone. */
+function inkLines({ C, busy, LS, L }: Edges, cols: number, rows: number, look: InkLook): { A: Float32Array; lit: Float32Array | null } {
+  const n = cols * rows;
   let A = C;
   const wr = Math.round(look.weight * 2 * (rows / 700));
   if (wr > 0) {
@@ -174,11 +188,13 @@ function shrink(src: Uint8ClampedArray, cols: number, rows: number, w: number, h
   return out;
 }
 
-type OutlineLook = Tone & { detail: number; thresh: number; weight: number; wash: number; ink: Rgb; paper: Rgb };
+type SlopeLook = Tone & { detail: number; thresh: number; weight: number };
+type OutlineLook = { wash: number; ink: Rgb; paper: Rgb };
 /** Outline's drawing (RGBA bytes on its grid) and, on a dark paper, its bloom (RGBA floats 0..1 on a grid hw × hh) to add over it. */
 type Outlined = { lay: Uint8ClampedArray; haze: Float32Array | null; hw: number; hh: number };
 
-function outlined(grid: Uint8Array, cols: number, rows: number, look: OutlineLook): Outlined {
+/** Outline's line strength a cell, from the light's slope: the slow part, kept apart so the colours and Tone draw without it. */
+function slopeOf(grid: Uint8Array, cols: number, rows: number, look: SlopeLook): Float32Array {
   const n = cols * rows, L = toned(fieldOf(grid, cols, rows), look.contrast, look.light);
   // 1. Sobel on the light, smoothed first: Weight sets the line's width (0.002–0.0055 of the height, as a Gaussian), low Detail smooths small texture away
   const fw = rows * (0.001 + 0.0045 * look.weight), sd = rows * (1 - look.detail) * 0.002, sig = Math.max(0.7, Math.sqrt((fw / 2.355) ** 2 + sd * sd));
@@ -193,6 +209,11 @@ function outlined(grid: Uint8Array, cols: number, rows: number, look: OutlineLoo
       V[m + i] = smooth(t0, t1, c) * (0.3 + Math.min(1.3, c * 2)) + Math.min(c, t0) * 0.8 * smooth(0.35, 0.75, G[m + i]);
     }
   }
+  return V;
+}
+
+function outlined(grid: Uint8Array, V: Float32Array, cols: number, rows: number, look: OutlineLook): Outlined {
+  const n = cols * rows;
   // 2. The light: each channel of the tint exposed by the line (weak lines keep the hue, strong ones burn white)
   const ink = look.ink.map((v) => Math.max(0.04, v / 255)), pap = look.paper, dark = lum(pap) < 0.5, keep = look.wash > 0 ? look.wash ** 1.5 : 0, K = 3.4;
   const lay = new Uint8ClampedArray(n * 4), core = dark ? new Uint8ClampedArray(n * 4) : null;
@@ -226,7 +247,9 @@ function outlined(grid: Uint8Array, cols: number, rows: number, look: OutlineLoo
   return { lay, haze, hw, hh };
 }
 
+const edgesKept: Kept<Edges> = new WeakMap();
 const inkKept: Kept<{ A: Float32Array; lit: Float32Array | null }> = new WeakMap();
+const slopeKept: Kept<Float32Array> = new WeakMap();
 const outlineKept: Kept<Outlined> = new WeakMap();
 
 const gridOf = (full: { width: number; height: number }, cap: number) => {
@@ -290,32 +313,40 @@ void main() {
 }`;
 
 type Values = EffectInput["values"];
-const shared = (values: Values, tone: EffectInput["tone"]) => ({ contrast: tone.contrast, light: tone.light, detail: num(values, "detail"), thresh: num(values, "thresh"), weight: num(values, "weight"), wash: num(values, "wash") });
+const edgeLook = (values: Values, tone: EffectInput["tone"]): EdgeLook => ({ contrast: tone.contrast, light: tone.light, detail: num(values, "detail"), thresh: num(values, "thresh") });
 
-/** Line art's line for a layer in Ink, Blueprint, Neon or Night: the line and Night's lit parts on the grid. Kept. */
-export function inkedLines(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values">) {
-  const { cols, rows } = gridOf(input.full, 1000), grid = readGrid(gpu, input.source, cols, rows), look: InkLook = { ...shared(input.values, input.tone), night: choice(input.values, "mode") === "night" };
-  return { cols, rows, ...keptFor(inkKept, grid, JSON.stringify(look), () => inkLines(grid, cols, rows, look)) };
+/**
+ * Line art's line for a layer in Ink, Blueprint, Neon or Night: the line and Night's lit parts on the grid. The edges are
+ * worked out between checkpoints (most of a second at the full size: a full render shows its progress and can be
+ * cancelled) and kept apart from Weight and Tone, which take a few blurs.
+ */
+export async function inkedLines(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values" | "checkpoint">) {
+  const { cols, rows } = gridOf(input.full, 1000), grid = readGrid(gpu, input.source, cols, rows), edge = edgeLook(input.values, input.tone), edgeKey = JSON.stringify(edge);
+  const had = edgesKept.get(grid)?.get(edgeKey), edges = had ?? (await inkEdges(grid, cols, rows, edge, input.checkpoint ?? (async () => {})));
+  keptFor(edgesKept, grid, edgeKey, () => edges);
+  const look: InkLook = { weight: num(input.values, "weight"), wash: num(input.values, "wash"), night: choice(input.values, "mode") === "night" };
+  return { cols, rows, ...keptFor(inkKept, grid, edgeKey + JSON.stringify(look), () => inkLines(edges, cols, rows, look)) };
 }
 
-/** Line art's Outline for a layer: its drawing and bloom on their grids. Kept. */
+/** Line art's Outline for a layer: its drawing and bloom on their grids, the slope kept apart from the colours and Tone. Kept. */
 export function outlineOf(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values" | "colours">) {
-  const { cols, rows } = gridOf(input.full, 1100), grid = readGrid(gpu, input.source, cols, rows), look: OutlineLook = { ...shared(input.values, input.tone), ink: input.colours.ink, paper: input.colours.paper };
-  return { cols, rows, ...keptFor(outlineKept, grid, JSON.stringify(look), () => outlined(grid, cols, rows, look)) };
+  const { cols, rows } = gridOf(input.full, 1100), grid = readGrid(gpu, input.source, cols, rows), slope: SlopeLook = { ...edgeLook(input.values, input.tone), weight: num(input.values, "weight") }, slopeKey = JSON.stringify(slope);
+  const V = keptFor(slopeKept, grid, slopeKey, () => slopeOf(grid, cols, rows, slope));
+  const look: OutlineLook = { wash: num(input.values, "wash"), ink: input.colours.ink, paper: input.colours.paper };
+  return { cols, rows, ...keptFor(outlineKept, grid, slopeKey + JSON.stringify(look), () => outlined(grid, V, cols, rows, look)) };
 }
 
 const lineart: Effect = {
   shaders: [INKED, OUTLINED, SCREEN],
-  render(gpu, input) {
+  async render(gpu, input) {
     const { size, full, colours, values } = input, mode = choice(values, "mode"), fullSize = [full.width, full.height];
-    const out = gpu.target(size.width, size.height);
     if (mode === "outline") {
-      const o = outlineOf(gpu, input), lay = gpu.uploadKept(o.cols, o.rows, "rgba8", o.lay), haze = o.haze ? gpu.uploadKept(o.hw, o.hh, "rgba32f", o.haze) : null;
+      const o = outlineOf(gpu, input), out = gpu.target(size.width, size.height), lay = gpu.uploadKept(o.cols, o.rows, "rgba8", o.lay), haze = o.haze ? gpu.uploadKept(o.hw, o.hh, "rgba32f", o.haze) : null;
       gpu.draw(OUTLINED, out, { u_full: fullSize, u_lay: lay, u_haze: haze ?? lay, u_glow: Boolean(haze) });
       gpu.release(lay, haze);
       return out;
     }
-    const { cols, rows, A, lit } = inkedLines(gpu, input), line = gpu.uploadKept(cols, rows, "r32f", A), litTex = lit ? gpu.uploadKept(cols, rows, "r32f", lit) : null;
+    const { cols, rows, A, lit } = await inkedLines(gpu, input), out = gpu.target(size.width, size.height), line = gpu.uploadKept(cols, rows, "r32f", A), litTex = lit ? gpu.uploadKept(cols, rows, "r32f", lit) : null;
     gpu.draw(INKED, out, {
       u_full: fullSize, u_line: line, u_lit: litTex ?? line, u_night: Boolean(litTex), u_grid: mode === "blueprint" ? Math.round(full.height / 24) : 0,
       u_ink: colours.ink.map((v) => v / 255), u_paper: colours.paper.map((v) => v / 255),

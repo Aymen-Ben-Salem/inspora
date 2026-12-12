@@ -130,6 +130,14 @@ describe("the Drawn effects", () => {
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);
   });
 
+  // The layouts that take long on the CPU report their progress through input.checkpoint, which lets a newer request
+  // or a Cancel in between steps (Image Effects spec, Performance: slower ones show progress and can be cancelled).
+  it.each(["crosshatch", "filings", "lineart", "sketch", "stipple", "stringart"])("%s reports its progress as it lays out", async (id) => {
+    const seen = await harness.page.evaluate((c) => window.H.checkpoints(c), { id, width: W * 2, height: H * 2 });
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    expect(seen.every((p, i) => p >= 0 && p < 1 && (i === 0 || p >= seen[i - 1]))).toBe(true);
+  }, 20_000);
+
   // A device that can't draw into floats, or only into 16-bit ones, takes its own path (Inspora Tools spec,
   // Robustness), and each effect draws much the same there.
   describe.each([

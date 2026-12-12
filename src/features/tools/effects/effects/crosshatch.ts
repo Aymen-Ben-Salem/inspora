@@ -56,7 +56,7 @@ function groundLayer(grid: Uint8Array, cov: Float32Array, cols: number, rows: nu
 
 type Look = { detail: number; levels: number; angle: number; size: number; hand: boolean; contrast: number; light: number; marksLight: boolean; seed: number; W: number; H: number };
 
-function layOut(grid: Uint8Array, cols: number, rows: number, look: Look): Ribbon[] {
+async function layOut(grid: Uint8Array, cols: number, rows: number, look: Look, checkpoint: (progress: number) => Promise<void>): Promise<Ribbon[]> {
   const { W, H } = look, sp = H / Math.max(6, Math.round(look.detail)), T0 = fieldEAOf(grid, cols, rows), C0 = new Float32Array(T0.length);
   for (let i = 0; i < T0.length; i++) {
     const t = clamp01((T0[i] - 0.5) * look.contrast + 0.5 + look.light), c = look.marksLight ? t : 1 - t;
@@ -104,8 +104,9 @@ function layOut(grid: Uint8Array, cols: number, rows: number, look: Look): Ribbo
       flush();
     }
   }
-  starts.forEach((t, li) => { // the darker layers, straight across it
-    if (!li) return;
+  for (let li = 1; li < starts.length; li++) { // the darker layers, straight across it
+    await checkpoint(li / starts.length);
+    const t = starts[li];
     const a = ((look.angle + TURN[li]) * Math.PI) / 180, ca = Math.cos(a), sa = Math.sin(a);
     for (let v = -R + (hand ? r() : (li * 0.382) % 1) * sp; v <= R; v += sp)
       for (let u = -R - (hand ? r() * 6 * sp : 0); u < R; ) {
@@ -133,24 +134,25 @@ function layOut(grid: Uint8Array, cols: number, rows: number, look: Look): Ribbo
         flush();
         u = u1 + (hand ? sp * (0.15 + r() * 0.7) : 0);
       }
-  });
+  }
   return paths;
 }
 
 const kept: Kept<Ribbon[]> = new WeakMap();
 
-/** The hatching for a layer as ribbons over the full render's frame (also what its SVG draws). */
-export function hatching(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "colours" | "values" | "seed">): Ribbon[] {
+/** The hatching for a layer as ribbons over the full render's frame (also what its SVG draws), laid out between checkpoints. */
+export async function hatching(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "colours" | "values" | "seed" | "checkpoint">): Promise<Ribbon[]> {
   const { width: W, height: H } = input.full, { values, tone } = input, detail = num(values, "detail"), sp = H / Math.max(6, Math.round(detail));
   const cols = Math.max(8, Math.round(W / (sp / 3))), rows = Math.max(8, Math.round(H / (sp / 3))), grid = readGrid(gpu, input.source, cols, rows);
   const look: Look = { detail, levels: num(values, "levels"), angle: num(values, "angle"), size: num(values, "size"), hand: choice(values, "pen") === "hand", contrast: tone.contrast, light: tone.light, marksLight: lightMarks(input.colours, tone.invert), seed: input.seed, W, H };
-  return keptFor(kept, grid, JSON.stringify(look), () => layOut(grid, cols, rows, look));
+  const key = JSON.stringify(look), paths = kept.get(grid)?.get(key) ?? (await layOut(grid, cols, rows, look, input.checkpoint ?? (async () => {})));
+  return keptFor(kept, grid, key, () => paths);
 }
 
 const crosshatch: Effect = {
   shaders: RIBBON_SHADERS,
-  render(gpu, input) {
-    return drawRibbons(gpu, input.colours.paper, hatching(gpu, input), input.colours.ink, input.size, input.full);
+  async render(gpu, input) {
+    return drawRibbons(gpu, input.colours.paper, await hatching(gpu, input), input.colours.ink, input.size, input.full);
   },
 };
 

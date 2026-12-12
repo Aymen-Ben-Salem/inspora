@@ -110,6 +110,20 @@ const H = {
   },
 
   /**
+   * The progress an effect reports through input.checkpoint while it draws (its slow layout's steps), drawn once on the
+   * card at fixed settings; empty for an effect that reports none.
+   */
+  async checkpoints(c: EffectCase): Promise<number[]> {
+    const { gpu, card } = await gpuWithCard();
+    const entry = effectById(c.id)!, effect = (await loadEffect(c.id))!, look = settleLayer(entry, { values: c.values ?? {}, tone: { ...entry.tone, ...c.tone } });
+    const full = { width: c.width, height: c.height }, rect = frameRect({ w: card.width, h: card.height }, full.width, full.height, CENTRED), seen: number[] = [];
+    const source = { surface: card, rect, key: `checkpoints ${c.id} ${JSON.stringify(c.values ?? {})}|${rect.x},${rect.y},${rect.w},${rect.h}` }; // its own key: no layout kept from another case
+    const out = await effect.render(gpu, { source, size: full, full, values: look.values, colours: look.colours, tone: look.tone, grain: look.post.grain, seed: look.seed, checkpoint: async (p) => void seen.push(p) });
+    gpu.release(out);
+    return seen;
+  },
+
+  /**
    * The surfaces an effect leaves behind: drawn once to fill its caches (grids it keeps for the next render), then
    * again, counting what the second render didn't give back. Its output is given back as the engine would.
    */

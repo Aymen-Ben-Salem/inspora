@@ -19,12 +19,13 @@ const LAYERS = [[0, 0, 0.12], [1, 0.62, 0.42], [2, -0.62, 0.68]] as const;
 type Look = { charcoal: boolean; pressure: number; length: number; seed: number; ink: Rgb; W: number; H: number };
 
 /** The shading strokes, laid out over the full render: each x0, y0, x1, y1, width, opacity. */
-function shading(edges: Edges, look: Look): Float32Array {
+async function shading(edges: Edges, look: Look, step: (progress: number) => Promise<void>): Promise<Float32Array> {
   const { W, H } = look, { L, cols, rows } = edges, Ls = blur3(L, cols, rows, Math.max(1, Math.round(rows / 150))), r = mulberry32(look.seed * 127 + 9), ch = look.charcoal;
   const u = H / 1000, len = H * (0.012 + 0.045 * look.length), sp = H / (ch ? 170 : 240), n = Math.round((W * H) / (sp * sp)), e = Math.max(1, H / rows);
   const at = (fx: number, fy: number) => bilinear(Ls, cols, rows, (fx / W) * cols, (fy / H) * rows);
   const out: number[] = [];
   for (const [layer, turn, from] of LAYERS) {
+    await step(layer / LAYERS.length);
     const width = (ch ? 2.6 : 1.1) * u * (layer ? 0.9 : 1), opacity = (ch ? 0.32 : 0.42) * (0.6 + 0.6 * look.pressure);
     for (let i = 0; i < n; i++) {
       const px = r() * W, py = r() * H, need = (1 - at(px, py) - from) / (1 - from);
@@ -39,13 +40,13 @@ function shading(edges: Edges, look: Look): Float32Array {
 
 const laid = new WeakMap<Edges, { key: string; strokes: Float32Array }>();
 
-/** Sketch's shading and edges for a layer, laid out over the full render; the strokes are kept while the edges and settings stay. */
-export function sketch(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "colours" | "values" | "seed">): { edges: Edges; strokes: Float32Array } {
+/** Sketch's shading and edges for a layer, laid out over the full render; the strokes, laid out between checkpoints, are kept while the edges and settings stay. */
+export async function sketch(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "colours" | "values" | "seed" | "checkpoint">): Promise<{ edges: Edges; strokes: Float32Array }> {
   const { values, full } = input, edges = xdog(gpu, input, 0.45, 0.45);
   const look: Look = { charcoal: choice(values, "medium") === "charcoal", pressure: num(values, "pressure"), length: num(values, "length"), seed: input.seed, ink: input.colours.ink, W: full.width, H: full.height };
   const key = JSON.stringify(look), had = laid.get(edges);
   if (had?.key === key) return { edges, strokes: had.strokes };
-  const strokes = shading(edges, look);
+  const strokes = await shading(edges, look, input.checkpoint ?? (async () => {}));
   laid.set(edges, { key, strokes });
   return { edges, strokes };
 }
@@ -71,8 +72,8 @@ void main() {
 
 const sketchEffect: Effect = {
   shaders: [PAPER, OUTLINE],
-  render(gpu, input) {
-    const { size, full, colours, values } = input, { edges, strokes } = sketch(gpu, input), pen = new Strokes(size, full);
+  async render(gpu, input) {
+    const { size, full, colours, values } = input, { edges, strokes } = await sketch(gpu, input), pen = new Strokes(size, full);
     for (let s = 0; s < strokes.length; s += 6) pen.segment(strokes[s], strokes[s + 1], strokes[s + 2], strokes[s + 3], strokes[s + 4], strokes[s + 5], colours.ink);
     const shaded = gpu.target(size.width, size.height), ink = colours.ink.map((v) => v / 255), outline = num(values, "outline");
     gpu.draw(PAPER, shaded, { u_paper: colours.paper.map((v) => v / 255) });

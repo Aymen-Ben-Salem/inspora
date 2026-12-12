@@ -68,20 +68,22 @@ void main() { o_col = vec4(v_rgb, 1.0); }`;
 
 // Marks laid over a surface: a quad round the pixels each one touches, a pixel taking the share of it the mark covers.
 // Kind 0, specks: squares, one under a pixel putting a faint pixel down; 1, rectangles; 2, strokes with round caps;
-// 3, sprites: a cell of an atlas drawn into a rectangle, read between its texels.
+// 3, sprites: a cell of an atlas drawn into a rectangle, read between its texels. One draw may mix them, a kind a mark.
 const MARK_VERTEX = `#version 300 es
 in vec2 a_corner;
 in vec4 a_shape; // specks, rectangles and sprites: centre x, y, width, height; strokes: the two ends
 in vec2 a_line;  // the stroke's width or the sprite's cell, the mark's opacity
 in vec3 a_rgb;
+in float a_kind;
 uniform vec2 u_size;
-uniform int u_kind;
 out vec4 v_shape;
 out vec2 v_line;
 out vec3 v_rgb;
+flat out int v_kind;
 void main() {
+  int kind = int(a_kind + 0.5);
   vec2 lo, hi;
-  if (u_kind == 2) {
+  if (kind == 2) {
     float r = a_line.x * 0.5 + 1.0;
     lo = floor(min(a_shape.xy, a_shape.zw) - r);
     hi = ceil(max(a_shape.xy, a_shape.zw) + r);
@@ -92,6 +94,7 @@ void main() {
   v_shape = a_shape;
   v_line = a_line;
   v_rgb = a_rgb;
+  v_kind = kind;
   gl_Position = vec4(mix(lo, hi, a_corner) / u_size * 2.0 - 1.0, 0.0, 1.0);
 }`;
 const MARK_FRAGMENT = `#version 300 es
@@ -100,7 +103,7 @@ precision highp int;
 in vec4 v_shape;
 in vec2 v_line;
 in vec3 v_rgb;
-uniform int u_kind;
+flat in int v_kind;
 uniform sampler2D u_atlas;
 uniform vec2 u_cell;  // an atlas cell's size, texels
 uniform int u_per;    // cells to a row of the atlas
@@ -108,7 +111,7 @@ out vec4 o_col;
 void main() {
   vec2 px = floor(gl_FragCoord.xy);
   float cover;
-  if (u_kind == 3) {
+  if (v_kind == 3) {
     vec2 uv = (px + 0.5 - (v_shape.xy - v_shape.zw * 0.5)) / v_shape.zw;
     int i = int(v_line.x + 0.5);
     vec4 t = texture(u_atlas, (vec2(i % u_per, i / u_per) * u_cell + uv * u_cell) / vec2(textureSize(u_atlas, 0)));
@@ -116,17 +119,21 @@ void main() {
     o_col = vec4(t.rgb * v_rgb / 255.0, v_line.y * t.a * inside);
     return;
   }
-  if (u_kind == 2) {
+  if (v_kind == 2) {
     vec2 a = v_shape.xy, ab = v_shape.zw - a, p = px + 0.5 - a;
     float d = length(p - ab * clamp(dot(p, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0)), w = v_line.x;
     cover = clamp(max(w * 0.5, 0.5) + 0.5 - d, 0.0, 1.0) * min(1.0, w); // a stroke under a pixel wide is a fainter one a pixel wide
   } else {
-    vec2 h = v_shape.zw * 0.5, thin = u_kind == 0 ? max(1.0 - v_shape.zw, 0.0) : vec2(0.0); // a speck under a pixel is a faint pixel
+    vec2 h = v_shape.zw * 0.5, thin = v_kind == 0 ? max(1.0 - v_shape.zw, 0.0) : vec2(0.0); // a speck under a pixel is a faint pixel
     vec2 c = clamp(min(px + 1.0, v_shape.xy + h) - max(px, v_shape.xy - h) + thin, 0.0, 1.0);
-    cover = c.x * c.y * (u_kind == 0 ? min(1.0, v_shape.z * v_shape.w) : 1.0);
+    cover = c.x * c.y * (v_kind == 0 ? min(1.0, v_shape.z * v_shape.w) : 1.0);
   }
   o_col = vec4(v_rgb / 255.0, v_line.y * cover);
 }`;
+
+/** The kinds of mark gpu.marks lays, and the number each goes by when one draw mixes them. */
+export const MARK_KINDS = { specks: 0, rects: 1, strokes: 2, sprites: 3 } as const;
+export type MarkKind = keyof typeof MARK_KINDS;
 
 const isSurface = (v: UniformValue): v is Surface => typeof v === "object" && v !== null && "tex" in v;
 
@@ -715,7 +722,7 @@ export class Gpu {
 
   // ------------------------------------------------------------ marks
 
-  private markParts: { prog: WebGLProgram; size: WebGLUniformLocation; kind: WebGLUniformLocation; atlas: WebGLUniformLocation | null; cell: WebGLUniformLocation | null; per: WebGLUniformLocation | null; vao: WebGLVertexArrayObject; buffer: WebGLBuffer } | null = null;
+  private markParts: { prog: WebGLProgram; size: WebGLUniformLocation; atlas: WebGLUniformLocation | null; cell: WebGLUniformLocation | null; per: WebGLUniformLocation | null; vao: WebGLVertexArrayObject; buffer: WebGLBuffer; kinds: WebGLBuffer } | null = null;
 
   private markProgram() {
     if (this.markParts) return this.markParts;
@@ -726,10 +733,10 @@ export class Gpu {
       gl.compileShader(shader);
       gl.attachShader(prog, shader);
     }
-    ["a_corner", "a_shape", "a_line", "a_rgb"].forEach((name, at) => gl.bindAttribLocation(prog, at, name));
+    ["a_corner", "a_shape", "a_line", "a_rgb", "a_kind"].forEach((name, at) => gl.bindAttribLocation(prog, at, name));
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new GpuError(`The mark program failed to build: ${gl.getProgramInfoLog(prog)}`);
-    const vao = gl.createVertexArray()!, corners = gl.createBuffer()!, buffer = gl.createBuffer()!;
+    const vao = gl.createVertexArray()!, corners = gl.createBuffer()!, buffer = gl.createBuffer()!, kinds = gl.createBuffer()!;
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, corners);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]), gl.STATIC_DRAW);
@@ -741,9 +748,12 @@ export class Gpu {
       gl.vertexAttribPointer(at, size, gl.FLOAT, false, 36, offset);
       gl.vertexAttribDivisor(at, 1);
     }
+    gl.bindBuffer(gl.ARRAY_BUFFER, kinds); // a kind a mark, when a draw mixes them: switched on only then
+    gl.vertexAttribPointer(4, 1, gl.UNSIGNED_BYTE, false, 1, 0);
+    gl.vertexAttribDivisor(4, 1);
     gl.bindVertexArray(this.vao);
     const at = (name: string) => gl.getUniformLocation(prog, name);
-    return (this.markParts = { prog, size: at("u_size")!, kind: at("u_kind")!, atlas: at("u_atlas"), cell: at("u_cell"), per: at("u_per"), vao, buffer });
+    return (this.markParts = { prog, size: at("u_size")!, atlas: at("u_atlas"), cell: at("u_cell"), per: at("u_per"), vao, buffer, kinds });
   }
 
   /**
@@ -753,21 +763,23 @@ export class Gpu {
    * colour as r, g, b bytes. The shape of a speck or a rectangle is its centre x, y, its width and height; a speck
    * under a pixel puts a faint pixel down, its opacity times its area (his Dust). A stroke's is its two ends, and its
    * caps are round. A sprite's is the rectangle it is drawn into; its stroke width is the number of its cell in
-   * `atlas` (cells `cell` texels in size, `per` to a row), and its colour multiplies the cell's. The target's alpha
-   * channel is left as it was.
+   * `atlas` (cells `cell` texels in size, `per` to a row), and its colour multiplies the cell's. `kind` may instead
+   * give each mark its own, a MARK_KINDS number a mark, so a sprite and the strokes laid on it go down before the next
+   * sprite. The target's alpha channel is left as it was.
    */
-  marks(target: Surface, kind: "specks" | "rects" | "strokes" | "sprites", marks: Float32Array, blend: "over" | "add" = "over", atlas?: { surface: Surface; cell: readonly [number, number]; per: number }) {
-    const gl = this.gl, p = this.markProgram(), count = Math.floor(marks.length / 9);
+  marks(target: Surface, kind: MarkKind | Uint8Array, marks: Float32Array, blend: "over" | "add" = "over", atlas?: { surface: Surface; cell: readonly [number, number]; per: number }) {
+    const gl = this.gl, p = this.markProgram(), count = Math.floor(marks.length / 9), mixed = typeof kind !== "string";
     if (!count) return;
+    if (mixed && kind.length < count) throw new GpuError("Mixed marks need a kind for every mark.");
     if (this.bind(target) !== gl.FRAMEBUFFER_COMPLETE) throw new GpuError(`The GPU can't draw into a ${target.format} target.`);
     this.written(target);
     try {
       gl.viewport(0, 0, target.width, target.height);
       gl.useProgram(p.prog);
       gl.uniform2f(p.size, target.width, target.height);
-      gl.uniform1i(p.kind, kind === "specks" ? 0 : kind === "rects" ? 1 : kind === "strokes" ? 2 : 3);
-      if (kind === "sprites") {
-        if (!atlas) throw new GpuError("Sprites need an atlas.");
+      const sprites = mixed ? kind.subarray(0, count).includes(MARK_KINDS.sprites) : kind === "sprites";
+      if (sprites && !atlas) throw new GpuError("Sprites need an atlas.");
+      if (sprites && atlas) {
         if (atlas.surface === target) throw new GpuError("Sprites read their atlas from the target they draw into.");
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, atlas.surface.tex);
@@ -780,6 +792,14 @@ export class Gpu {
         gl.bindTexture(gl.TEXTURE_2D, null);
       }
       gl.bindVertexArray(p.vao);
+      if (mixed) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, p.kinds);
+        gl.bufferData(gl.ARRAY_BUFFER, kind.subarray(0, count), gl.STREAM_DRAW);
+        gl.enableVertexAttribArray(4);
+      } else {
+        gl.disableVertexAttribArray(4);
+        gl.vertexAttrib1f(4, MARK_KINDS[kind]);
+      }
       gl.bindBuffer(gl.ARRAY_BUFFER, p.buffer);
       gl.bufferData(gl.ARRAY_BUFFER, marks.subarray(0, count * 9), gl.STREAM_DRAW);
       gl.enable(gl.BLEND);
@@ -849,12 +869,13 @@ export class Gpu {
       for (const list of this.spare.values()) for (const s of list) this.destroy(s);
       for (const fill of this.fills) this.destroyFill(fill);
       for (const p of this.programs.values()) this.gl.deleteProgram(p.prog);
-      for (const p of [this.polygons, this.painter]) {
+      for (const p of [this.polygons, this.painter, this.markParts]) {
         if (!p) continue;
         this.gl.deleteProgram(p.prog);
         this.gl.deleteBuffer(p.buffer);
         this.gl.deleteVertexArray(p.vao);
       }
+      if (this.markParts) this.gl.deleteBuffer(this.markParts.kinds);
       this.destroy(this.noise);
     }
     this.spare.clear();
@@ -863,6 +884,7 @@ export class Gpu {
     this.compiling.clear();
     this.polygons = null;
     this.painter = null;
+    this.markParts = null;
     this.spareBytes = 0;
   }
 }

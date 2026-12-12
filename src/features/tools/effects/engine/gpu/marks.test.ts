@@ -8,10 +8,10 @@ const W = 12, H = 8, GROUND = [240, 240, 240, 255];
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 /** Specks or rectangles laid down on the CPU, rounding to bytes after each, as a canvas's ImageData does. */
-function reference(kind: "specks" | "rects", marks: readonly number[]): Uint8ClampedArray {
+function reference(kind: "specks" | "rects" | ("specks" | "rects")[], marks: readonly number[]): Uint8ClampedArray {
   const d = new Uint8ClampedArray(W * H * 4).map((_, i) => GROUND[i % 4]);
   for (let p = 0; p < marks.length; p += 9) {
-    const [cx, cy, w, h, , opacity, r, g, b] = marks.slice(p, p + 9), specks = kind === "specks";
+    const [cx, cy, w, h, , opacity, r, g, b] = marks.slice(p, p + 9), specks = (typeof kind === "string" ? kind : kind[p / 9]) === "specks";
     const a0 = opacity * (specks ? Math.min(1, w * h) : 1), tx = specks && w < 1 ? 1 - w : 0, ty = specks && h < 1 ? 1 - h : 0;
     const x0 = Math.max(0, Math.floor(cx - w / 2)), x1 = Math.min(W - 1, Math.ceil(cx + w / 2) - 1), y0 = Math.max(0, Math.floor(cy - h / 2)), y1 = Math.min(H - 1, Math.ceil(cy + h / 2) - 1);
     for (let y = y0; y <= y1; y++)
@@ -32,7 +32,7 @@ beforeAll(async () => {
 afterAll(() => harness?.close());
 
 type Atlas = { width: number; height: number; pixels: number[]; cell: [number, number]; per: number };
-const drawn = async (kind: "specks" | "rects" | "strokes" | "sprites", marks: number[], blend: "over" | "add" = "over", ground = GROUND, atlas?: Atlas) =>
+const drawn = async (kind: "specks" | "rects" | "strokes" | "sprites" | number[], marks: number[], blend: "over" | "add" = "over", ground = GROUND, atlas?: Atlas) =>
   bytesOf(await harness.page.evaluate(([w, h, g, k, m, b, a]) => window.H.marks(w, h, g, k, m, b, a), [W, H, ground, kind, marks, blend, atlas] as const));
 const worst = (a: ArrayLike<number>, b: ArrayLike<number>) => Array.from(a).reduce((m, v, i) => Math.max(m, Math.abs(v - b[i])), 0);
 
@@ -73,6 +73,23 @@ describe("marks laid over a surface", () => {
     for (const [x, y] of [[2, 2], [3, 2], [2, 3], [3, 3]]) expect(at(x, y)).toEqual([128, 64, 0]);
     expect(at(4, 3)).toEqual([0, 0, 0]);
     expect(at(8, 3)).toEqual([0, 0, 0]); // the clear cell adds nothing
+  });
+
+  it("mixes kinds in one draw, a kind a mark, each laid in its turn", async () => {
+    const marks = [5.3, 4.6, 3.2, 2.24, 0, 0.6, 20, 60, 220, 2.4, 2.7, 0.4, 0.4, 0, 0.9, 0, 0, 0, 6, 4, 4, 4, 0, 0.8, 255, 0, 0, 7, 4.5, 3, 3, 0, 0.7, 0, 0, 255];
+    const kinds = ["rects", "specks", "specks", "rects"] as const;
+    expect(worst(await drawn(kinds.map((k) => (k === "specks" ? 0 : 1)), marks), reference([...kinds], marks))).toBeLessThanOrEqual(1);
+  });
+
+  it("lays a mixed draw's sprites and strokes in order, the later over the earlier", async () => {
+    const atlas: Atlas = { width: 2, height: 2, pixels: [...Array(4)].flatMap(() => [255, 255, 255, 255]), cell: [2, 2], per: 1 };
+    // a red sprite, a blue stroke across it, then a green sprite over the stroke's right end
+    const px = await drawn([3, 2, 3], [4, 4, 4, 4, 0, 1, 255, 0, 0, 2, 4, 8, 4, 2, 1, 0, 0, 255, 8, 4, 2, 2, 0, 1, 0, 255, 0], "over", GROUND, atlas);
+    const at = (x: number, y: number) => Array.from(px.slice((y * W + x) * 4, (y * W + x) * 4 + 3));
+    expect(at(3, 2)).toEqual([255, 0, 0]);
+    expect(at(4, 3)).toEqual([0, 0, 255]);
+    expect(at(8, 3)).toEqual([0, 255, 0]);
+    expect(at(10, 3)).toEqual([240, 240, 240]);
   });
 
   it("leaves the alpha channel as it was", async () => {

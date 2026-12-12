@@ -143,6 +143,9 @@ void main() {
 /** The most pixels paint() fills at once: a larger picture is filled in bands of rows. */
 const PAINT_BAND = 1 << 22;
 
+/** The most a fill buffer may take, in bytes, before it takes fewer samples. */
+const FILL_BUDGET = 320 * 2 ** 20;
+
 /** The kinds of mark gpu.marks lays, and the number each goes by when one draw mixes them. */
 export const MARK_KINDS = { specks: 0, rects: 1, strokes: 2, sprites: 3 } as const;
 export type MarkKind = keyof typeof MARK_KINDS;
@@ -586,7 +589,7 @@ export class Gpu {
         let fans = 0;
         for (const poly of group) fans += Math.max(0, poly.length / 2 - 2); // a band's quads make as many triangles as its polygon's fan
         const data = new Float32Array(fans * 6 + 12);
-        let at = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        let at = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, area = 0;
         for (const poly of group) {
           for (let i = 0; i < poly.length; i += 2) {
             x0 = Math.min(x0, poly[i]); x1 = Math.max(x1, poly[i]);
@@ -609,7 +612,11 @@ export class Gpu {
             }
         }
         if (!fans) continue;
-        data.set([x0, y0, x1, y0, x0, y1, x0, y1, x1, y0, x1, y1], at); // the batch's box, for the cover
+        for (let t = 0; t < at; t += 6) area += Math.abs((data[t + 2] - data[t]) * (data[t + 5] - data[t + 1]) - (data[t + 4] - data[t]) * (data[t + 3] - data[t + 1])) / 2;
+        // the cover runs over the triangles themselves when they take less room than the batch's box (slivers scattered
+        // over the frame), else over the box (a fan sweeping across a long curve): every sample with a winding lies in both
+        const box = area > (x1 - x0) * (y1 - y0);
+        if (box) data.set([x0, y0, x1, y0, x0, y1, x0, y1, x1, y0, x1, y1], at);
         gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
         // stencil: every triangle of every fan counts its winding at each sample
         gl.colorMask(false, false, false, false);
@@ -621,7 +628,8 @@ export class Gpu {
         gl.colorMask(true, true, true, true);
         gl.stencilFunc(gl.NOTEQUAL, 0, 0xff);
         gl.stencilOp(gl.ZERO, gl.ZERO, gl.ZERO);
-        gl.drawArrays(gl.TRIANGLES, fans * 3, 6);
+        if (box) gl.drawArrays(gl.TRIANGLES, fans * 3, 6);
+        else gl.drawArrays(gl.TRIANGLES, 0, fans * 3);
       }
       gl.disable(gl.STENCIL_TEST);
       gl.bindVertexArray(this.vao);
@@ -874,7 +882,11 @@ export class Gpu {
       return kept;
     }
     if (this.gl.isContextLost()) throw new GpuError("The GPU context was lost.");
-    const gl = this.gl, samples = Math.min(8, gl.getParameter(gl.MAX_SAMPLES) as number);
+    // 8 samples, fewer past FILL_BUDGET (its colour and a stencil byte a sample): coverage() at 8192 × 4584 would take
+    // 600 MB with eight, more than many devices give, while pixels that small hide the coarser edge
+    const gl = this.gl, perSample = (rgba ? 4 : 1) + 1;
+    let samples = Math.min(8, gl.getParameter(gl.MAX_SAMPLES) as number);
+    while (samples > 2 && width * height * samples * perSample > FILL_BUDGET) samples >>= 1;
     const fill: Fill = { width, height, rgba, colour: gl.createRenderbuffer(), stencil: gl.createRenderbuffer(), fb: gl.createFramebuffer(), bytes: 0 };
     gl.bindRenderbuffer(gl.RENDERBUFFER, fill.colour);
     gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, rgba ? gl.RGBA8 : gl.R8, width, height);

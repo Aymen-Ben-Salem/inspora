@@ -48,32 +48,18 @@ vec3 sheet(vec2 at) {
 }
 ${averagedMain("sheet")}`;
 
-const kept = new Map<string, Float32Array>();
+/** One crease (his `seg`): centred at cx, cy, along ang, len long, reaching R either side, its slope ±amp. */
+type Crease = { cx: number; cy: number; ang: number; len: number; R: number; amp: number; taper: boolean };
 
 /**
- * The creases on a grid gw × gh (his `seg`, laid from his sequence for the seed): each adds a slope of ±amp across
- * it, fading over its reach R and toward its ends (a crumple crease tapers from its middle), and marks a ridge where it
- * folds up. Folded: Folds long straight folds, alternately across and down, and 40 small dents; Wrinkled: Crumple × 8
- * wrinkles at about one angle; Crumpled: Crumple × 14 creases at every angle, the first six large. Four numbers a cell:
- * slope across, slope down, ridge, 0.
+ * The creases for the seed (his sequence): Folded, Folds long straight folds, alternately across and down, and 40
+ * small dents; Wrinkled, `count` wrinkles at about one angle; Crumpled, `count` creases at every angle, the first six
+ * large. Each crease of Wrinkled and Crumpled draws the same numbers whatever comes after it, so more Crumple only
+ * adds creases at the end.
  */
-export function foldsOf(gw: number, gh: number, fold: string, cells: number, creases: number, seed: number): Float32Array {
-  const key = `${gw}x${gh}|${fold}|${cells}|${creases}|${seed}`, found = kept.get(key);
-  if (found) return found;
-  const n = gw * gh, GX = new Float32Array(n), GY = new Float32Array(n), CR = new Float32Array(n), gm = Math.max(gw, gh), r = mulberry32(seed * 41 + 9);
-  const seg = (cx: number, cy: number, ang: number, len: number, R: number, amp: number, taper: boolean) => {
-    const ux = Math.cos(ang), uy = Math.sin(ang), nx = -uy, ny = ux, hl = len / 2, ex = Math.abs(ux) * hl + Math.abs(nx) * R, ey = Math.abs(uy) * hl + Math.abs(ny) * R;
-    const x0 = Math.max(0, Math.floor(cx - ex)), x1 = Math.min(gw - 1, Math.ceil(cx + ex)), y0 = Math.max(0, Math.floor(cy - ey)), y1 = Math.min(gh - 1, Math.ceil(cy + ey)), ir = 1 / R, ih = 1 / hl;
-    for (let j = y0; j <= y1; j++)
-      for (let i = x0; i <= x1; i++) {
-        const px = i + 0.5 - cx, py = j + 0.5 - cy, t = Math.abs(px * ux + py * uy) * ih, dd = px * nx + py * ny, ad = Math.abs(dd) * ir;
-        if (t >= 1 || ad >= 1) continue;
-        const w = amp * (taper ? (1 - t) * (1 - t) * (2 - ad) * (1 - ad) * 0.7 : (1 - smooth(0.55, 1, t)) * (1 - smooth(0.35, 1, ad))) * (dd > 0 ? 1 : -1), k = j * gw + i;
-        GX[k] += w * nx;
-        GY[k] += w * ny;
-        if (amp > 0 && Math.abs(dd) < 1.2) CR[k] = Math.max(CR[k], (1 - Math.abs(dd) / 1.2) * (1 - t) * Math.min(1, amp * 4)); // a ridge: the ink cracks along it
-      }
-  };
+function creasesOf(gw: number, gh: number, fold: string, count: number, creases: number, seed: number): Crease[] {
+  const gm = Math.max(gw, gh), r = mulberry32(seed * 41 + 9), out: Crease[] = [];
+  const seg = (cx: number, cy: number, ang: number, len: number, R: number, amp: number, taper: boolean) => out.push({ cx, cy, ang, len, R, amp, taper });
   const sg = () => (r() < 0.55 ? 1 : -1);
   if (fold === "folded") {
     for (let i = 0; i < creases; i++) {
@@ -82,23 +68,104 @@ export function foldsOf(gw: number, gh: number, fold: string, cells: number, cre
     }
     for (let i = 0; i < 40; i++) seg(r() * gw, r() * gh, r() * Math.PI, gm * (0.04 + 0.2 * r() * r()), gm * (0.02 + 0.04 * r()), 0.07 * (0.4 + 0.6 * r()) * sg(), true);
   } else if (fold === "wrinkled") {
-    const base = r() * Math.PI, count = Math.round(cells * 8);
+    const base = r() * Math.PI;
     for (let i = 0; i < count; i++) {
       const len = gm * (0.04 + 0.22 * r() * r());
       seg(r() * gw, r() * gh, base + (r() - 0.5) * 0.9, len, len * (0.06 + 0.08 * r()), 0.22 * (0.3 + 0.7 * r()) * sg(), true);
     }
   } else {
-    const count = Math.round(cells * 14);
     for (let i = 0; i < count; i++) {
       const big = i < 6, len = gm * (big ? 0.5 + 0.6 * r() : 0.03 + 0.32 * r() * r()), R = len * (big ? 0.3 : 0.25 + 0.3 * r());
       seg(-0.1 * gw + 1.2 * gw * r(), -0.1 * gh + 1.2 * gh * r(), r() * Math.PI, len, R, (big ? 0.12 : 0.05 + 0.11 * r()) * sg(), true);
     }
   }
-  const out = new Float32Array(n * 4);
-  for (let k = 0; k < n; k++) out.set([GX[k], GY[k], CR[k]], k * 4);
-  kept.set(key, out);
-  if (kept.size > 2) kept.delete(kept.keys().next().value!);
   return out;
+}
+
+/** The slopes are summed as whole numbers of this, so a crease taken away leaves exactly what was there before it. */
+const FIX = 2 ** 22;
+
+/** A laid crease grid: its slopes summed so far, for the next Crumple step to build on, and the grid itself. */
+export type Creased = { key: string; n: number; gx: Int32Array; gy: Int32Array; out: Float32Array };
+
+/**
+ * Lays one crease into the grid: its slope (sign 1 adds it, -1 takes it away) into gx, gy, or its ridge into cr. Only
+ * the cells of its rectangle are visited (along it under len / 2, across it under R, or the ridge's 1.2), each row
+ * over its own span.
+ */
+function lay(gw: number, gh: number, c: Crease, sign: number, gx: Int32Array, gy: Int32Array, cr: Float32Array | null) {
+  const ux = Math.cos(c.ang), uy = Math.sin(c.ang), nx = -uy, ny = ux, hl = c.len / 2, reach = cr ? Math.min(c.R, 1.2) : c.R;
+  const ex = Math.abs(ux) * hl + Math.abs(nx) * reach, ey = Math.abs(uy) * hl + Math.abs(ny) * reach;
+  const x0 = Math.max(0, Math.floor(c.cx - ex)), x1 = Math.min(gw - 1, Math.ceil(c.cx + ex)), y0 = Math.max(0, Math.floor(c.cy - ey)), y1 = Math.min(gh - 1, Math.ceil(c.cy + ey)), ir = 1 / c.R, ih = 1 / hl;
+  const sx = sign * nx * FIX, sy = sign * ny * FIX, amp = c.amp, taper = c.taper, crest = Math.min(1, amp * 4);
+  for (let j = y0; j <= y1; j++) {
+    const py = j + 0.5 - c.cy;
+    // the row's span: |px·ux + py·uy| < hl and |px·nx + py·ny| < reach, a cell either side to spare
+    let lo = -Infinity, hi = Infinity;
+    if (Math.abs(ux) > 1e-9) {
+      const p = (-hl - py * uy) / ux, q = (hl - py * uy) / ux;
+      lo = Math.min(p, q);
+      hi = Math.max(p, q);
+    }
+    if (Math.abs(nx) > 1e-9) {
+      const p = (-reach - py * ny) / nx, q = (reach - py * ny) / nx;
+      lo = Math.max(lo, Math.min(p, q));
+      hi = Math.min(hi, Math.max(p, q));
+    }
+    const i0 = Math.max(x0, Math.floor(lo + c.cx - 0.5) - 1), i1 = Math.min(x1, Math.ceil(hi + c.cx - 0.5) + 1);
+    for (let i = i0, k = j * gw + i0; i <= i1; i++, k++) {
+      const px = i + 0.5 - c.cx, t = Math.abs(px * ux + py * uy) * ih, dd = px * nx + py * ny, ad = Math.abs(dd) * ir;
+      if (t >= 1 || ad >= 1) continue;
+      if (cr) {
+        const a = Math.abs(dd);
+        if (a < 1.2) {
+          const v = (1 - a / 1.2) * (1 - t) * crest;
+          if (v > cr[k]) cr[k] = v;
+        }
+        continue;
+      }
+      const w = amp * (taper ? (1 - t) * (1 - t) * (2 - ad) * (1 - ad) * 0.7 : (1 - smooth(0.55, 1, t)) * (1 - smooth(0.35, 1, ad))) * (dd > 0 ? 1 : -1);
+      gx[k] += (w * sx) | 0;
+      gy[k] += (w * sy) | 0;
+    }
+  }
+}
+
+/**
+ * The crease grid on gw × gh, four numbers a cell: slope across, slope down, ridge, 0. Each crease adds a slope of
+ * ±amp across it, fading over its reach R and toward its ends (a crumple crease tapers from its middle), and marks a
+ * ridge where it folds up. Given the grid before (`from`, whose sums it takes over), a change of Crumple alone adds or
+ * takes away only the creases that changed; anything else lays every crease again.
+ */
+export function creased(gw: number, gh: number, fold: string, cells: number, creases: number, seed: number, from?: Creased): Creased {
+  const key = `${gw}x${gh}|${fold}|${creases}|${seed}`, go = from?.key === key && fold !== "folded", was = go ? from.n : 0;
+  const n = fold === "folded" ? creases + 40 : Math.round(cells * (fold === "wrinkled" ? 8 : 14)), list = creasesOf(gw, gh, fold, Math.max(n, was), creases, seed);
+  const gx = go ? from.gx : new Int32Array(gw * gh), gy = go ? from.gy : new Int32Array(gw * gh);
+  for (let i = was; i < n; i++) lay(gw, gh, list[i], 1, gx, gy, null);
+  for (let i = n; i < was; i++) lay(gw, gh, list[i], -1, gx, gy, null);
+  // the ridges, where a crease folds up and the ink cracks along it: a narrow band, laid again each time
+  const cr = new Float32Array(gw * gh);
+  for (let i = 0; i < n; i++) if (list[i].amp > 0) lay(gw, gh, list[i], 1, gx, gy, cr);
+  const out = new Float32Array(gw * gh * 4);
+  for (let k = 0, o = 0; k < gw * gh; k++, o += 4) {
+    out[o] = gx[k] / FIX;
+    out[o + 1] = gy[k] / FIX;
+    out[o + 2] = cr[k];
+  }
+  return { key, n, gx, gy, out };
+}
+
+const kept = new Map<string, Float32Array>();
+let last: Creased | undefined;
+
+/** The crease grid (see `creased`), the last two kept, the next Crumple step built on the last one laid. */
+export function foldsOf(gw: number, gh: number, fold: string, cells: number, creases: number, seed: number): Float32Array {
+  const key = `${gw}x${gh}|${fold}|${cells}|${creases}|${seed}`, found = kept.get(key);
+  if (found) return found;
+  last = creased(gw, gh, fold, cells, creases, seed, last);
+  kept.set(key, last.out);
+  if (kept.size > 2) kept.delete(kept.keys().next().value!);
+  return last.out;
 }
 
 const paper: Effect = {

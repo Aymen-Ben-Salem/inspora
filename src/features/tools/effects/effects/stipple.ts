@@ -18,23 +18,30 @@ import { mulberry32 } from "../engine/random";
 // deepest blacks close up. With a Highlights ink, the shadows take the first ink and the highlights the second, and the
 // mid tones stay paper.
 //
-// The relaxation is the slow part (ten rounds over a grid two or three times finer than the cells): it runs once a
-// layout, between checkpoints, so a full render shows its progress and can be cancelled, and a draft reuses it.
+// The relaxation is the slow part (ten rounds over a grid two or three times finer than the cells): on the GPU where it
+// can draw into 32-bit floats, else on the CPU; once a layout, between checkpoints, so a full render shows its progress
+// and can be cancelled, and a draft reuses it.
 
 /** One ink's dots: x, y and radius each, in the full render's pixels; `rgb` per dot (three bytes each) in Original colours, else null for the ink. */
 export type DotLayer = { readonly ink: Rgb; readonly dots: Float32Array; readonly rgb: Uint8Array | null };
 
 const RELAX_ROUNDS = 10;
 
+/** The finer grid the relaxation works on, `sub` of its cells to a cell each way (more on a small grid), and the density on it (never 0). */
+function subGrid(D: Float32Array, cols: number, rows: number) {
+  const sub = cols * rows > 2e5 ? 2 : 3, gw = cols * sub, gh = rows * sub, Dg = new Float32Array(gw * gh);
+  for (let j = 0, k = 0; j < gh; j++) for (let i = 0; i < gw; i++, k++) Dg[k] = bilinear(D, cols, rows, (i + 0.5) / sub, (j + 0.5) / sub) + 0.002;
+  return { sub, gw, gh, Dg };
+}
+
 /**
  * Weighted Voronoi relaxation, in place: each point moves to the centre of the grid cells nearest it, weighted by the
  * density squared (a weighted centroidal Voronoi settles to a density as the weight's square root in 2D, so squaring
  * keeps the dots as dense as the tone asked). Each point claims the cells round it out to 1.5 × its own spacing, so the
- * cost follows the area, not the number of points. X in cells; D the density a cell, cols × rows.
+ * cost follows the area, not the number of points. X in cells; D the density a cell, cols × rows. relaxOnGpu's twin.
  */
 async function relax(X: Float32Array, D: Float32Array, cols: number, rows: number, step: (round: number) => Promise<void>): Promise<void> {
-  const n = X.length / 2, sub = cols * rows > 2e5 ? 2 : 3, gw = cols * sub, gh = rows * sub, Dg = new Float32Array(gw * gh);
-  for (let j = 0, k = 0; j < gh; j++) for (let i = 0; i < gw; i++, k++) Dg[k] = bilinear(D, cols, rows, (i + 0.5) / sub, (j + 0.5) / sub) + 0.002;
+  const n = X.length / 2, { sub, gw, gh, Dg } = subGrid(D, cols, rows);
   const best = new Float32Array(gw * gh), own = new Int32Array(gw * gh), SX = new Float64Array(n), SY = new Float64Array(n), SW = new Float64Array(n);
   for (let round = 0; round < RELAX_ROUNDS; round++) {
     await step(round);
@@ -74,6 +81,123 @@ async function relax(X: Float32Array, D: Float32Array, cols: number, rows: numbe
   }
 }
 
+// The relaxation on the GPU, as relax works it out, a point's number + 1 a cell standing for the nearest point (0, none).
+// Jump flooding: each cell takes the nearest of the points its own and eight neighbours' cells hold, `u_step` cells
+// away; the earlier point where two are as near, as relax keeps the first.
+const FLOOD = `
+uniform sampler2D u_own;
+uniform sampler2D u_points; // x, y in this grid's cells, u_row a row
+uniform int u_step;
+uniform int u_row;
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy), size = ivec2(u_size);
+  vec2 at = vec2(c) + 0.5;
+  float best = 1e30, who = 0.0;
+  for (int dy = -1; dy <= 1; dy++)
+    for (int dx = -1; dx <= 1; dx++) {
+      ivec2 q = c + ivec2(dx, dy) * u_step;
+      if (q.x < 0 || q.y < 0 || q.x >= size.x || q.y >= size.y) continue;
+      float o = texelFetch(u_own, q, 0).r;
+      if (o < 0.5) continue;
+      int p = int(o + 0.5) - 1;
+      vec2 d = texelFetch(u_points, ivec2(p % u_row, p / u_row), 0).xy - at;
+      float d2 = dot(d, d);
+      if (d2 < best || (d2 == best && o < who)) {
+        best = d2;
+        who = o;
+      }
+    }
+  o_col = vec4(who, 0.0, 0.0, 1.0);
+}`;
+
+// Each point (a texel of u_points) moved to the centre of the cells it holds within the box relax claims round it,
+// weighted by the density squared; a point holding none stays.
+const CENTRES = `
+uniform sampler2D u_own;
+uniform sampler2D u_points;
+uniform sampler2D u_density;
+uniform int u_row;
+uniform int u_count;
+uniform float u_sub;
+void main() {
+  ivec2 f = ivec2(gl_FragCoord.xy), size = textureSize(u_own, 0);
+  vec4 me = texelFetch(u_points, f, 0);
+  int p = f.y * u_row + f.x;
+  if (p >= u_count) {
+    o_col = me;
+    return;
+  }
+  float dv = texelFetch(u_density, ivec2(min(size.x - 1, int(me.x)), min(size.y - 1, int(me.y))), 0).r, R = min(12.0, 1.5 / sqrt(max(0.015, dv))) * u_sub, mine = float(p + 1);
+  int x0 = max(0, int(me.x - R)), x1 = min(size.x - 1, int(ceil(me.x + R))), y0 = max(0, int(me.y - R)), y1 = min(size.y - 1, int(ceil(me.y + R)));
+  vec3 s = vec3(0.0);
+  for (int j = 0; j < 80; j++) { // the box is at most 74 cells across
+    int y = y0 + j;
+    if (y > y1) break;
+    for (int i = 0; i < 80; i++) {
+      int x = x0 + i;
+      if (x > x1) break;
+      if (texelFetch(u_own, ivec2(x, y), 0).r != mine) continue;
+      float w = texelFetch(u_density, ivec2(x, y), 0).r;
+      w *= w;
+      s += vec3((float(x) + 0.5) * w, (float(y) + 0.5) * w, w);
+    }
+  }
+  o_col = s.z > 0.0 ? vec4(s.xy / s.z, 0.0, 1.0) : me;
+}`;
+
+/**
+ * relax on the GPU, in place: the same rounds of weighted Voronoi relaxation, each cell's nearest point found by jump
+ * flooding. The first round floods from each point's own cell; a point moves little in a round, so each later round
+ * starts from the last one's cells and floods only near. The points come back once, after the last round. False, and
+ * X untouched, on a device that can't draw into 32-bit floats, where a point's number would not be exact.
+ */
+async function relaxOnGpu(gpu: Gpu, X: Float32Array, D: Float32Array, cols: number, rows: number, step: (round: number) => Promise<void>): Promise<boolean> {
+  if (gpu.float !== "rgba32f" || gpu.floatOne !== "r32f") return false;
+  const n = X.length / 2;
+  if (!n) return true;
+  const { sub, gw, gh, Dg } = subGrid(D, cols, rows), row = Math.min(n, 1024), points0 = new Float32Array(row * Math.ceil(n / row) * 4), own0 = new Float32Array(gw * gh);
+  for (let p = 0; p < n; p++) {
+    const px = X[p * 2] * sub, py = X[p * 2 + 1] * sub;
+    points0.set([px, py, 0, 1], p * 4);
+    const cx = Math.min(gw - 1, px | 0), cy = Math.min(gh - 1, py | 0);
+    search: for (let r = 0; r <= 3; r++) // its own cell, or the nearest free one round it: every point starts with a cell
+      for (let j = cy - r; j <= cy + r; j++)
+        for (let i = cx - r; i <= cx + r; i++) {
+          if ((Math.abs(i - cx) !== r && Math.abs(j - cy) !== r) || i < 0 || j < 0 || i >= gw || j >= gh || own0[j * gw + i]) continue;
+          own0[j * gw + i] = p + 1;
+          break search;
+        }
+  }
+  const density = gpu.upload(gw, gh, "r32f", Dg);
+  let own = gpu.upload(gw, gh, "r32f", own0), points = gpu.upload(row, points0.length / 4 / row, "rgba32f", points0);
+  const flood = (steps: readonly number[]) => {
+    for (const s of steps) {
+      const next = gpu.target(gw, gh, "r32f");
+      gpu.draw(FLOOD, next, { u_own: own, u_points: points, u_step: s, u_row: row });
+      gpu.release(own);
+      own = next;
+    }
+  };
+  try {
+    for (let round = 0; round < RELAX_ROUNDS; round++) {
+      await step(round);
+      flood(round === 0 ? [32, 16, 8, 4, 2, 1] : [4, 2, 1]);
+      const next = gpu.target(points.width, points.height, "rgba32f");
+      gpu.draw(CENTRES, next, { u_own: own, u_points: points, u_density: density, u_row: row, u_count: n, u_sub: sub });
+      gpu.release(points);
+      points = next;
+    }
+    const moved = gpu.read(points) as Float32Array;
+    for (let p = 0; p < n; p++) {
+      X[p * 2] = moved[p * 4] / sub;
+      X[p * 2 + 1] = moved[p * 4 + 1] / sub;
+    }
+    return true;
+  } finally {
+    gpu.release(density, own, points);
+  }
+}
+
 /** Half the picture's darkest tone (its 1st percentile of light), faded out for a true black: given back to the tone, so a picture with no black keeps its floor. */
 function floorOf(grid: Uint8Array): number {
   const n = grid.length / 4, hist = new Uint32Array(256);
@@ -85,7 +209,7 @@ function floorOf(grid: Uint8Array): number {
 
 type Look = { detail: number; size: number; contrast: number; light: number; invert: boolean; marksLight: boolean; two: boolean; image: boolean; darkPaper: boolean; seed: number; W: number; H: number };
 
-async function layOut(grid: Uint8Array, cols: number, rows: number, look: Look, checkpoint: (progress: number) => Promise<void>): Promise<Laid[]> {
+async function layOut(gpu: Gpu, grid: Uint8Array, cols: number, rows: number, look: Look, checkpoint: (progress: number) => Promise<void>): Promise<Laid[]> {
   const n = cols * rows, cell = look.H / rows, two = look.two, random = mulberry32(look.seed * 7919 + 1);
   const t = toned(fieldEAOf(grid, cols, rows), look.contrast, look.light), lo = floorOf(grid);
   for (let i = 0; i < n; i++) t[i] += lo * (1 - t[i]); // a picture with no true black (a blue sky at the top) keeps half its floor
@@ -130,8 +254,11 @@ async function layOut(grid: Uint8Array, cols: number, rows: number, look: Look, 
         else if (B && u < bilinear(B[0], cols, rows, cx, cy)) XB.push(cx, cy); // the mid tones stay paper
       }
   const xa = Float32Array.from(XA), xb = Float32Array.from(XB), inks = B ? 2 : 1;
-  await relax(xa, DA, cols, rows, (round) => checkpoint(round / RELAX_ROUNDS / inks));
-  if (B) await relax(xb, B[0], cols, rows, (round) => checkpoint((RELAX_ROUNDS + round) / RELAX_ROUNDS / inks));
+  const relaxed = async (X: Float32Array, D: Float32Array, step: (round: number) => Promise<void>) => {
+    if (!(await relaxOnGpu(gpu, X, D, cols, rows, step))) await relax(X, D, cols, rows, step);
+  };
+  await relaxed(xa, DA, (round) => checkpoint(round / RELAX_ROUNDS / inks));
+  if (B) await relaxed(xb, B[0], (round) => checkpoint((RELAX_ROUNDS + round) / RELAX_ROUNDS / inks));
   const dotsOf = (X: Float32Array, R: Float32Array) => {
     const dots = new Float32Array((X.length / 2) * 3);
     for (let p = 0, d = 0; p < X.length; p += 2, d += 3) dots.set([X[p] * cell, X[p + 1] * cell, cell * bilinear(R, cols, rows, X[p], X[p + 1])], d);
@@ -164,12 +291,12 @@ export async function stippleDots(gpu: Gpu, input: Pick<EffectInput, "source" | 
     detail: rows, size: num(values, "size"), contrast: tone.contrast, light: tone.light, invert: tone.invert, marksLight: lightMarks(colours, tone.invert),
     two: !colours.original && HEX.test(String(values.ink2 ?? "")), image: colours.original, darkPaper: lum(colours.paper) < 0.4, seed: input.seed, W, H,
   };
-  const layers = await keptLaidOut(kept, grid, JSON.stringify(look), () => layOut(grid, cols, rows, look, input.checkpoint ?? (async () => {})));
+  const layers = await keptLaidOut(kept, grid, JSON.stringify(look), () => layOut(gpu, grid, cols, rows, look, input.checkpoint ?? (async () => {})));
   return layers.map((layer, i) => ({ ...layer, ink: i === 0 ? colours.ink : colours.ink2 }));
 }
 
 const stipple: Effect = {
-  shaders: [PAPER],
+  shaders: [PAPER, FLOOD, CENTRES],
   async render(gpu, input) {
     const layers = await stippleDots(gpu, input), { size, full, colours } = input, pen = new Strokes(size, full);
     for (const { ink, dots, rgb } of layers)

@@ -151,7 +151,9 @@ describe("the Drawn effects", () => {
   }, 20_000);
 
   // A device that can't draw into floats, or only into 16-bit ones, takes its own path (Inspora Tools spec,
-  // Robustness), and each effect draws much the same there.
+  // Robustness), and each effect draws much the same there. Stipple relaxes its dots on the CPU there, finding each
+  // cell's nearest dot exactly where the GPU floods: the same tones, a few dots settled a little elsewhere.
+  const SETTLES_ELSEWHERE = new Set(["stipple"]);
   describe.each([
     { device: "can't draw into floats", hidden: "^EXT_color_buffer_(half_)?float$", floatTargets: "none" },
     { device: "draws into 16-bit floats only", hidden: "^EXT_color_buffer_float$", floatTargets: "16f" },
@@ -169,7 +171,7 @@ describe("the Drawn effects", () => {
     const drawable = [...new Map(CASES.map((c) => [`${c.id} ${JSON.stringify(c.values ?? {})}`, c])).values()];
     it.each(drawable.map((c) => [c.id, c.values ?? {}, c.scale ?? 1] as const))("%s (%j) draws much the same", async (id, values, scale) => {
       const floats = await draw({ name: id, id, values }, false, scale), there = await draw({ name: id, id, values }, false, scale, page);
-      expect(difference(there, floats).mean).toBeLessThan(1);
+      expect(difference(there, floats).mean).toBeLessThan(SETTLES_ELSEWHERE.has(id) ? 1.5 : 1);
     }, 20_000); // String art lays its thread out again on the other page: a second or two on the CPU
   });
 });

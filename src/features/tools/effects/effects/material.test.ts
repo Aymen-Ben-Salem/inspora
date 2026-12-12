@@ -50,6 +50,10 @@ const CASES: Case[] = [
   { name: "mosaic-squares-wide-gap", id: "mosaic", values: { shape: "square", gap: 0.3, relief: 1, detail: 20, paper: "#3a3530" } },
   { name: "mosaic-penny-palette", id: "mosaic", values: { shape: "penny", detail: 16, pal: "#1b3a5c,#e8c547,#c8553d,#f4efe6,#2e6b4f" } },
   { name: "mosaic-triangles-seamless-inverted", id: "mosaic", values: { shape: "tri", gap: 0, relief: 0, colours: 6 }, tone: { invert: true } },
+  { name: "felt", id: "felt" },
+  { name: "felt-simplified-board", id: "felt", values: { simplify: 0.8, ground: "paper", paper: "#2f4a6b", texture: 1, fibres: 0.8 } },
+  { name: "felt-all-felt-fuzzy", id: "felt", values: { ground: "felt", fuzz: 1, scale: 1, seed: 12 } },
+  { name: "felt-flat-inverted", id: "felt", values: { texture: 0, fibres: 0, fuzz: 0 }, tone: { invert: true, contrast: 1.3 } },
 ];
 
 /** Settings each device path draws much the same with. */
@@ -75,6 +79,8 @@ const DEVICE: [string, Values][] = [
   ["perler", { grid: "hex", iron: "trail", ironed: 0.5 }],
   ["mosaic", {}],
   ["mosaic", { shape: "tri", relief: 1 }],
+  ["felt", {}],
+  ["felt", { simplify: 0.8, fibres: 1 }],
 ];
 
 /** Settings whose draft is the full render made smaller, on the card times the given scale. */
@@ -111,6 +117,9 @@ const DRAFTS: [string, Values, number][] = [
   ["mosaic", { shape: "square", gap: 0.2, relief: 1 }, 4],
   ["mosaic", { shape: "penny" }, 2],
   ["mosaic", { shape: "tri", gap: 0 }, 2],
+  ["felt", {}, 4],
+  ["felt", { simplify: 0.8, ground: "felt", fuzz: 1 }, 4],
+  ["felt", { ground: "paper", fibres: 0 }, 2],
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));

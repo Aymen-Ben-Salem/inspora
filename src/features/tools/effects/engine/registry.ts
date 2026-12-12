@@ -68,6 +68,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   heatglow: () => import("../effects/heatglow"),
   depthscan: () => import("../effects/depthscan"),
   // Material (ticket 12)
+  felt: () => import("../effects/felt"),
   mosaic: () => import("../effects/mosaic"),
   perler: () => import("../effects/perler"),
   cutout: () => import("../effects/cutout"),

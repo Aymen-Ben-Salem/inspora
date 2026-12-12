@@ -1455,7 +1455,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "felt",
     name: "Felt",
     category: "material",
-    unbuilt: true,
     description: "Made of soft, matte wool felt.",
     settings: [
       { type: "number", key: "simplify", label: "Simplify", min: 0, max: 1, step: 0.01, value: 0.15 },
@@ -1466,8 +1465,8 @@ export const EFFECTS: readonly EffectEntry[] = [
       { type: "choice", key: "ground", label: "Backdrop", options: [{ value: "smooth", label: "Smooth" }, { value: "felt", label: "Felt" }, { value: "paper", label: "Board colour" }], value: "smooth" },
       { type: "number", key: "seed", label: "Felt", min: 1, max: 99, step: 1, value: 7 },
     ],
-    colours: { roles: [] },
-    ownColours: true,
+    colours: { roles: [{ key: "paper", label: "Board", value: "#cfc5b4", when: [{ key: "ground", is: ["paper"] }] }] },
+    ownColours: false,
     tone: { contrast: 1, light: 0, grain: 0, glow: 0, chroma: 0, vignette: 0, invert: false },
     invert: true,
     files: [],

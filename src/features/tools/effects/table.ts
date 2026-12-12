@@ -1602,7 +1602,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "flow",
     name: "Flow",
     category: "material",
-    unbuilt: true,
     description: "Marbled, melted, combed or swirled like wet paint.",
     kind: "kind",
     settings: [

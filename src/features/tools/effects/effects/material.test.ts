@@ -54,6 +54,12 @@ const CASES: Case[] = [
   { name: "felt-simplified-board", id: "felt", values: { simplify: 0.8, ground: "paper", paper: "#2f4a6b", texture: 1, fibres: 0.8 } },
   { name: "felt-all-felt-fuzzy", id: "felt", values: { ground: "felt", fuzz: 1, scale: 1, seed: 12 } },
   { name: "felt-flat-inverted", id: "felt", values: { texture: 0, fibres: 0, fuzz: 0 }, tone: { invert: true, contrast: 1.3 } },
+  { name: "flow", id: "flow" },
+  { name: "flow-melt", id: "flow", values: { kind: "melt", amount: 0.5, at: 0.3, detail: 0.8 } },
+  { name: "flow-comb-angled", id: "flow", values: { kind: "comb", amount: 0.4, angle: 30, scale: 0.3 } },
+  { name: "flow-swirl", id: "flow", values: { kind: "swirl", amount: 0.3 } },
+  { name: "flow-swirl-flat-inverted", id: "flow", values: { kind: "swirl", amount: 0.5, depth: 0, detail: 1, seed: 3 }, tone: { invert: true } },
+  { name: "flow-marble-strong", id: "flow", values: { amount: 0.6, scale: 0.2, detail: 1 }, tone: { contrast: 1.3 } },
 ];
 
 /** Settings each device path draws much the same with. */
@@ -81,6 +87,8 @@ const DEVICE: [string, Values][] = [
   ["mosaic", { shape: "tri", relief: 1 }],
   ["felt", {}],
   ["felt", { simplify: 0.8, fibres: 1 }],
+  ["flow", {}],
+  ["flow", { kind: "swirl", amount: 0.3 }],
 ];
 
 /** Settings whose draft is the full render made smaller, on the card times the given scale. */
@@ -120,6 +128,10 @@ const DRAFTS: [string, Values, number][] = [
   ["felt", {}, 4],
   ["felt", { simplify: 0.8, ground: "felt", fuzz: 1 }, 4],
   ["felt", { ground: "paper", fibres: 0 }, 2],
+  ["flow", {}, 4],
+  ["flow", { kind: "melt", amount: 0.5 }, 4],
+  ["flow", { kind: "comb", amount: 0.4 }, 2],
+  ["flow", { kind: "swirl", amount: 0.3 }, 4],
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));

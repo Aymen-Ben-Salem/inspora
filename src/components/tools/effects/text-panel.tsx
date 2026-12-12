@@ -175,7 +175,8 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, 
                         label={f.family}
                         selected={f.id === block.font}
                         focusable={fonts.some((x) => x.id === block.font) ? f.id === block.font : i === 0}
-                        onPreview={() => api.tryOn(f.family, updateText(design, block.id, pickFont(f)))}
+                        // the sheet covers the stage on a phone: nothing to try there
+                        onPreview={api.phone ? undefined : () => api.tryOn(f.family, updateText(design, block.id, pickFont(f)))}
                         onSelect={() => {
                           api.endTrial();
                           set(pickFont(f));

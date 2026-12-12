@@ -1,6 +1,7 @@
 import { lum, type Rgb } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
-import type { Gpu } from "../engine/gpu/gpu";
+import type { Gpu, Surface } from "../engine/gpu/gpu";
+import { boxBlur, blur3 as blur3Surface } from "../engine/gpu/passes";
 import { bloomHalo } from "../engine/gpu/tone";
 import { blur, blur3, smooth, steadyTone, toned } from "../engine/grid";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
@@ -24,11 +25,11 @@ import { ghash } from "../engine/random";
 type Tone = { contrast: number; light: number };
 
 /** Edges where the narrow blur dips under the wide one past `eps`, through a steep curve: his XDoG's line. */
-function dog(G1: Float32Array, G2: Float32Array, eps: number, phi: number, skip?: Float32Array): Float32Array {
+function dog(G1: Float32Array, G2: Float32Array, eps: number, phi: number): Float32Array {
   const C = new Float32Array(G1.length);
   for (let k = 0; k < C.length; k++) {
     const dd = G1[k] - 0.985 * G2[k] - 0.0075;
-    C[k] = (skip && skip[k] > 0.5) || dd >= eps ? 0 : Math.min(1, -Math.tanh(phi * (dd - eps)));
+    C[k] = dd >= eps ? 0 : Math.min(1, -Math.tanh(phi * (dd - eps)));
   }
   return C;
 }
@@ -128,28 +129,115 @@ function clean(C: Float32Array, cols: number, rows: number, t: number, base: num
 
 type EdgeLook = Tone & { detail: number; thresh: number };
 type InkLook = { weight: number; wash: number; night: boolean };
-/** The slow part of the ink line, kept apart so a drag of Weight, Tone or the kind draws without it. */
-type Edges = { C: Float32Array; busy: Float32Array; LS: Float32Array; L: Float32Array };
+/**
+ * The slow part of the ink line, kept apart so a drag of Weight, Tone or the kind draws without it: four floats a cell,
+ * its line before Weight and Tone (0..1), the crowding, the smoothed light and the toned light, as the GPU reads them.
+ */
+type Edges = { readonly cells: Float32Array };
+/**
+ * The ink line's three passes before cleaning, 0..1 a cell: the firm line (C), a more sensitive one on the same light
+ * (Ch) and one on the light smoothed finer (Cw); and the light the first two were found in, smoothed (LS).
+ */
+type Passes = { C: Float32Array; Ch: Float32Array; Cw: Float32Array; LS: Float32Array };
 
-/** The line before Weight and Tone (C, 0..1 a cell), the crowding, the smoothed and the toned light, on the grid; between checkpoints. */
-async function inkEdges(grid: Uint8Array, cols: number, rows: number, look: EdgeLook, step: (progress: number) => Promise<void>): Promise<Edges> {
-  const n = cols * rows, base = fieldEAOf(grid, cols, rows), L = toned(base, look.contrast, look.light), sg = 0.6 + (1 - look.detail) * 2.6 * (rows / 700);
-  const r1 = Math.max(1, Math.round(sg)), r2 = Math.max(2, Math.round(sg * 1.7)), eps = -0.004 - (1 - look.thresh) * 0.03, phi = 120;
-  const LS = guided(L, L, cols, rows, Math.max(2, Math.round(rows * 0.01)), 0.012); // grass blades and leaves averaged, outlines kept
-  await step(0.2);
-  const G1 = blur3(LS, cols, rows, r1), G2 = blur3(LS, cols, rows, r2), C = dog(G1, G2, eps, phi);
-  const busy = clean(C, cols, rows, 0.2, Math.max(4, Math.round(rows * 0.018)), Math.round(rows * 0.08));
-  await step(0.4);
-  // hysteresis: a more sensitive pass on the same field, kept where it runs into a firm line (it fills and joins the outlines)
-  const Ch = dog(G1, G2, eps * 0.45, phi * 1.6, busy);
+/** The two blurs' radii and the curve's threshold for a grid `rows` tall (Detail narrows the blurs, Lines lowers the threshold), and the two smoothings' box radii. */
+function levels(rows: number, look: EdgeLook) {
+  const sg = 0.6 + (1 - look.detail) * 2.6 * (rows / 700);
+  return { r1: Math.max(1, Math.round(sg)), r2: Math.max(2, Math.round(sg * 1.7)), eps: -0.004 - (1 - look.thresh) * 0.03, near: Math.max(2, Math.round(rows * 0.01)), fine: Math.max(2, Math.round(rows * 0.006)) };
+}
+/** The curve's steepness, and the two smoothings' (guided filters') eps: the near one averages grass blades and leaves and keeps the outlines, the fine one keeps long quiet lines. */
+const PHI = 120, NEAR_EPS = 0.012, FINE_EPS = 0.004;
+
+/** The three passes from the toned light L on the CPU, between checkpoints. */
+async function passesOnCpu(L: Float32Array, cols: number, rows: number, look: EdgeLook, step: (progress: number) => Promise<void>): Promise<Passes> {
+  const { r1, r2, eps, near, fine } = levels(rows, look), LS = guided(L, L, cols, rows, near, NEAR_EPS);
+  await step(0.15);
+  const G1 = blur3(LS, cols, rows, r1), G2 = blur3(LS, cols, rows, r2), C = dog(G1, G2, eps, PHI), Ch = dog(G1, G2, eps * 0.45, PHI * 1.6), L0 = guided(L, L, cols, rows, fine, FINE_EPS);
+  await step(0.3);
+  return { C, Ch, Cw: dog(blur3(L0, cols, rows, r1), blur3(L0, cols, rows, r2), eps * 0.45, PHI * 1.6), LS };
+}
+
+// The three passes on the GPU, as passesOnCpu finds them: the light and its square, twice over, for the two smoothings'
+// box means (near in r and g, fine in b and a); each smoothing's two coefficients a cell; their box means applied to
+// the light; the two smoothed lights blurred at the two widths; the three lines, and the near-smoothed light.
+const MOMENTS = `
+uniform sampler2D u_light;
+void main() {
+  float l = texelFetch(u_light, ivec2(gl_FragCoord.xy), 0).r;
+  o_col = vec4(l, l * l, l, l * l);
+}`;
+
+const COEFFS = `
+uniform sampler2D u_means;
+uniform vec2 u_eps; // near, fine
+void main() {
+  vec4 m = texelFetch(u_means, ivec2(gl_FragCoord.xy), 0);
+  float vn = m.y - m.x * m.x, vf = m.w - m.z * m.z, an = vn / (vn + u_eps.x), af = vf / (vf + u_eps.y);
+  o_col = vec4(an, m.x - an * m.x, af, m.z - af * m.z);
+}`;
+
+const SMOOTHED = `
+uniform sampler2D u_light;
+uniform sampler2D u_coeffs; // their box means
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float l = texelFetch(u_light, p, 0).r;
+  vec4 c = texelFetch(u_coeffs, p, 0);
+  float near = c.x * l + c.y, fine = c.z * l + c.w;
+  o_col = vec4(near, near, fine, fine);
+}`;
+
+const LINES = `
+uniform sampler2D u_blurred;  // the near-smoothed light narrow (r) and wide (g), the fine-smoothed (b, a)
+uniform sampler2D u_smoothed;
+uniform float u_eps;
+float dog(float g1, float g2, float eps, float phi) {
+  float dd = g1 - 0.985 * g2 - 0.0075;
+  return dd >= eps ? 0.0 : min(1.0, -tanh(max(phi * (dd - eps), -10.0)));
+}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec4 g = texelFetch(u_blurred, p, 0);
+  o_col = vec4(dog(g.x, g.y, u_eps, ${PHI.toFixed(1)}), dog(g.x, g.y, u_eps * 0.45, ${(PHI * 1.6).toFixed(1)}), dog(g.z, g.w, u_eps * 0.45, ${(PHI * 1.6).toFixed(1)}), texelFetch(u_smoothed, p, 0).r);
+}`;
+
+/**
+ * passesOnCpu on the GPU: five passes and one read-back in place of most of a second's filters on a grid 1,000 rows
+ * tall. Null on a device that can't draw into 32-bit floats: the smoothings' variance in flat light is lost in 16 bits.
+ */
+function passesOnGpu(gpu: Gpu, L: Float32Array, cols: number, rows: number, look: EdgeLook): Passes | null {
+  if (gpu.float !== "rgba32f") return null;
+  const { r1, r2, eps, near, fine } = levels(rows, look), light = gpu.upload(cols, rows, "r32f", L), moments = gpu.target(cols, rows, "rgba32f");
+  gpu.draw(MOMENTS, moments, { u_light: light });
+  const means = boxBlur(gpu, moments, [near, near, fine, fine], 1), coeffs = gpu.target(cols, rows, "rgba32f");
+  gpu.draw(COEFFS, coeffs, { u_means: means, u_eps: [NEAR_EPS, FINE_EPS] });
+  const spread = boxBlur(gpu, coeffs, [near, near, fine, fine], 1), smoothed = gpu.target(cols, rows, "rgba32f");
+  gpu.draw(SMOOTHED, smoothed, { u_light: light, u_coeffs: spread });
+  const blurred = blur3Surface(gpu, smoothed, [r1, r2, r1, r2]), lines = gpu.target(cols, rows, "rgba32f");
+  gpu.draw(LINES, lines, { u_blurred: blurred, u_smoothed: smoothed, u_eps: eps });
+  const px = gpu.read(lines) as Float32Array, n = cols * rows, out: Passes = { C: new Float32Array(n), Ch: new Float32Array(n), Cw: new Float32Array(n), LS: new Float32Array(n) };
+  gpu.release(light, moments, means, coeffs, spread, smoothed, blurred, lines);
+  for (let k = 0, o = 0; k < n; k++, o += 4) {
+    out.C[k] = px[o];
+    out.Ch[k] = px[o + 1];
+    out.Cw[k] = px[o + 2];
+    out.LS[k] = px[o + 3];
+  }
+  return out;
+}
+
+/** The line before Weight and Tone (C, 0..1 a cell), the crowding, the smoothed and the toned light, on the grid: the three passes cleaned, between checkpoints. */
+async function inkEdges({ C, Ch, Cw, LS }: Passes, L: Float32Array, cols: number, rows: number, step: (progress: number) => Promise<void>): Promise<Edges> {
+  const n = cols * rows, busy = clean(C, cols, rows, 0.2, Math.max(4, Math.round(rows * 0.018)), Math.round(rows * 0.08));
+  await step(0.5);
+  // hysteresis: the more sensitive pass, out of the crowds and kept where it runs into a firm line (it fills and joins the outlines)
+  for (let k = 0; k < n; k++) if (busy[k] > 0.5) Ch[k] = 0;
   clean(Ch, cols, rows, 0.3, Math.max(6, Math.round(rows * 0.035)), null, C);
   for (let k = 0; k < n; k++) if (Ch[k] * 0.9 > C[k]) C[k] = Ch[k] * 0.9;
-  await step(0.55);
-  // a second, finer and more sensitive pass for the long quiet lines the smoothing loses (dark hair on a dark backdrop, a
-  // jaw in shade): only pieces at least about 5% of the height long, and only where its own marks don't crowd
-  const L0 = guided(L, L, cols, rows, Math.max(2, Math.round(rows * 0.006)), 0.004);
-  await step(0.75);
-  const Cw = dog(blur3(L0, cols, rows, r1), blur3(L0, cols, rows, r2), eps * 0.45, phi * 1.6), Mw = new Float32Array(n);
+  await step(0.7);
+  // the finer pass for the long quiet lines the smoothing loses (dark hair on a dark backdrop, a jaw in shade): only
+  // pieces at least about 5% of the height long, and only where its own marks don't crowd
+  const Mw = new Float32Array(n);
   for (let k = 0; k < n; k++) Mw[k] = Cw[k] > 0.3 ? 1 : 0;
   clean(Cw, cols, rows, 0.3, Math.max(8, Math.round(rows * 0.05)), null);
   for (let k = 0; k < n; k++) if (Cw[k] > 0.3) Mw[k] = 0; // what crowds is the short marks it dropped, not the long lines it kept
@@ -159,30 +247,81 @@ async function inkEdges(grid: Uint8Array, cols: number, rows: number, look: Edge
     if (quiet > C[k]) C[k] = quiet;
   }
   // where marks still crowd (foliage, a gravel road) they thin to a lighter hand: a mat of ink reads as dirt, not drawing
-  const Dn = blur(C, cols, rows, Math.max(2, Math.round(rows * 0.012)));
-  for (let k = 0; k < n; k++) C[k] *= 1 - 0.6 * smooth(0.25, 0.5, Dn[k]);
-  return { C, busy, LS, L };
+  const Dn = blur(C, cols, rows, Math.max(2, Math.round(rows * 0.012))), cells = new Float32Array(n * 4);
+  for (let k = 0; k < n; k++) {
+    cells[k * 4] = C[k] * (1 - 0.6 * smooth(0.25, 0.5, Dn[k]));
+    cells[k * 4 + 1] = busy[k];
+    cells[k * 4 + 2] = LS[k];
+    cells[k * 4 + 3] = L[k];
+  }
+  return { cells };
 }
 
-/** Ink, Blueprint, Neon and Night's line (A, 0..1 a cell) and Night's lit parts (null otherwise), on the grid: the edges with Weight and Tone. */
-function inkLines({ C, busy, LS, L }: Edges, cols: number, rows: number, look: InkLook): { A: Float32Array; lit: Float32Array | null } {
-  const n = cols * rows;
-  let A = C;
-  const wr = Math.round(look.weight * 2 * (rows / 700));
+/** Weight's blur radius in cells, and the wash's, on a grid `rows` tall. */
+const inkRadii = (rows: number, look: InkLook) => ({ wr: Math.round(look.weight * 2 * (rows / 700)), rw: Math.max(2, Math.round(rows * 0.007)) });
+
+/**
+ * Ink, Blueprint, Neon and Night's line (0..1) and Night's lit parts (0 in the other kinds), on the grid, four floats a
+ * cell: the edges with Weight and Tone, on the CPU (inkLinesOnGpu's twin, for a device that can't draw into floats).
+ */
+function inkLinesOnCpu({ cells }: Edges, cols: number, rows: number, look: InkLook): Float32Array {
+  const n = cols * rows, [C, busy, LS, L] = [0, 1, 2, 3].map((c) => Float32Array.from({ length: n }, (_, k) => cells[k * 4 + c])), { wr, rw } = inkRadii(rows, look);
+  let A: Float32Array = C;
   if (wr > 0) {
     A = blur(C, cols, rows, wr);
     for (let k = 0; k < n; k++) A[k] = Math.min(1, A[k] * (1.6 + wr));
   }
   if (look.wash > 0) { // the wash shades the forms: only where the light varies, so a flat dark backdrop stays paper
-    const r = Math.max(2, Math.round(rows * 0.007)), m = blur(LS, cols, rows, r), L2 = new Float32Array(n);
+    const m = blur(LS, cols, rows, rw), L2 = new Float32Array(n);
     for (let k = 0; k < n; k++) L2[k] = LS[k] * LS[k];
-    const m2 = blur(L2, cols, rows, r);
+    const m2 = blur(L2, cols, rows, rw);
     for (let k = 0; k < n; k++) {
       const sd = Math.sqrt(Math.max(0, m2[k] - m[k] * m[k]));
-      A[k] = Math.max(A[k], (1 - LS[k]) ** 1.5 * look.wash * 0.5 * smooth(0.04, 0.12, sd) * (1 - busy[k]));
+      A[k] = Math.max(A[k], Math.max(0, 1 - LS[k]) ** 1.5 * look.wash * 0.5 * smooth(0.04, 0.12, sd) * (1 - busy[k]));
     }
   }
-  return { A, lit: look.night ? Float32Array.from(L, (v) => smooth(0.78, 0.95, v)) : null };
+  const out = new Float32Array(n * 4);
+  for (let k = 0; k < n; k++) {
+    out[k * 4] = A[k];
+    out[k * 4 + 1] = look.night ? smooth(0.78, 0.95, L[k]) : 0;
+  }
+  return out;
+}
+
+// Weight and Tone on the GPU, as inkLinesOnCpu works them out: the line, the smoothed light and its square, blurred at
+// Weight's and the wash's radii; then the line thickened, the wash shading the forms beside it, and Night's lit parts.
+const INK_MOMENTS = `
+uniform sampler2D u_edges; // the line, the crowding, the smoothed light, the toned light
+void main() {
+  vec4 e = texelFetch(u_edges, ivec2(gl_FragCoord.xy), 0);
+  o_col = vec4(e.x, e.z, e.z * e.z, 0.0);
+}`;
+
+const INK_LINE = `
+uniform sampler2D u_edges;
+uniform sampler2D u_means; // INK_MOMENTS blurred
+uniform float u_wr;
+uniform float u_wash;
+uniform bool u_night;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec4 e = texelFetch(u_edges, p, 0), m = texelFetch(u_means, p, 0);
+  float a = u_wr > 0.0 ? min(1.0, m.x * (1.6 + u_wr)) : e.x;
+  if (u_wash > 0.0) {
+    float sd = sqrt(max(0.0, m.z - m.y * m.y));
+    a = max(a, pow(max(0.0, 1.0 - e.z), 1.5) * u_wash * 0.5 * smooth01(0.04, 0.12, sd) * (1.0 - e.y));
+  }
+  o_col = vec4(a, u_night ? smooth01(0.78, 0.95, e.w) : 0.0, 0.0, 1.0);
+}`;
+
+/** inkLinesOnCpu on the GPU: the line in red and Night's lit parts in green of a float surface on the grid, which the caller releases. */
+function inkLinesOnGpu(gpu: Gpu, { cells }: Edges, cols: number, rows: number, look: InkLook): Surface {
+  const { wr, rw } = inkRadii(rows, look), edges = gpu.uploadKept(cols, rows, "rgba32f", cells), moments = gpu.target(cols, rows, gpu.float);
+  gpu.draw(INK_MOMENTS, moments, { u_edges: edges });
+  const means = boxBlur(gpu, moments, [wr, rw, rw, 0], 1), line = gpu.target(cols, rows, gpu.float);
+  gpu.draw(INK_LINE, line, { u_edges: edges, u_means: means, u_wr: wr, u_wash: look.wash, u_night: look.night });
+  gpu.release(edges, moments, means);
+  return line;
 }
 
 /** A Gaussian of any σ from three box passes: the two whole radii either side of it, blended by variance. */
@@ -279,7 +418,7 @@ function outlined(grid: Uint8Array, V: Float32Array, cols: number, rows: number,
 }
 
 const edgesKept: Kept<Edges> = new WeakMap();
-const inkKept: Kept<{ A: Float32Array; lit: Float32Array | null }> = new WeakMap();
+const inkKept: Kept<Float32Array> = new WeakMap();
 const slopeKept: Kept<Float32Array> = new WeakMap();
 const outlineKept: Kept<Outlined> = new WeakMap();
 
@@ -298,8 +437,7 @@ vec2 fullAt(int i, int j, ivec2 n, vec2 k) { return (floor(gl_FragCoord.xy) + (v
 // Ink, Blueprint, Neon and Night: the paper (Night's warmed where the picture is brightest) inked by the line; Blueprint's
 // grid a full render's pixel wide every 24th of the height.
 const INKED = `${OVER_GLSL}
-uniform sampler2D u_line;
-uniform sampler2D u_lit;
+uniform sampler2D u_line; // the line (r), Night's lit parts (g)
 uniform bool u_night;
 uniform float u_grid;
 uniform vec3 u_ink;
@@ -310,10 +448,11 @@ void main() {
   vec3 acc = vec3(0.0);
   for (int j = 0; j < n.y; j++) for (int i = 0; i < n.x; i++) {
     vec2 P = fullAt(i, j, n, k), at = floor(P);
-    float a = clamp(fieldsAt(u_line, P * s).r, 0.0, 1.0);
+    vec2 line = clamp(fieldsAt(u_line, P * s).rg, 0.0, 1.0);
+    float a = line.x;
     if (u_grid > 0.0 && (mod(at.x, u_grid) < 0.5 || mod(at.y, u_grid) < 0.5)) a = max(a, 0.18);
     vec3 paper = u_paper;
-    if (u_night) paper = mix(paper, vec3(1.0, 196.0 / 255.0, 110.0 / 255.0), clamp(fieldsAt(u_lit, P * s).r, 0.0, 1.0));
+    if (u_night) paper = mix(paper, vec3(1.0, 196.0 / 255.0, 110.0 / 255.0), line.y);
     acc += mix(paper, u_ink, a);
   }
   o_col = vec4(acc / float(n.x * n.y), 1.0);
@@ -350,15 +489,22 @@ const edgeLook = (values: Values, tone: EffectInput["tone"]): EdgeLook => {
 };
 
 /**
- * Line art's line for a layer in Ink, Blueprint, Neon or Night: the line and Night's lit parts on the grid. The edges are
- * worked out between checkpoints (most of a second at the full size: a full render shows its progress and can be
- * cancelled) and kept apart from Weight and Tone, which take a few blurs.
+ * Line art's line for a layer in Ink, Blueprint, Neon or Night: a surface on the grid with the line in red and Night's
+ * lit parts in green, which the caller releases. The edges are worked out between checkpoints (a fraction of a second
+ * at the full size: a full render shows its progress and can be cancelled) and kept apart from Weight and Tone, which
+ * take a few blurs on the GPU.
  */
-export async function inkedLines(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values" | "checkpoint">) {
+export async function inkedLines(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values" | "checkpoint">): Promise<Surface> {
   const { cols, rows } = gridOf(input.full, 1000), grid = readGrid(gpu, input.source, cols, rows), edge = edgeLook(input.values, input.tone), edgeKey = JSON.stringify(edge);
-  const edges = await keptLaidOut(edgesKept, grid, edgeKey, () => inkEdges(grid, cols, rows, edge, input.checkpoint ?? (async () => {})));
+  const edges = await keptLaidOut(edgesKept, grid, edgeKey, async () => {
+    const step = input.checkpoint ?? (async () => {}), L = toned(fieldEAOf(grid, cols, rows), edge.contrast, edge.light);
+    const passes = passesOnGpu(gpu, L, cols, rows, edge) ?? (await passesOnCpu(L, cols, rows, edge, step));
+    await step(0.3);
+    return inkEdges(passes, L, cols, rows, step);
+  });
   const look: InkLook = { weight: num(input.values, "weight"), wash: num(input.values, "wash"), night: choice(input.values, "mode") === "night" };
-  return { cols, rows, ...keptFor(inkKept, grid, edgeKey + JSON.stringify(look), () => inkLines(edges, cols, rows, look)) };
+  if (gpu.float !== "rgba8") return inkLinesOnGpu(gpu, edges, cols, rows, look);
+  return gpu.uploadKept(cols, rows, "rgba32f", keptFor(inkKept, grid, edgeKey + JSON.stringify(look), () => inkLinesOnCpu(edges, cols, rows, look)));
 }
 
 /** Line art's Outline for a layer: its drawing and bloom on their grids, the slope kept apart from the colours and Tone. Kept. */
@@ -370,7 +516,7 @@ export function outlineOf(gpu: Gpu, input: Pick<EffectInput, "source" | "full" |
 }
 
 const lineart: Effect = {
-  shaders: [INKED, OUTLINED, SCREEN],
+  shaders: [INKED, OUTLINED, SCREEN, MOMENTS, COEFFS, SMOOTHED, LINES, INK_MOMENTS, INK_LINE],
   async render(gpu, input) {
     const { size, full, colours, values } = input, mode = choice(values, "mode"), fullSize = [full.width, full.height];
     if (mode === "outline") {
@@ -379,12 +525,12 @@ const lineart: Effect = {
       gpu.release(lay, haze);
       return out;
     }
-    const { cols, rows, A, lit } = await inkedLines(gpu, input), out = gpu.target(size.width, size.height), line = gpu.uploadKept(cols, rows, "r32f", A), litTex = lit ? gpu.uploadKept(cols, rows, "r32f", lit) : null;
+    const line = await inkedLines(gpu, input), out = gpu.target(size.width, size.height);
     gpu.draw(INKED, out, {
-      u_full: fullSize, u_line: line, u_lit: litTex ?? line, u_night: Boolean(litTex), u_grid: mode === "blueprint" ? Math.round(full.height / 24) : 0,
+      u_full: fullSize, u_line: line, u_night: mode === "night", u_grid: mode === "blueprint" ? Math.round(full.height / 24) : 0,
       u_ink: colours.ink.map((v) => v / 255), u_paper: colours.paper.map((v) => v / 255),
     });
-    gpu.release(line, litTex);
+    gpu.release(line);
     if (mode !== "neon" && mode !== "night") return out;
     const halo = bloomHalo(gpu, out, 0), glowed = gpu.target(size.width, size.height);
     gpu.draw(SCREEN, glowed, { u_src: out, u_halo: halo, u_amount: mode === "neon" ? 0.7 : 0.4 });

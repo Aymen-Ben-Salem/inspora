@@ -149,6 +149,15 @@ const H = {
     return toBase64(bytes);
   },
 
+  /** Convex polygons painted each in its colour (gpu.paint): the surface's pixels, RGBA bytes in base64. */
+  async paint(width: number, height: number, polygons: readonly (readonly number[] | null)[], rgb: readonly number[]): Promise<string> {
+    const { gpu } = await gpuWithCard();
+    const s = gpu.paint(width, height, polygons, rgb);
+    const bytes = gpu.read(s) as Uint8Array;
+    gpu.release(s);
+    return toBase64(bytes);
+  },
+
   /**
    * gpu.uploadKept, step by step on 3 × 2 surfaces: which surface each step got (a, b… in the order they first came)
    * and the first byte it holds, and the surfaces left lent. The data is changed behind uploadKept's back between steps

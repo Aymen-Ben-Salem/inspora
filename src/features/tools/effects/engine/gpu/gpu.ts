@@ -24,8 +24,8 @@ export type UniformValue = number | boolean | readonly number[] | Float32Array |
 export type Uniforms = Readonly<Record<string, UniformValue>>;
 
 type FormatInfo = { internal: number; format: number; type: number; bytes: number; float: boolean };
-/** A multisampled colour and stencil buffer coverage() fills shapes in, `bytes` of GPU memory. */
-type Fill = { readonly width: number; readonly height: number; readonly colour: WebGLRenderbuffer; readonly stencil: WebGLRenderbuffer; readonly fb: WebGLFramebuffer; bytes: number };
+/** A multisampled colour and stencil buffer coverage() and paint() fill shapes in, `bytes` of GPU memory: one channel or, for paint(), four. */
+type Fill = { readonly width: number; readonly height: number; readonly rgba: boolean; readonly colour: WebGLRenderbuffer; readonly stencil: WebGLRenderbuffer; readonly fb: WebGLFramebuffer; bytes: number };
 
 export type GpuFacts = {
   renderer: string;
@@ -53,6 +53,18 @@ const POLY_FRAGMENT = `#version 300 es
 precision mediump float;
 out vec4 o_col;
 void main() { o_col = vec4(1.0); }`;
+// Polygons each in its own colour, for paint().
+const PAINT_VERTEX = `#version 300 es
+in vec2 a_pos;
+in vec3 a_rgb;
+uniform vec2 u_size;
+out vec3 v_rgb;
+void main() { v_rgb = a_rgb; gl_Position = vec4(a_pos / u_size * 2.0 - 1.0, 0.0, 1.0); }`;
+const PAINT_FRAGMENT = `#version 300 es
+precision mediump float;
+in vec3 v_rgb;
+out vec4 o_col;
+void main() { o_col = vec4(v_rgb, 1.0); }`;
 
 // Marks laid over a surface: a quad round the pixels each one touches, a pixel taking the share of it the mark covers.
 // Kind 0, specks: squares, one under a pixel putting a faint pixel down; 1, rectangles; 2, strokes with round caps;
@@ -130,7 +142,7 @@ export class Gpu {
   private readonly programs = new Map<string, Program>();
   private readonly compiling = new Map<string, WebGLProgram>();
   private readonly spare = new Map<string, Surface[]>();
-  /** Multisampled buffers coverage() fills, kept for its next call at their size: the last two sizes, in the spare budget. */
+  /** Multisampled buffers coverage() and paint() fill, kept for their next call at their size: the last two, in the spare budget. */
   private fills: Fill[] = [];
   /** The stencil format coverage() fills with, found at its first call: some drivers want depth with their stencil. */
   private stencilFormat: number | null = null;
@@ -605,15 +617,100 @@ export class Gpu {
       gl.disable(gl.STENCIL_TEST);
       gl.bindVertexArray(this.vao);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      this.fills.push(fill);
-      this.spareBytes += fill.bytes;
-      if (this.fills.length > 2) {
-        const oldest = this.fills.shift()!;
-        this.spareBytes -= oldest.bytes;
-        this.destroyFill(oldest);
-      }
-      this.trim(this.spareBudget);
+      this.keepFill(fill);
     }
+  }
+
+  private painter: { prog: WebGLProgram; size: WebGLUniformLocation; vao: WebGLVertexArrayObject; buffer: WebGLBuffer } | null = null;
+
+  private paintProgram() {
+    if (this.painter) return this.painter;
+    const gl = this.gl, prog = gl.createProgram()!;
+    for (const [type, source] of [[gl.VERTEX_SHADER, PAINT_VERTEX], [gl.FRAGMENT_SHADER, PAINT_FRAGMENT]] as const) {
+      const shader = gl.createShader(type)!;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      gl.attachShader(prog, shader);
+    }
+    gl.bindAttribLocation(prog, 0, "a_pos");
+    gl.bindAttribLocation(prog, 1, "a_rgb");
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new GpuError(`The paint program failed to build: ${gl.getProgramInfoLog(prog)}`);
+    const vao = gl.createVertexArray()!, buffer = gl.createBuffer()!;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 20, 8);
+    gl.bindVertexArray(this.vao);
+    return (this.painter = { prog, size: gl.getUniformLocation(prog, "u_size")!, vao, buffer });
+  }
+
+  /**
+   * Convex polygons each filled in its own colour with antialiasing, as tiles laid side by side: an rgba8 surface,
+   * premultiplied, its alpha the share of each pixel they cover. A polygon is a run of points (x, y, x, y…) in the
+   * surface's pixels, y down, its colour three floats 0..1 in `rgb`, one set a polygon. Polygons should not overlap:
+   * where they do, the later one wins at each sample. Two sharing an edge leave no seam between them, as each sample
+   * falls in one of them; a canvas leaves a hairline there.
+   */
+  paint(width: number, height: number, polygons: readonly (ArrayLike<number> | null)[], rgb: ArrayLike<number>): Surface {
+    const gl = this.gl, p = this.paintProgram(), fill = this.fillFor(width, height, true);
+    try {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fill.fb);
+      gl.viewport(0, 0, width, height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(p.prog);
+      gl.uniform2f(p.size, width, height);
+      gl.bindVertexArray(p.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, p.buffer);
+      const batch = 4000;
+      for (let start = 0; start < polygons.length; start += batch) {
+        const end = Math.min(polygons.length, start + batch);
+        let fans = 0;
+        for (let q = start; q < end; q++) fans += Math.max(0, (polygons[q]?.length ?? 0) / 2 - 2);
+        if (!fans) continue;
+        const data = new Float32Array(fans * 15);
+        let at = 0;
+        for (let q = start; q < end; q++) {
+          const poly = polygons[q];
+          if (!poly) continue;
+          const r = rgb[q * 3], g = rgb[q * 3 + 1], b = rgb[q * 3 + 2];
+          for (let i = 2; i + 3 < poly.length; i += 2)
+            for (const v of [0, i, i + 2]) {
+              data[at++] = poly[v]; data[at++] = poly[v + 1];
+              data[at++] = r; data[at++] = g; data[at++] = b;
+            }
+        }
+        gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+        gl.drawArrays(gl.TRIANGLES, 0, fans * 3);
+      }
+      gl.bindVertexArray(this.vao);
+      const out = this.target(width, height, "rgba8");
+      this.bind(out);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fill.fb);
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      out.mipped = false;
+      return out;
+    } finally {
+      gl.bindVertexArray(this.vao);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this.keepFill(fill);
+    }
+  }
+
+  /** A fill kept for the next call at its size and kind: the last two, in the spare budget. */
+  private keepFill(fill: Fill) {
+    this.fills.push(fill);
+    this.spareBytes += fill.bytes;
+    if (this.fills.length > 2) {
+      const oldest = this.fills.shift()!;
+      this.spareBytes -= oldest.bytes;
+      this.destroyFill(oldest);
+    }
+    this.trim(this.spareBudget);
   }
 
   // ------------------------------------------------------------ marks
@@ -695,8 +792,8 @@ export class Gpu {
   }
 
   /** A multisampled buffer to fill `width` × `height` in: a kept one of that size, or a new one. */
-  private fillFor(width: number, height: number): Fill {
-    const at = this.fills.findIndex((f) => f.width === width && f.height === height);
+  private fillFor(width: number, height: number, rgba = false): Fill {
+    const at = this.fills.findIndex((f) => f.width === width && f.height === height && f.rgba === rgba);
     if (at >= 0) {
       const [kept] = this.fills.splice(at, 1);
       this.spareBytes -= kept.bytes;
@@ -704,9 +801,9 @@ export class Gpu {
     }
     if (this.gl.isContextLost()) throw new GpuError("The GPU context was lost.");
     const gl = this.gl, samples = Math.min(8, gl.getParameter(gl.MAX_SAMPLES) as number);
-    const fill: Fill = { width, height, colour: gl.createRenderbuffer(), stencil: gl.createRenderbuffer(), fb: gl.createFramebuffer(), bytes: 0 };
+    const fill: Fill = { width, height, rgba, colour: gl.createRenderbuffer(), stencil: gl.createRenderbuffer(), fb: gl.createFramebuffer(), bytes: 0 };
     gl.bindRenderbuffer(gl.RENDERBUFFER, fill.colour);
-    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.R8, width, height);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, rgba ? gl.RGBA8 : gl.R8, width, height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fill.fb);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, fill.colour);
     const attach = (format: number) => {
@@ -722,7 +819,7 @@ export class Gpu {
         attach((this.stencilFormat = gl.DEPTH24_STENCIL8));
       }
     }
-    fill.bytes = width * height * samples * (this.stencilFormat === gl.STENCIL_INDEX8 ? 2 : 5);
+    fill.bytes = width * height * samples * ((rgba ? 4 : 1) + (this.stencilFormat === gl.STENCIL_INDEX8 ? 1 : 4));
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       this.destroyFill(fill);
@@ -752,10 +849,11 @@ export class Gpu {
       for (const list of this.spare.values()) for (const s of list) this.destroy(s);
       for (const fill of this.fills) this.destroyFill(fill);
       for (const p of this.programs.values()) this.gl.deleteProgram(p.prog);
-      if (this.polygons) {
-        this.gl.deleteProgram(this.polygons.prog);
-        this.gl.deleteBuffer(this.polygons.buffer);
-        this.gl.deleteVertexArray(this.polygons.vao);
+      for (const p of [this.polygons, this.painter]) {
+        if (!p) continue;
+        this.gl.deleteProgram(p.prog);
+        this.gl.deleteBuffer(p.buffer);
+        this.gl.deleteVertexArray(p.vao);
       }
       this.destroy(this.noise);
     }
@@ -764,6 +862,7 @@ export class Gpu {
     this.programs.clear();
     this.compiling.clear();
     this.polygons = null;
+    this.painter = null;
     this.spareBytes = 0;
   }
 }

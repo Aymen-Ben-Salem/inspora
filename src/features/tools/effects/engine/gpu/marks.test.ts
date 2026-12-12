@@ -80,3 +80,25 @@ describe("marks laid over a surface", () => {
     for (let i = 3; i < px.length; i += 4) expect(px[i]).toBe(255);
   });
 });
+
+describe("polygons painted each in its colour", () => {
+  const painted = async (polygons: (number[] | null)[], rgb: number[]) => bytesOf(await harness.page.evaluate(([w, h, p, c]) => window.H.paint(w, h, p, c), [W, H, polygons, rgb] as const));
+  const at = (px: Uint8Array, x: number, y: number) => Array.from(px.slice((y * W + x) * 4, (y * W + x) * 4 + 4));
+
+  it("fills each polygon in its colour, leaves the rest clear and goes over a missing one", async () => {
+    const px = await painted([[1, 1, 5, 1, 5, 5, 1, 5], null, [7, 1, 11, 1, 11, 7]], [1, 0, 0, 0, 0, 0, 0, 0.5, 1]);
+    expect(at(px, 2, 2)).toEqual([255, 0, 0, 255]);
+    expect(at(px, 10, 2)).toEqual([0, 128, 255, 255]);
+    expect(at(px, 6, 6)).toEqual([0, 0, 0, 0]);
+  });
+
+  it("antialiases an edge between pixels, premultiplied, and leaves no seam where two meet", async () => {
+    const px = await painted([[0, 0, 6, 0, 6, 8, 0, 8], [6, 0, 12, 0, 12, 8, 6, 8]], [1, 1, 1, 1, 1, 1]);
+    expect(at(px, 5, 4)).toEqual([255, 255, 255, 255]);
+    expect(at(px, 6, 4)).toEqual([255, 255, 255, 255]);
+    const edge = await painted([[0, 0, 4.5, 0, 4.5, 8, 0, 8]], [1, 1, 1]), half = at(edge, 4, 3);
+    expect(half[3]).toBeGreaterThan(90);
+    expect(half[3]).toBeLessThan(165);
+    expect(Math.abs(half[0] - half[3])).toBeLessThanOrEqual(1);
+  });
+});

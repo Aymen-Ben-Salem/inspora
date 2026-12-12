@@ -1499,7 +1499,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "embroidery",
     name: "Embroidery",
     category: "material",
-    unbuilt: true,
     description: "Stitched in thread with a satin sheen.",
     settings: [
       { type: "number", key: "detail", label: "Stitch rows", min: 20, max: 200, step: 1, value: 60 },
@@ -1532,7 +1531,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "bricks",
     name: "Bricks",
     category: "material",
-    unbuilt: true,
     description: "Built from toy bricks, beads or domes.",
     kind: "mode",
     settings: [

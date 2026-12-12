@@ -68,6 +68,8 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   heatglow: () => import("../effects/heatglow"),
   depthscan: () => import("../effects/depthscan"),
   // Material (ticket 12)
+  bricks: () => import("../effects/bricks"),
+  embroidery: () => import("../effects/embroidery"),
 };
 
 /** The ids the registry can load, in no particular order. */

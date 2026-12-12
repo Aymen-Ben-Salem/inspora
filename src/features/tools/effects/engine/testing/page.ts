@@ -42,11 +42,12 @@ async function gpuWithCard() {
   return (shared = { gpu, card });
 }
 
-/** A small picture of one grey, for drawings whose ink can be worked out: mipmapped like the card. */
 /** A pass that reads a surface (coverageRounds' stand-in for an effect using its coverage). */
 const COPY = `
 uniform sampler2D u_from;
 void main() { o_col = texelFetch(u_from, ivec2(gl_FragCoord.xy), 0); }`;
+
+/** A small picture of one grey, for drawings whose ink can be worked out: mipmapped like the card. */
 const flats = new Map<number, Surface>();
 function flat(gpu: Gpu, grey: number): Surface {
   let surface = flats.get(grey);

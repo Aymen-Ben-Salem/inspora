@@ -40,6 +40,7 @@ jobs:
           sparse-checkout: |
             scripts/safari-check
             src/features/tools/effects
+            public/tools/effects/fonts
       - name: Build the page
         run: |
           npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/esbuild" esbuild@0.28.2

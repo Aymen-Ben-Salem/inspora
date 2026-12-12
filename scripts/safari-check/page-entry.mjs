@@ -3,7 +3,8 @@
  * (run.mjs serves it; build.mjs bundles it). It starts the real engine in its worker, draws the designs the GPU tests
  * draw (engine/testing/jobs.ts) on the test card, and compares each with Chromium's result (engine/results/safari/):
  * what works in Safari, and whether it draws the same. It also loses the GPU context on purpose, and times each
- * effect at 1536 px: the Mac's speed, not a phone's, so never read phone speed from it. Last, or when the engine
+ * effect at 1536 px: the Mac's speed, not a phone's, so never read phone speed from it. Before that it draws text
+ * blocks: a font loaded in the worker, other scripts, a font that won't load, and the placements. Last, or when the engine
  * doesn't take the picture, it walks the engine's way in for a picture step by step in a worker of its own.
  */
 import { layerAt, jobFor, median, watchThread } from "../../src/features/tools/effects/dev/sheet.ts";
@@ -213,7 +214,7 @@ async function main() {
   step(`page open: ${await countFrames(1000)} animation frames in 1 s, ${document.visibilityState}`);
 
   step("starting the engine");
-  const engine = createEngine(() => new Worker("./worker.js", { type: "module" }));
+  const engine = createEngine(() => new Worker("./worker.js", { type: "module" }), undefined, { media: `${location.origin}/media` });
   const contextEvents = [];
   engine.onContext((lost) => contextEvents.push(lost));
   let ready;
@@ -267,6 +268,39 @@ async function main() {
     lines.push(`| ${c.name} | ${d.mean.toFixed(2)} | ${(d.off * 100).toFixed(2)}% | ${verdict(d)} |`);
     report();
   }
+
+  // text blocks: the font loads in the worker (DM Mono, served beside the page as the media storage would serve it),
+  // the letters are drawn, and other scripts fall back to the device's own fonts
+  lines.push("", "Text blocks (red letters on the card; a box is shares of the frame, Chromium's in brackets):", "");
+  const inked = (r) => {
+    let n = 0;
+    for (let i = 0; i < r.pixels.length; i += 4) if (r.pixels[i] > 200 && r.pixels[i + 1] < 60 && r.pixels[i + 2] < 60) n++;
+    return n;
+  };
+  const textCases = [
+    ["DM Mono over the picture", [{ text: "HH" }], "0.80 × 0.40"],
+    ["Arabic", [{ text: "مرحبا", size: 0.2, width: 1 }], "1.00 × 0.20"],
+    ["Cyrillic", [{ text: "Привет", size: 0.2, width: 1 }], "1.00 × 0.20"],
+    ["Chinese", [{ text: "你好世界", size: 0.2, width: 1 }], "1.00 × 0.20"],
+    ["a font that isn't stored here (Anton)", [{ text: "HH", font: "anton" }], "0.80 × 0.40"],
+  ];
+  for (const [name, texts, chromium] of textCases) {
+    step(`drawing text: ${name}`);
+    const r = await within(`drawing text: ${name}`, 60, engine.render(jobOf({ layers: [], texts, ...SAFARI_SIZE, pixels: true })));
+    if (r.status !== "done") { lines.push(`- ${name}: ${r.status.toUpperCase()}${r.message ? `: ${r.message}` : ""}`); r.still?.close(); continue; }
+    showFrame(canvas, r.bitmap);
+    const box = r.texts[0] ? `${r.texts[0].width.toFixed(2)} × ${r.texts[0].height.toFixed(2)}` : "none";
+    lines.push(`- ${name}: box ${box} (${chromium}); ${inked(r)} red pixels; fonts missing: ${r.missingFonts.length ? r.missingFonts.join(", ") : "none"}.`);
+    report();
+  }
+  for (const placement of ["in", "inside"]) {
+    step(`drawing text: ${placement} Duotone`);
+    const r = await within(`drawing text ${placement}`, 60, engine.render(jobOf({ layers: [{ effect: "duotone" }], texts: [{ text: "HH", placement }], ...SAFARI_SIZE })));
+    lines.push(`- Placed ${placement === "in" ? "In" : "Inside"} under Duotone: ${r.status}${r.message ? ` (${r.message})` : ""}.`);
+    if (r.status === "done") showFrame(canvas, r.bitmap); else r.still?.close();
+  }
+  lines.push(`- Letter spacing on a canvas: ${typeof OffscreenCanvasRenderingContext2D !== "undefined" && "letterSpacing" in OffscreenCanvasRenderingContext2D.prototype ? "supported" : "not supported (letters keep their own spacing)"}; Intl.Segmenter: ${typeof Intl.Segmenter === "function" ? "yes" : "no"}.`);
+  report();
 
   step("losing the GPU context");
   const first = SAFARI_CASES[0].layers;

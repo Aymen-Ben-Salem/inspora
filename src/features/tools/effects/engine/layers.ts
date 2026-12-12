@@ -31,7 +31,7 @@ export interface CacheBackend<S, L extends StackLayer> {
 export const worksOnBelow = (layer: StackLayer, index: number) => index > 0 && layer.ownColours && layer.blend === "source-over";
 
 /** A short, stable name for a long key (cyrb53). */
-function hash(text: string): string {
+export function hash(text: string): string {
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
   for (let i = 0; i < text.length; i++) {
     const c = text.charCodeAt(i);

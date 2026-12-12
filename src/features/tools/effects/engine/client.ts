@@ -25,6 +25,8 @@ export type Engine = {
   cancel(): void;
   /** Called when the GPU context is lost (true) and when it is back (false): draw the design again then. */
   onContext(listener: (lost: boolean) => void): () => void;
+  /** Called when something a frame was drawn without has come since (a late font): draw the design again. */
+  onRedraw(listener: () => void): () => void;
   /** Tests only: lose the GPU context, as a hidden page can, and get it back after `after` ms. */
   loseContext(after: number): void;
   dispose(): void;
@@ -49,11 +51,13 @@ function arrived(result: RenderResult): RenderResult {
   return result;
 }
 
-export function createEngine(spawn: () => Worker, hints: DeviceHints = deviceHints()): Engine {
+/** `media`: the media storage's address, where the text fonts are; without it, text is set in the device's fonts. */
+export function createEngine(spawn: () => Worker, hints: DeviceHints = deviceHints(), options: { media?: string } = {}): Engine {
   const worker = spawn();
   const pictures = new Map<number, (result: PictureResult) => void>();
   const renders = new Map<number, { resolve: (result: RenderResult) => void; onProgress?: (value: number) => void }>();
   const listeners = new Set<(lost: boolean) => void>();
+  const redraws = new Set<() => void>();
   let next = 1;
   let stopped = "";
   let settleReady: { resolve: (ready: EngineReady) => void; reject: (error: Error) => void };
@@ -87,13 +91,16 @@ export function createEngine(spawn: () => Worker, hints: DeviceHints = deviceHin
         return renders.delete(m.id);
       case "context":
         for (const listener of listeners) listener(m.lost);
+        return;
+      case "redraw":
+        for (const listener of redraws) listener();
     }
   };
   worker.onerror = (event) => {
     event.preventDefault();
     fail("Image Effects stopped working. Reload the page to start it again.");
   };
-  post({ type: "init", hints });
+  post({ type: "init", hints, media: options.media ?? "" });
 
   return {
     ready,
@@ -117,6 +124,10 @@ export function createEngine(spawn: () => Worker, hints: DeviceHints = deviceHin
     onContext(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    onRedraw(listener) {
+      redraws.add(listener);
+      return () => redraws.delete(listener);
     },
     loseContext: (after) => post({ type: "lose-context", restoreAfter: after }),
     dispose() {

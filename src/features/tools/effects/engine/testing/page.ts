@@ -62,7 +62,7 @@ let running: Engine | null = null;
 const contextEvents: boolean[] = [];
 async function started(): Promise<Engine> {
   if (!running) {
-    running = createEngine(() => new Worker("/worker.js", { type: "module" }));
+    running = createEngine(() => new Worker("/worker.js", { type: "module" }), undefined, { media: `${location.origin}/media` });
     running.onContext((lost) => contextEvents.push(lost));
   }
   await running.ready;
@@ -84,7 +84,7 @@ function summary(r: RenderResult) {
   }
   if (r.status !== "done") return r;
   r.bitmap.close();
-  return { status: r.status, width: r.width, height: r.height, skipped: r.skipped, effects: r.timings.effects.map((e) => e.id), pixels: r.pixels ? toBase64(r.pixels) : undefined };
+  return { status: r.status, width: r.width, height: r.height, skipped: r.skipped, effects: r.timings.effects.map((e) => e.id), pixels: r.pixels ? toBase64(r.pixels) : undefined, texts: r.texts, missingFonts: r.missingFonts };
 }
 
 const H = {

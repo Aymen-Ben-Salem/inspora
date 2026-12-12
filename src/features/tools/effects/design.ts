@@ -2,7 +2,7 @@ import { type ChoiceSetting, EFFECTS, type EffectEntry, type EffectSetting, effe
 import { paletteValue } from "./engine/colour";
 import { OPENING_IMAGE, libraryImage } from "./library";
 import { type EffectPreset, type LayerValues, type PresetId, presetById } from "./presets";
-import { FONTS, fontById } from "./text/fonts";
+import { FONTS, fontById, snapWeight } from "./text/fonts";
 
 // The Image Effects tool design: the picture, how it is framed, up to four effect layers and up to four text blocks.
 // Everything here is plain data and pure functions; the editor keeps the design in its undo history.
@@ -418,18 +418,39 @@ export const updateText = (design: Design, id: string, patch: Partial<TextBlock>
   texts: design.texts.map((text) => (text.id === id ? clampText({ ...text, ...patch }) : text)),
 });
 
-/** A text block's fields in bounds: its words trimmed to 200 characters, its weight one the font has. */
+/** How much of a string cleanWords looks at: enough for 200 characters after anything cleaning drops. */
+const LOOK_AT = MAX_TEXT_LENGTH * 8;
+// C0 and C1 controls but the line break; characters that reorder what is shown (embeddings, overrides, isolates);
+// and halves of a character whose other half is missing
+const DROPPED = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+/**
+ * A block's words as the stage draws them: line breaks as \n, tabs as spaces, nothing that controls or reorders what
+ * is shown, at most 200 characters. Text is user content (see text/words.ts).
+ */
+export function cleanWords(text: string): string {
+  const cleaned = text.slice(0, LOOK_AT).replace(/\r\n?/g, "\n").replace(/\t/g, " ").replace(DROPPED, "");
+  return [...cleaned].slice(0, MAX_TEXT_LENGTH).join("");
+}
+
+/** An angle in degrees as the Rotation slider shows it, from just over -180 to 180. */
+const angle = (degrees: number) => {
+  const turned = ((degrees % 360) + 360) % 360;
+  return (turned > 180 ? turned - 360 : turned) + 0; // + 0: no -0
+};
+
+/** A text block's fields in bounds: its words cleaned and at most 200 characters, its weight one the font has. */
 export function clampText(text: TextBlock): TextBlock {
   const font = fontById(text.font) ?? FONTS[0];
   return {
     ...text,
-    text: [...text.text].slice(0, MAX_TEXT_LENGTH).join(""),
+    text: cleanWords(text.text),
     font: font.id,
-    weight: clamp(Math.round(text.weight / 100) * 100, font.weights[0], font.weights[1]),
+    weight: snapWeight(font, text.weight),
     size: clamp(text.size, 0.02, 0.6),
     spacing: clamp(text.spacing, -0.1, 0.5),
     line: clamp(text.line, 0.7, 2),
-    rotate: ((((text.rotate + 180) % 360) + 360) % 360) - 180,
+    rotate: angle(text.rotate),
     opacity: clamp(text.opacity, 0, 1),
     x: clamp(text.x, 0, 1),
     y: clamp(text.y, 0, 1),

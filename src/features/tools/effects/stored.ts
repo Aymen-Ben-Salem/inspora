@@ -1,18 +1,14 @@
-import { BLENDS, type Design, type Frame, FRAMES, type Layer, MASK_GRID, MASK_KINDS, type Mask, MAX_LAYERS, MAX_TEXTS, SPLITS, type TextBlock, type ToneBand, CENTRED, DEFAULT_MASK, clampFraming, clampText, readValues } from "./design";
+import { BLENDS, type Design, type Frame, FRAMES, type Layer, MASK_GRID, MASK_KINDS, type Mask, MAX_LAYERS, SPLITS, type ToneBand, CENTRED, DEFAULT_MASK, clampFraming, readValues } from "./design";
 import { libraryImage } from "./library";
 import { presetById } from "./presets";
+import { ID, isObject, num } from "./read";
 import { effectById } from "./table";
-import { fontById } from "./text/fonts";
+import { readTexts } from "./text/words";
 
 // A design kept in this browser (the working design, saved designs in the mockup) is read back as strictly as a link
 // will be: anything unknown, out of bounds or of the wrong type is dropped or put back to its default. Ticket 17
 // replaces this with the versioned link codec.
 
-type Unknown = Record<string, unknown>;
-const isObject = (value: unknown): value is Unknown => typeof value === "object" && value !== null && !Array.isArray(value);
-const num = (value: unknown, min: number, max: number, fallback: number) => (typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback);
-const HEX = /^#[0-9a-f]{6}$/i;
-const ID = /^[a-z0-9-]{1,40}$/i;
 
 function readMask(value: unknown): Mask {
   if (!isObject(value)) return DEFAULT_MASK;
@@ -61,28 +57,6 @@ function readLayer(value: unknown, index: number): Layer | null {
   };
 }
 
-function readText(value: unknown, index: number): TextBlock | null {
-  if (!isObject(value) || typeof value.text !== "string") return null;
-  const font = typeof value.font === "string" && fontById(value.font) ? value.font : "grotesk";
-  return clampText({
-    id: typeof value.id === "string" && /^[a-z0-9-]{1,40}$/.test(value.id) ? value.id : `t${index}`,
-    text: value.text,
-    font,
-    weight: num(value.weight, 100, 1000, 400),
-    size: num(value.size, 0.02, 0.6, 0.1),
-    spacing: num(value.spacing, -0.1, 0.5, 0),
-    line: num(value.line, 0.7, 2, 1.1),
-    align: value.align === "left" || value.align === "right" ? value.align : "center",
-    rotate: num(value.rotate, -180, 180, 0),
-    opacity: num(value.opacity, 0, 1, 1),
-    colour: typeof value.colour === "string" && HEX.test(value.colour) ? value.colour.toLowerCase() : "#ffffff",
-    x: num(value.x, 0, 1, 0.5),
-    y: num(value.y, 0, 1, 0.5),
-    width: num(value.width, 0.08, 1, 0.8),
-    placement: value.placement === "in" || value.placement === "inside" ? value.placement : "over",
-  });
-}
-
 const FRAME_IDS: readonly string[] = [...FRAMES.map((f) => f.id), ...SPLITS.map((s) => s.id)];
 
 /** A design read back from this browser, or null when it isn't one. `ownImages` are the ids of your images still here. */
@@ -110,7 +84,7 @@ export function readDesign(value: unknown, ownImages: readonly string[] = []): D
     frame: typeof value.frame === "string" && FRAME_IDS.includes(value.frame) ? (value.frame as Frame) : "fill",
     framing: clampFraming({ x: num(framing.x, -1, 1, 0), y: num(framing.y, -1, 1, 0), zoom: num(framing.zoom, 1, 4, CENTRED.zoom) }),
     layers,
-    texts: value.texts.slice(0, MAX_TEXTS).map(readText).filter((t): t is TextBlock => t !== null),
+    texts: readTexts(value.texts),
     origin: { palette: typeof origin.palette === "string" && /^[a-z0-9-]{1,120}$/.test(origin.palette) ? origin.palette : null },
   };
 }

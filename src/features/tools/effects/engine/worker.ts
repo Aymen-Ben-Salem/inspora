@@ -16,10 +16,17 @@ const waiting: ToWorker[] = [];
 function start(message: Extract<ToWorker, { type: "init" }>) {
   try {
     if (typeof OffscreenCanvas === "undefined") throw new RenderError("This browser can’t run Image Effects: it can’t draw off the page.");
-    runtime = createRuntime(new OffscreenCanvas(1, 1), message.hints, {
-      onContext: (lost) => send({ type: "context", lost }),
-      onProgress: (job, value) => send({ type: "progress", id: ids.get(job) ?? 0, value }),
-    });
+    runtime = createRuntime(
+      new OffscreenCanvas(1, 1),
+      message.hints,
+      {
+        onContext: (lost) => send({ type: "context", lost }),
+        onProgress: (job, value) => send({ type: "progress", id: ids.get(job) ?? 0, value }),
+        onRedraw: () => send({ type: "redraw" }),
+      },
+      undefined,
+      { media: message.media ?? "" },
+    );
     send({ type: "ready", facts: runtime.facts(), limits: runtime.limits });
   } catch (error) {
     unsupported = error instanceof RenderError ? error.message : "This browser can’t run Image Effects.";

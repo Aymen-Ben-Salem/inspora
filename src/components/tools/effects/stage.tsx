@@ -3,6 +3,9 @@
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Design, type Framing, type Mask, type Point, type Stroke, type TextBlock, CENTRED, clampText, frameRatio, splitParts } from "@/features/tools/effects/design";
 import { fitFraming, panFraming, splitSeams, spotRadius, stillTransform, zoomFraming } from "@/features/tools/effects/stage";
+import type { TextBox } from "@/features/tools/effects/engine";
+import { fontById } from "@/features/tools/effects/text/fonts";
+import { estimateBox, snapText, turnedShare } from "@/features/tools/effects/text/layout";
 import styles from "../tools.module.css";
 import { fontStack } from "./fonts";
 import { useStageFrames } from "./stage-engine";
@@ -19,6 +22,10 @@ type Props = {
   still: string | null;
   /** The picture's size, for Original. */
   pictureSize: { w: number; h: number };
+  /** The media storage's address: the engine loads the text fonts from there. */
+  media: string;
+  /** How the engine laid the text blocks out, as each frame comes: the panel places blocks with it. */
+  onBoxes?: (boxes: readonly TextBox[]) => void;
   /** Draw the picture as it is (Compare). */
   plain: boolean;
   /** A drag is running: drafts until it rests. */
@@ -40,18 +47,18 @@ type Props = {
   children?: ReactNode;
 };
 
-const SNAP = 0.015;
 const ARROWS: Partial<Record<string, readonly [number, number]>> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 /** The stage: the design drawn by the engine, the frame animated to its shape, and what you can grab on it. */
-export function Stage({ design, source, still, pictureSize, plain, live, tool, selectedText, onSelectText, onText, onEditText, onFraming, onMask, onStroke, onCommit, onCancel, onShape, children }: Props) {
+export function Stage({ design, source, still, pictureSize, media, onBoxes, plain, live, tool, selectedText, onSelectText, onText, onEditText, onFraming, onMask, onStroke, onCommit, onCancel, onShape, children }: Props) {
   const area = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const cover = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [areaRatio, setAreaRatio] = useState(16 / 9);
-  const [guides, setGuides] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
+  // the lines a dragged text block holds to, as shares of the frame
+  const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
   const [cursor, setCursor] = useState<Point | null>(null);
   const ratio = frameRatio(design.frame, pictureSize) ?? areaRatio;
   // the framing as this frame's shape shows it: the design keeps what another frame allows
@@ -79,14 +86,15 @@ export function Stage({ design, source, still, pictureSize, plain, live, tool, s
   useEffect(() => onShape(ratio), [ratio, onShape]);
 
   // where this device can't run the engine, the stage shows the picture as it is, with words saying why
-  const { showing, loading, problem, unsupported, work, cancelled, cancel, drawFull } = useStageFrames(canvas, cover, {
-    source,
-    framing,
-    layers: design.layers,
-    plain,
-    live,
-    box: size,
-  });
+  const { showing, loading, problem, unsupported, work, cancelled, cancel, drawFull, boxes, missingFonts } = useStageFrames(
+    canvas,
+    cover,
+    { source, framing, layers: design.layers, texts: design.texts, plain, live, box: size },
+    media,
+  );
+  useEffect(() => onBoxes?.(boxes), [boxes, onBoxes]);
+  /** A block's box as the engine last laid it out, or a guess until it has. */
+  const boxOf = (text: TextBlock) => boxes.find((b) => b.id === text.id) ?? estimateBox(text);
 
   // ---------- framing, mask painting and the spot: one pointer drags, two pinch ----------
   const pointers = useRef(new Map<number, Point>());
@@ -195,17 +203,24 @@ export function Stage({ design, source, still, pictureSize, plain, live, tool, s
     const s = drag.start;
     let patch: Partial<TextBlock> = {};
     if (drag.kind === "move") {
-      let x = s.x + point.x - drag.from.x;
-      let y = s.y + point.y - drag.from.y;
+      const at = { x: s.x + point.x - drag.from.x, y: s.y + point.y - drag.from.y };
       if (!drag.moved && Math.hypot((point.x - drag.from.x) * size.w, (point.y - drag.from.y) * size.h) < 3) return;
-      const snapX = Math.abs(x - 0.5) < SNAP;
-      const snapY = Math.abs(y - 0.5) < SNAP;
-      if (snapX) x = 0.5;
-      if (snapY) y = 0.5;
-      setGuides({ x: snapX, y: snapY });
-      patch = { x, y };
+      if (event.ctrlKey || event.metaKey) {
+        // held, Ctrl or ⌘ moves it freely
+        setGuides({ x: null, y: null });
+        patch = at;
+      } else {
+        const aspect = size.w / Math.max(size.h, 1);
+        const others = design.texts.filter((t) => t.id !== s.id && t.text.trim()).map((t) => ({ x: t.x, y: t.y, half: turnedShare(boxOf(t), t.rotate, aspect) }));
+        const snapped = snapText(at, turnedShare(boxOf(s), s.rotate, aspect), others, { width: size.w, height: size.h });
+        setGuides(snapped.guides);
+        patch = { x: snapped.x, y: snapped.y };
+      }
     } else if (drag.kind === "width") {
-      patch = { width: Math.abs(point.x - s.x) * 2 };
+      // along the block's own width, however it is turned
+      const a = (s.rotate * Math.PI) / 180;
+      const along = (point.x - s.x) * size.w * Math.cos(a) + (point.y - s.y) * size.h * Math.sin(a);
+      patch = { width: (Math.abs(along) * 2) / Math.max(size.w, 1) };
     } else if (drag.kind === "size") {
       const before = Math.hypot((drag.from.x - s.x) * size.w, (drag.from.y - s.y) * size.h) || 1;
       const now = Math.hypot((point.x - s.x) * size.w, (point.y - s.y) * size.h);
@@ -223,7 +238,7 @@ export function Stage({ design, source, still, pictureSize, plain, live, tool, s
   const endText = () => {
     if (textDrag.current?.moved) onCommit();
     textDrag.current = null;
-    setGuides({ x: false, y: false });
+    setGuides({ x: null, y: null });
   };
   const nudgeText = (event: ReactKeyboardEvent<HTMLElement>, text: TextBlock) => {
     const step = (event.shiftKey ? 10 : 1) / Math.max(size.w, 1);
@@ -265,7 +280,8 @@ export function Stage({ design, source, still, pictureSize, plain, live, tool, s
   const picked = tool.kind === "spot" ? design.layers.find((l) => l.id === tool.layer) : undefined;
   const brush = tool.kind === "paint" ? tool.brush : 0;
   const spot = picked && picked.mask.kind === "spot" ? spotRadius(picked.mask.spot.r, size) * 2 : 0;
-  const message = unsupported ?? problem;
+  const fontsLate = missingFonts.length ? `${missingFonts.map((id) => fontById(id)?.family ?? id).join(", ")} hasn’t loaded yet, so ${missingFonts.length > 1 ? "their" : "its"} text shows in a stand-in font for now.` : null;
+  const message = unsupported ?? problem ?? fontsLate;
   return (
     <div ref={area} className={styles.stageArea}>
       <div
@@ -301,17 +317,21 @@ export function Stage({ design, source, still, pictureSize, plain, live, tool, s
         )}
         {!showing && !unsupported ? <span className={fx.loading} aria-hidden="true" /> : null}
         {parts ? splitSeams(parts).map((seam, i) => <i key={i} className={fx.seam} style={{ left: `${seam.left * 100}%`, width: `${seam.width * 100}%` }} aria-hidden="true" />) : null}
-        {guides.x ? <i className={fx.guide} data-axis="x" aria-hidden="true" /> : null}
-        {guides.y ? <i className={fx.guide} data-axis="y" aria-hidden="true" /> : null}
+        {guides.x !== null ? <i className={fx.guide} data-axis="x" style={{ left: `${guides.x * 100}%` }} aria-hidden="true" /> : null}
+        {guides.y !== null ? <i className={fx.guide} data-axis="y" style={{ top: `${guides.y * 100}%` }} aria-hidden="true" /> : null}
         {!plain
           ? design.texts.map((text) => {
               const selected = selectedText === text.id;
+              // the engine sets the letters; the box is laid out as it laid them out. Where the engine can't run,
+              // the page sets them itself, over the picture as it is
+              const box = boxOf(text);
               return (
                 <div
                   key={text.id}
                   className={fx.textBox}
                   data-selected={selected || undefined}
                   data-placement={text.placement}
+                  data-drawn={unsupported ? "page" : "engine"}
                   role="button"
                   tabIndex={0}
                   aria-label={`Text block: ${text.text || "empty"}. Drag to move, arrow keys to nudge, Enter to edit, Delete to remove`}
@@ -319,16 +339,21 @@ export function Stage({ design, source, still, pictureSize, plain, live, tool, s
                   style={{
                     left: `${text.x * 100}%`,
                     top: `${text.y * 100}%`,
-                    width: `${text.width * 100}%`,
+                    width: `${box.width * 100}%`,
+                    height: unsupported ? undefined : `${box.height * 100}%`,
                     transform: `translate(-50%, -50%) rotate(${text.rotate}deg)`,
-                    fontFamily: fontStack(text),
-                    fontWeight: text.weight,
-                    fontSize: `${text.size * size.h}px`,
-                    letterSpacing: `${text.spacing}em`,
-                    lineHeight: text.line,
-                    textAlign: text.align,
-                    color: text.colour,
-                    opacity: text.opacity,
+                    ...(unsupported
+                      ? {
+                          fontFamily: fontStack(text),
+                          fontWeight: text.weight,
+                          fontSize: `${text.size * size.h}px`,
+                          letterSpacing: `${text.spacing}em`,
+                          lineHeight: text.line,
+                          textAlign: text.align,
+                          color: text.colour,
+                          opacity: text.opacity,
+                        }
+                      : {}),
                   }}
                   onPointerDown={(e) => startText(e, text, "move")}
                   onPointerMove={moveText}
@@ -338,7 +363,7 @@ export function Stage({ design, source, still, pictureSize, plain, live, tool, s
                   onFocus={() => onSelectText(text.id)}
                   onKeyDown={(e) => nudgeText(e, text)}
                 >
-                  <span className={fx.textWords}>{text.text || " "}</span>
+                  {unsupported ? <span className={fx.textWords}>{text.text || " "}</span> : null}
                   {selected ? (
                     <>
                       <span className={fx.handle} data-at="w" onPointerDown={(e) => startText(e, text, "width")} onPointerMove={moveText} onPointerUp={endText} aria-hidden="true" />

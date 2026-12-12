@@ -24,4 +24,6 @@ copyFileSync(join(here, "page.html"), join(siteDir, "page.html"));
 // Chromium's results (engine.test.ts keeps them), served flat as ref-<design>.png
 const results = join(root, "src/features/tools/effects/engine/results/safari");
 for (const name of readdirSync(results)) if (name.endsWith(".png")) copyFileSync(join(results, name), join(siteDir, `ref-${name}`));
+// DM Mono for the text blocks, where the engine asks the media storage for it (the server serves by file name)
+copyFileSync(join(root, "public/tools/effects/fonts/dm-mono-400.woff2"), join(siteDir, "dmmono-400.woff2"));
 console.log(`built the page in ${siteDir}`);

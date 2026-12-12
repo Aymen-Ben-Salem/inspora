@@ -58,6 +58,7 @@ import {
   toggleSource,
 } from "@/features/tools/effects/design";
 import { type Action, type Change, canRedo, canUndo, editorReducer, startEditor } from "@/features/tools/effects/editor-state";
+import type { TextBox } from "@/features/tools/effects/engine";
 import { OPENING_IMAGE } from "@/features/tools/effects/library";
 import { scaledNote } from "@/features/tools/effects/pictures/intake";
 import { presetName } from "@/features/tools/effects/presets";
@@ -201,6 +202,8 @@ export function EffectsEditor({ works, media }: Props) {
   const [draftOpen, setDraftOpen] = useState(false);
   const [exportChoice, setExportChoice] = useState<ExportChoice>(EXPORT_DEFAULT);
   const [stageRatio, setStageRatio] = useState(16 / 9);
+  // how the engine laid the text blocks out on the stage: the Text panel's positions place them by it
+  const [textBoxes, setTextBoxes] = useState<readonly TextBox[]>([]);
   const [viewer, setViewer] = useState<number | null>(null);
   const imageInput = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -618,7 +621,7 @@ export function EffectsEditor({ works, media }: Props) {
     image: () => <ImagePanel api={api} media={media} own={own} adding={adding} onPickFile={() => imageInput.current?.click()} onUse={choosePicture} onRemoveOwn={removeOwn} onViewAll={() => setSheetOpen(true)} />,
     adjust: () => <AdjustPanel api={api} fresh={fresh} painting={painting} setPainting={setPainting} />,
     colours: () => <ColoursPanel api={api} onFromImage={coloursFromPicture} />,
-    text: () => <TextPanel api={api} selected={selectedText} onSelect={setSelectedText} textArea={textArea} onAdd={addTextBlock} onDelete={deleteText} />,
+    text: () => <TextPanel api={api} selected={selectedText} onSelect={setSelectedText} textArea={textArea} onAdd={addTextBlock} onDelete={deleteText} boxes={textBoxes} aspect={stageRatio} media={media} />,
     export: () => (
       <>
         <ExportOptions design={design} picture={pictureSize} stageRatio={stageRatio} choice={exportChoice} onChange={setExportChoice} credits={creditLine} code={code} prompt={prompt} />
@@ -774,6 +777,8 @@ export function EffectsEditor({ works, media }: Props) {
               source={stageSource}
               still={source?.url ?? null}
               pictureSize={pictureSize}
+              media={media}
+              onBoxes={setTextBoxes}
               plain={comparing}
               live={steps.dragBase !== null}
               tool={tool}

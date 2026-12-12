@@ -3,27 +3,17 @@
 import { type RefObject, useCallback, useRef, useState } from "react";
 import { AlignCenter, AlignLeft, AlignRight, ChevronDown, Plus, Trash2 } from "lucide-react";
 import { MAX_TEXT_LENGTH, MAX_TEXTS, TEXT_PLACEMENTS, type TextBlock } from "@/features/tools/effects/design";
-import { FONT_GROUPS, FONTS, fontById } from "@/features/tools/effects/text/fonts";
+import type { TextBox } from "@/features/tools/effects/engine";
+import { FONT_GROUPS, FONTS, fontById, type TextFont, weightsOf } from "@/features/tools/effects/text/fonts";
+import { estimateBox, placeAt, POSITIONS, turnedShare } from "@/features/tools/effects/text/layout";
 import { ColourPicker } from "../colour-picker";
+import { useApple } from "../keys";
 import { chooseRadio, Group, Option, OptionGroup, OWN_DISABLED_STATE, Picker, Switcher } from "../picker";
 import styles from "../tools.module.css";
 import { RoleSwatch, Slider } from "./controls";
 import type { EditorApi } from "./editor-api";
-import { fontStack } from "./fonts";
+import { nameFamily, useFontName } from "./fonts";
 import fx from "./effects.module.css";
-
-/** A row of places to put a block: the corners, the edges' middles and the centre. */
-const POSITIONS: { label: string; x: number; y: number; align: TextBlock["align"] }[] = [
-  { label: "Top left", x: 0.3, y: 0.12, align: "left" },
-  { label: "Top", x: 0.5, y: 0.12, align: "center" },
-  { label: "Top right", x: 0.7, y: 0.12, align: "right" },
-  { label: "Left", x: 0.3, y: 0.5, align: "left" },
-  { label: "Centre", x: 0.5, y: 0.5, align: "center" },
-  { label: "Right", x: 0.7, y: 0.5, align: "right" },
-  { label: "Bottom left", x: 0.3, y: 0.88, align: "left" },
-  { label: "Bottom", x: 0.5, y: 0.88, align: "center" },
-  { label: "Bottom right", x: 0.7, y: 0.88, align: "right" },
-];
 
 type Props = {
   api: EditorApi;
@@ -33,10 +23,21 @@ type Props = {
   /** The editor's own, as T and Delete use them. */
   onAdd: () => void;
   onDelete: (id: string) => void;
+  /** How the engine laid the blocks out on the stage, and the frame's width over its height: positions place by them. */
+  boxes: readonly TextBox[];
+  aspect: number;
+  /** The media storage's address, where the fonts' names are. */
+  media: string;
 };
 
+/** A family's name set in itself, its subset loaded once it is in view. */
+function FontName({ font, media, className, weight }: { font: TextFont; media: string; className?: string; weight?: number }) {
+  const ref = useFontName<HTMLSpanElement>(font, media);
+  return <span ref={ref} className={className} style={{ fontFamily: nameFamily(font), fontWeight: weight }}>{font.family}</span>;
+}
+
 /** The Text panel: up to four blocks; the picked one's words, placement, font and type settings. */
-export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete }: Props) {
+export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, boxes, aspect, media }: Props) {
   const { design } = api;
   const block = design.texts.find((t) => t.id === selected) ?? null;
   const [fontOpen, setFontOpen] = useState(false);
@@ -46,6 +47,11 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete }
   const set = (patch: Partial<TextBlock>, live?: boolean) => block && api.change({ kind: "text", text: block.id, patch }, live);
 
   const font = block ? fontById(block.font) : undefined;
+  const weights = font ? weightsOf(font) : [];
+  // where each position puts the block: its turned box against the margin, as the engine laid it out
+  const half = block ? turnedShare(boxes.find((b) => b.id === block.id) ?? estimateBox(block), block.rotate, aspect) : null;
+  const showsEffect = design.layers.some((l) => !l.hidden && l.opacity > 0);
+  const apple = useApple();
 
   return (
     <>
@@ -61,8 +67,8 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete }
           <div className={fx.textChips} role="listbox" aria-label="Text blocks">
             {design.texts.map((t) => (
               <button key={t.id} type="button" role="option" aria-selected={t.id === selected} className={fx.textChip} onClick={() => onSelect(t.id)}>
-                <span style={{ fontFamily: fontStack(t) }}>{t.text || "Empty"}</span>
-                <small>{TEXT_PLACEMENTS.find((p) => p.id === t.placement)?.label}</small>
+                <span>{t.text.split("\n")[0].trim() || "Empty"}</span>
+                <small>{fontById(t.font)?.family} · {TEXT_PLACEMENTS.find((p) => p.id === t.placement)?.label}</small>
               </button>
             ))}
           </div>
@@ -94,12 +100,15 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete }
               <small aria-live="polite">{[...block.text].length} / {MAX_TEXT_LENGTH}</small>
             </label>
             <Switcher id="text-placement" label="Placement" value={block.placement} onChange={(placement) => set({ placement })} options={TEXT_PLACEMENTS.map((p) => ({ value: p.id, label: p.label }))} />
-            <p id={`text-placement-${block.placement}-panel`} role="tabpanel" aria-labelledby={`text-placement-${block.placement}`} className={styles.note}>{TEXT_PLACEMENTS.find((p) => p.id === block.placement)?.about}</p>
+            <p id={`text-placement-${block.placement}-panel`} role="tabpanel" aria-labelledby={`text-placement-${block.placement}`} className={styles.note}>
+              {TEXT_PLACEMENTS.find((p) => p.id === block.placement)?.about}
+              {block.placement !== "over" && !showsEffect ? " Add an effect to see it." : null}
+            </p>
           </Group>
           <Group title="Type">
             <div className={fx.fontRow}>
               <button ref={fontButton} type="button" className={fx.fontButton} aria-haspopup="dialog" aria-expanded={fontOpen} aria-label={`Font: ${font?.family}. Choose another`} onClick={() => setFontOpen(!fontOpen)}>
-                <span style={{ fontFamily: fontStack(block), fontWeight: block.weight }}>{font?.family}</span>
+                {font ? <FontName font={font} media={media} /> : null}
                 <small>{FONT_GROUPS.find((g) => g.id === font?.group)?.label}</small>
                 <ChevronDown size={14} aria-hidden="true" />
               </button>
@@ -110,8 +119,8 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete }
                     <OptionGroup key={group.id} label={group.label} count={fonts.length} columns="list">
                       {fonts.map((f, i) => (
                         <Option key={f.id} label={f.family} selected={f.id === block.font} focusable={fonts.some((x) => x.id === block.font) ? f.id === block.font : i === 0} onSelect={() => { set({ font: f.id, weight: Math.min(f.weights[1], Math.max(f.weights[0], block.weight)) }); setFontOpen(false); fontButton.current?.focus(); }}>
-                          <span className={styles.listName} style={{ fontFamily: fontStack({ font: f.id }) }}>{f.family}</span>
-                          <span className={styles.listMeta}>{f.weights[0] === f.weights[1] ? f.weights[0] : `${f.weights[0]}–${f.weights[1]}`}</span>
+                          <FontName font={f} media={media} className={styles.listName} />
+                          <span className={styles.listMeta}>{f.cut === "variable" ? `${f.weights[0]}–${f.weights[1]}` : f.cut.join(" · ")}</span>
                         </Option>
                       ))}
                     </OptionGroup>
@@ -119,8 +128,8 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete }
                 })}
               </Picker>
             </div>
-            {font && font.weights[0] !== font.weights[1] ? (
-              <Slider label="Weight" value={block.weight} min={font.weights[0]} max={font.weights[1]} step={100} onLive={(v) => set({ weight: v }, true)} onCommit={api.commit} />
+            {weights.length > 1 ? (
+              <Slider label="Weight" value={block.weight} min={weights[0]} max={weights[weights.length - 1]} step={weights[1] - weights[0]} onLive={(v) => set({ weight: v }, true)} onCommit={api.commit} />
             ) : null}
             <Slider label="Size" value={Math.round(block.size * 1000) / 10} min={2} max={60} step={0.5} unit="%" onLive={(v) => set({ size: v / 100 }, true)} onCommit={api.commit} />
             <Slider label="Spacing" name="Letter spacing" value={block.spacing} min={-0.1} max={0.5} step={0.01} onLive={(v) => set({ spacing: v }, true)} onCommit={api.commit} />
@@ -136,7 +145,7 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete }
               </div>
             </div>
           </Group>
-          <Group title="Look and place">
+          <Group title="Colour and place">
             <div className={fx.roles}>
               <RoleSwatch label="Colour" colour={block.colour} open={colourOpen} onClick={() => setColourOpen(!colourOpen)} />
             </div>
@@ -149,12 +158,13 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete }
               <span className={styles.fieldLabel}>Position</span>
               <div className={fx.positions} role="group" aria-label="Position">
                 {POSITIONS.map((p) => {
-                  const on = Math.abs(block.x - p.x) < 0.01 && Math.abs(block.y - p.y) < 0.01;
-                  return <button key={p.label} type="button" aria-label={p.label} aria-pressed={on} data-tip={p.label} onClick={() => set({ x: p.x, y: p.y, align: p.align })}><i /></button>;
+                  const at = placeAt(p.id, half!);
+                  const on = Math.abs(block.x - at.x) < 0.005 && Math.abs(block.y - at.y) < 0.005 && block.align === at.align;
+                  return <button key={p.id} type="button" aria-label={p.label} aria-pressed={on} data-tip={p.label} onClick={() => set(at)}><i /></button>;
                 })}
               </div>
             </div>
-            <p className={styles.note}>On the picture: drag to move (it snaps to the centre), the side handles set the width, the corner sets the size, the round one turns it. Arrow keys nudge a focused block, Shift for ten.</p>
+            <p className={styles.note}>On the picture: drag to move (it holds to the middle, the thirds, the margins and other blocks; {apple ? "⌘" : "Ctrl"} moves it freely), the side handles set the width, the corner the size, the round one turns it. Arrow keys nudge a chosen block, Shift for ten.</p>
           </Group>
         </>
       ) : design.texts.length ? (

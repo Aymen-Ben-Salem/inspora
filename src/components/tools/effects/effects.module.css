@@ -176,11 +176,12 @@
 .seam { position: absolute; top: 0; bottom: 0; z-index: 1; background: var(--desk); pointer-events: none; }
 /* A text block crossing the frame's middle snaps to it, and a line says so. */
 .guide { position: absolute; z-index: 2; background: #fff; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.4); pointer-events: none; }
-.guide[data-axis="x"] { top: 0; bottom: 0; left: 50%; width: 1px; }
-.guide[data-axis="y"] { top: 50%; right: 0; left: 0; height: 1px; }
+.guide[data-axis="x"] { top: 0; bottom: 0; width: 1px; margin-left: -0.5px; }
+.guide[data-axis="y"] { right: 0; left: 0; height: 1px; margin-top: -0.5px; }
 
-/* Text blocks: words over the picture, with handles once chosen. Until the engine draws text (ticket 14), In and
-   Inside show as type over the picture too. */
+/* Text blocks: the engine sets the letters (ticket 14); each block's box lies over them, laid out as the engine laid
+   them out, to take a press, a drag and the keys, with handles once chosen. Where the engine can't run, the page sets
+   the words in the box itself, over the picture as it is. */
 .textBox {
   position: absolute;
   z-index: 3;
@@ -194,6 +195,9 @@
   user-select: none;
   touch-action: none;
 }
+.textBox[data-drawn="engine"] { padding: 0; }
+/* the brush paints over text: a block takes no press while a mask is painted */
+.stageBox[data-tool="paint"] .textBox { pointer-events: none; }
 .textBox:hover { box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7), 0 0 0 2px rgb(0 0 0 / 0.18); }
 .textBox[data-selected], .textBox:focus-visible { box-shadow: 0 0 0 1px #fff, 0 0 0 2.5px rgb(0 0 0 / 0.45); }
 .textWords { display: block; }
@@ -207,6 +211,12 @@
   touch-action: none;
 }
 .handle::before, .turn::before { content: ""; position: absolute; inset: -8px; }
+/* a finger needs more to hold than a pointer: about 40 px round each handle */
+@media (pointer: coarse) {
+  .handle::before, .turn::before { inset: -14px; }
+  .turn { top: -38px; }
+  .turn::after { height: 24px; }
+}
 .handle[data-at="w"], .handle[data-at="e"] { top: 50%; width: 8px; height: 20px; margin-top: -10px; border-radius: 4px; cursor: ew-resize; }
 .handle[data-at="w"] { left: -4px; }
 .handle[data-at="e"] { right: -4px; }

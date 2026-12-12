@@ -1,4 +1,6 @@
 import { effectById } from "../table";
+import type { TextBlock } from "../design";
+import { readTexts } from "../text/words";
 import type { Effect, Size } from "./effect";
 import { type Placement, compose, placementKey, SHADERS as COMPOSE_SHADERS } from "./gpu/compose";
 import { failureMessage, RenderError } from "./errors";
@@ -6,13 +8,15 @@ import { Gpu, type Surface } from "./gpu/gpu";
 import { present, sample, SHADERS as PASS_SHADERS, type Source } from "./gpu/passes";
 import { post, SHADERS as TONE_SHADERS } from "./gpu/tone";
 import { frameRect, WHOLE } from "./framing";
-import { type CacheBackend, createLayerCache, type StackLayer } from "./layers";
+import { type CacheBackend, createLayerCache, hash, type StackLayer } from "./layers";
 import { type DeviceHints, deviceClass, fitWithin, type Limits, limitsFor } from "./limits";
 import { BROKEN, checkPicture, fileTooLarge, readPictureHeader } from "./picture";
 import type { PictureResult, PictureSource, RenderJob, RenderResult, Timings } from "./protocol";
 import { loadEffect } from "./registry";
 import { type Control, createScheduler, draftSize } from "./schedule";
 import { type LayerLook, settleLayer } from "./values";
+import { placeText, SHADERS as TEXT_SHADERS, textBoxes, textPlate } from "./text";
+import { createTextFonts } from "./text-fonts";
 
 // The engine itself, as it runs in its worker (ADR 0001): one WebGL2 context on an OffscreenCanvas, the picture as a
 // texture, the layer cache, and one render at a time through the scheduler. The worker file only passes messages.
@@ -39,19 +43,24 @@ type Drawn = Extract<RenderResult, { status: "done" | "failed" }>;
 const RESET = "The graphics card was reset. Drawing again in a moment…";
 
 // the engine's own passes, built at start; each effect's (its helpers' included) are built when it first loads
-const ENGINE_SHADERS = [FLATTEN, ...PASS_SHADERS, ...TONE_SHADERS, ...COMPOSE_SHADERS];
+const ENGINE_SHADERS = [FLATTEN, ...PASS_SHADERS, ...TONE_SHADERS, ...COMPOSE_SHADERS, ...TEXT_SHADERS];
+
+/** The text's plates: the picture with its In text, the Inside letters, the Over letters. */
+type PlateKind = "in" | "inside" | "over";
 
 export type Runtime = ReturnType<typeof createRuntime>;
 
 /**
  * Starts the engine on a canvas of its own. Throws a RenderError when the device can't run it (no WebGL2 here):
  * the page then shows the picture as it is, with that message. `load` fetches an effect's module: tests give their own.
+ * `media` is the media storage's address, where the text fonts are.
  */
 export function createRuntime(
   canvas: OffscreenCanvas,
   hints: DeviceHints,
-  events: { onContext(lost: boolean): void; onProgress(job: RenderJob, value: number): void },
+  events: { onContext(lost: boolean): void; onProgress(job: RenderJob, value: number): void; onRedraw?(): void },
   load: (id: string) => Promise<Effect> | null = loadEffect,
+  options: { media?: string } = {},
 ) {
   const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false }) as WebGL2RenderingContext | null;
   if (!gl) throw new RenderError("This browser can’t run Image Effects: WebGL 2 isn’t available here.");
@@ -73,6 +82,25 @@ export function createRuntime(
   const cache = createLayerCache<Surface, EngineLayer>(limits.cacheBytes);
   let compiled = new WeakSet<Effect>(); // effects whose shaders this Gpu has prepared
   void gpu.prepare(ENGINE_SHADERS);
+  const fonts = createTextFonts(options.media ?? "");
+  fonts.onLanded(() => events.onRedraw?.());
+  // the last plate of each kind, kept while what it shows stays the same (a slider on a layer draws no text again)
+  const plates = new Map<PlateKind, { key: string; surface: Surface }>();
+  const plate = (kind: PlateKind, key: string, make: () => Surface): Surface => {
+    const kept = plates.get(kind);
+    if (kept?.key === key) return kept.surface;
+    if (kept && !lost) gpu.release(kept.surface);
+    const surface = make();
+    plates.set(kind, { key, surface });
+    return surface;
+  };
+  const dropPlates = (keep: ReadonlySet<PlateKind> = new Set()) => {
+    for (const [kind, kept] of plates) {
+      if (keep.has(kind)) continue;
+      if (!lost) gpu.release(kept.surface);
+      plates.delete(kind);
+    }
+  };
 
   /** The decoded picture, scaled to fit the device on its way in, oriented as its file says. */
   async function decode(blob: Blob, width: number, height: number): Promise<ImageBitmap> {
@@ -103,7 +131,10 @@ export function createRuntime(
     }
   }
 
-  const releaseAll = () => cache.clear({ release: (s) => (lost ? undefined : gpu.release(s)) });
+  const releaseAll = () => {
+    cache.clear({ release: (s) => (lost ? undefined : gpu.release(s)) });
+    dropPlates();
+  };
 
   async function setPicture(source: PictureSource): Promise<PictureResult> {
     const seq = ++pictureSeq;
@@ -205,14 +236,38 @@ export function createRuntime(
       const engine = await engineLayer(layer, skipped);
       if (engine) layers.push(engine);
     }
+    // the text: its fonts loaded (or given up on for now), then In text drawn into what the layers work on
+    const texts: readonly TextBlock[] = readTexts(job.texts ?? []);
+    const missingFonts = texts.length ? await fonts.ready(texts) : [];
     await control.checkpoint();
+    const said = (blocks: readonly TextBlock[]) => hash(JSON.stringify([blocks, size.width, size.height, missingFonts]));
+    const ins = texts.filter((t) => t.placement === "in" && t.text.trim());
+    const inside = texts.filter((t) => t.placement === "inside"); // an emptied Inside block still keeps the layers to its (no) letters
+    const over = texts.filter((t) => t.placement === "over" && t.text.trim());
+    const used = new Set<PlateKind>([...(ins.length ? ["in" as const] : []), ...(inside.length ? ["inside" as const] : []), ...(over.length ? ["over" as const] : [])]);
+    dropPlates(used);
+    let from = source;
+    if (ins.length) {
+      const key = `${source.key}|in ${said(ins)}`;
+      const surface = plate("in", key, () => {
+        const ground = sample(gpu, source, size.width, size.height);
+        let letters: Surface | null = null;
+        try {
+          letters = textPlate(gpu, ins, size);
+          return placeText(gpu, ground, { over: letters });
+        } finally {
+          gpu.release(ground, letters);
+        }
+      });
+      from = { surface, rect: WHOLE, key };
+    }
     const effects: Timings["effects"][number][] = [];
     const backend: CacheBackend<Surface, EngineLayer> = {
-      ground: () => sample(gpu, source, size.width, size.height),
+      ground: () => sample(gpu, from, size.width, size.height),
       async effect(layer, input) {
         const t0 = performance.now();
-        const from: Source = input ? { surface: input.surface, rect: WHOLE, key: input.key } : source;
-        const drawn = await layer.effect.render(gpu, { source: from, size, full, values: layer.values, colours: layer.colours, tone: layer.tone, grain: layer.post.grain, seed: layer.seed });
+        const on: Source = input ? { surface: input.surface, rect: WHOLE, key: input.key } : from;
+        const drawn = await layer.effect.render(gpu, { source: on, size, full, values: layer.values, colours: layer.colours, tone: layer.tone, grain: layer.post.grain, seed: layer.seed });
         const out = post(gpu, drawn, layer.post, layer.colours.paper, layer.seed, !layer.effect.ownGrain);
         if (job.timed) gpu.sync(out);
         effects.push({ id: layer.id, ms: performance.now() - t0 });
@@ -222,10 +277,29 @@ export function createRuntime(
       release: (s) => gpu.release(s),
       bytes: (s) => s.bytes,
     };
-    const final = await cache.render(`${source.key}|${size.width}x${size.height}|${full.width}x${full.height}`, layers, backend, (p) => control.checkpoint(p));
-    const pixels = job.pixels ? (gpu.read(final) as Uint8Array) : undefined;
-    const bitmap = show(final, size, job.timed);
-    return { status: "done", bitmap, width: size.width, height: size.height, timings: { total: performance.now() - started, effects }, skipped, pixels };
+    const stack = await cache.render(`${from.key}|${size.width}x${size.height}|${full.width}x${full.height}`, layers, backend, (p) => control.checkpoint(p));
+    // Inside, then Over: a new surface, given back once shown (the stack stays the cache's)
+    let final = stack;
+    if (inside.length || over.length) {
+      const ground = inside.length ? sample(gpu, from, size.width, size.height) : null;
+      try {
+        final = placeText(gpu, stack, {
+          ground,
+          inside: inside.length ? plate("inside", `inside ${said(inside)}`, () => textPlate(gpu, inside, size, "#000000")) : null,
+          over: over.length ? plate("over", `over ${said(over)}`, () => textPlate(gpu, over, size)) : null,
+        });
+      } finally {
+        gpu.release(ground);
+      }
+    }
+    try {
+      const pixels = job.pixels ? (gpu.read(final) as Uint8Array) : undefined;
+      const bitmap = show(final, size, job.timed);
+      const boxes = texts.length ? textBoxes(texts, size) : [];
+      return { status: "done", bitmap, width: size.width, height: size.height, timings: { total: performance.now() - started, effects }, skipped, pixels, texts: boxes, missingFonts };
+    } finally {
+      if (final !== stack) gpu.release(final);
+    }
   }
 
   /** The picture as it is, framed and sized as the render would have been; undefined when even that can't be drawn. */

@@ -1,8 +1,8 @@
 "use client";
 
 import { type RefObject, useEffect, useRef, useState } from "react";
-import type { Framing, Layer } from "@/features/tools/effects/design";
-import { type Engine, type RenderJob, showFrame, startEngine } from "@/features/tools/effects/engine";
+import type { Framing, Layer, TextBlock } from "@/features/tools/effects/design";
+import { type Engine, type RenderJob, showFrame, startEngine, type TextBox } from "@/features/tools/effects/engine";
 import { drawnKey, renderSize } from "@/features/tools/effects/stage";
 import type { EnginePicture } from "./pictures";
 import { stageRenderEnded, stageRenderStarted } from "./tiles";
@@ -11,7 +11,8 @@ import { stageRenderEnded, stageRenderStarted } from "./tiles";
 // `bitmaprenderer` canvas shows. While a drag runs the stage asks for drafts, at half the size; once the hand rests or
 // lets go, for the full picture. A new design crossfades in over the last frame; drags, the compare hold and a new
 // frame's size show at once. A render that fails shows the picture as it is with words saying why, and a lost GPU
-// context draws again when it comes back.
+// context draws again when it comes back. The engine sets the text blocks too, and says how it laid each one out, so
+// the stage's boxes and handles fit the letters; a font that comes late draws the design again when it lands.
 
 /** The stage's long side at most, in pixels: the size the performance minimums are measured at (ticket 04). */
 export const STAGE_MAX_SIDE = 1536;
@@ -27,7 +28,8 @@ export type StageDraw = {
   source: EnginePicture | null;
   framing: Framing;
   layers: readonly Layer[];
-  /** The picture as it is, with no layers (Compare). */
+  texts: readonly TextBlock[];
+  /** The picture as it is, with no layers or text (Compare). */
   plain: boolean;
   /** A drag is running: drafts until it rests. */
   live: boolean;
@@ -45,7 +47,7 @@ const reduceMotion = () => typeof window !== "undefined" && window.matchMedia("(
  * render failed, and why, if so, this device can't run the engine at all; and a slow full render's progress, with
  * ways to cancel it and to draw it again.
  */
-export function useStageFrames(canvasRef: RefObject<HTMLCanvasElement | null>, coverRef: RefObject<HTMLCanvasElement | null>, draw: StageDraw) {
+export function useStageFrames(canvasRef: RefObject<HTMLCanvasElement | null>, coverRef: RefObject<HTMLCanvasElement | null>, draw: StageDraw, media: string) {
   const engine = useRef<Engine | null>(null);
   const [unsupported, setUnsupported] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<string | null>(null);
@@ -54,6 +56,9 @@ export function useStageFrames(canvasRef: RefObject<HTMLCanvasElement | null>, c
   // a slow full render's progress (null until it reports any), and whether the last one was cancelled
   const [work, setWork] = useState<{ progress: number | null } | null>(null);
   const [cancelled, setCancelled] = useState(false);
+  // how the engine laid each text block out in the frame on screen, and the fonts it is still without
+  const [boxes, setBoxes] = useState<readonly TextBox[]>([]);
+  const [missingFonts, setMissingFonts] = useState<readonly string[]>([]);
   const track = useRef({ sent: "", drawn: null as string | null, plain: false, size: "", settleTimer: 0, slowTimer: 0, frame: 0, last: null as Sent | null, resizedAt: 0 });
   const sourceKey = draw.source?.key ?? null;
   const source = useRef(draw.source);
@@ -63,7 +68,7 @@ export function useStageFrames(canvasRef: RefObject<HTMLCanvasElement | null>, c
 
   // The engine starts first, so the effects after this one find it in the same commit.
   useEffect(() => {
-    const started = startEngine();
+    const started = startEngine({ media });
     let live = true;
     engine.current = started;
     started.ready.catch((error: unknown) => live && setUnsupported(error instanceof Error ? error.message : "This browser can’t run Image Effects."));
@@ -72,6 +77,8 @@ export function useStageFrames(canvasRef: RefObject<HTMLCanvasElement | null>, c
       engine.current = null;
       started.dispose();
     };
+    // the media storage's address is the page's, for the page's life
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // The picture goes to the engine, which checks and decodes it off the page.
@@ -139,6 +146,10 @@ export function useStageFrames(canvasRef: RefObject<HTMLCanvasElement | null>, c
       }
       if (result.status === "done") {
         setProblem(null);
+        if (!sent.plain) {
+          setBoxes(result.texts);
+          setMissingFonts((was) => (was.join() === result.missingFonts.join() ? was : result.missingFonts));
+        }
         show(result.bitmap, sent);
       } else if (result.status === "failed") {
         setProblem(result.message);
@@ -157,20 +168,26 @@ export function useStageFrames(canvasRef: RefObject<HTMLCanvasElement | null>, c
     s.frame = requestAnimationFrame(() => send(sent));
   };
 
-  // A lost GPU context draws the last design again when it comes back.
+  // A lost GPU context draws the last design again when it comes back, and a late font when it lands.
   useEffect(() => {
     const stage = engine.current;
     if (!stage) return;
-    return stage.onContext((lost) => {
+    const again = () => {
       const last = track.current.last;
-      if (!lost && last) request({ ...last, crossfade: false }, true);
-    });
+      if (last) request({ ...last, crossfade: false }, true);
+    };
+    const offContext = stage.onContext((lost) => !lost && again());
+    const offRedraw = stage.onRedraw(again);
+    return () => {
+      offContext();
+      offRedraw();
+    };
     // request reads only refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const ready = loaded !== null && loaded === sourceKey && draw.box.w > 0 && draw.box.h > 0;
-  const drawn = ready ? JSON.stringify([loaded, draw.plain ? null : drawnKey(draw.layers), draw.framing]) : null;
+  const drawn = ready ? JSON.stringify([loaded, draw.plain ? null : [drawnKey(draw.layers), draw.texts], draw.framing]) : null;
   const size = renderSize(draw.box, typeof window === "undefined" ? 1 : window.devicePixelRatio, STAGE_MAX_SIDE);
 
   useEffect(() => {
@@ -185,7 +202,7 @@ export function useStageFrames(canvasRef: RefObject<HTMLCanvasElement | null>, c
       drawn,
       plain: draw.plain,
       crossfade: !draw.live && !resizing,
-      job: { quality, width: size.width, height: size.height, framing: draw.framing, layers: draw.plain ? [] : draw.layers },
+      job: { quality, width: size.width, height: size.height, framing: draw.framing, layers: draw.plain ? [] : draw.layers, texts: draw.plain ? [] : draw.texts },
     });
     clearTimeout(s.settleTimer);
     if (draw.live || resizing) {
@@ -214,5 +231,5 @@ export function useStageFrames(canvasRef: RefObject<HTMLCanvasElement | null>, c
     if (last) request({ ...last, crossfade: false }, true);
   };
 
-  return { showing, loading: Boolean(sourceKey) && loaded !== sourceKey && !problem && !unsupported, problem, unsupported, work, cancelled, cancel, drawFull };
+  return { showing, loading: Boolean(sourceKey) && loaded !== sourceKey && !problem && !unsupported, problem, unsupported, work, cancelled, cancel, drawFull, boxes, missingFonts };
 }

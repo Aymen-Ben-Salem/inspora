@@ -22,7 +22,7 @@ const DEVICE_MINUTES = Number(process.env.SAFARI_CHECK_MINUTES || 20); // the mo
 const SILENT_S = 150; // no word from the page for this long: it crashed or hung, so open it again
 const STALLED_S = 20 * 60; // no new step for this long: give up on the device
 const MAX_OPENS = 10;
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".png": "image/png" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".png": "image/png", ".woff2": "font/woff2" };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const stamp = () => new Date().toISOString();

@@ -22,10 +22,13 @@ const HINTS = { userAgent: "test", maxTouchPoints: 0 };
 const JOB: RenderJob = { quality: "full", width: 10, height: 10, framing: CENTRED, layers: [] };
 
 describe("the engine's client", () => {
-  it("starts the worker with what the page knows about the device", () => {
+  it("starts the worker with what the page knows about the device, and where the text fonts are stored", () => {
     const w = fakeWorker();
     createEngine(() => w.worker, HINTS);
-    expect(w.sent).toEqual([{ type: "init", hints: HINTS }]);
+    expect(w.sent).toEqual([{ type: "init", hints: HINTS, media: "" }]);
+    const v = fakeWorker();
+    createEngine(() => v.worker, HINTS, { media: "https://media.example" });
+    expect(v.sent).toEqual([{ type: "init", hints: HINTS, media: "https://media.example" }]);
   });
 
   it("gives the device's message to everything once the engine can't run here", async () => {
@@ -63,7 +66,7 @@ describe("the engine's client", () => {
     const w = fakeWorker(), engine = createEngine(() => w.worker, HINTS);
     const pending = engine.render(JOB), id = (w.sent.at(-1) as { id: number }).id;
     const lost = null as unknown as ImageBitmap; // Safari's stand-in for a bitmap it couldn't send
-    w.reply({ type: "rendered", id, result: { status: "done", bitmap: lost, width: 10, height: 10, timings: { total: 1, effects: [] }, skipped: [] } });
+    w.reply({ type: "rendered", id, result: { status: "done", bitmap: lost, width: 10, height: 10, timings: { total: 1, effects: [] }, skipped: [], texts: [], missingFonts: [] } });
     expect(await pending).toEqual({ status: "failed", message: "This browser couldn’t show the design, perhaps for lack of memory. Try a smaller size, or close other tabs." });
     const failing = engine.render(JOB), next = (w.sent.at(-1) as { id: number }).id;
     w.reply({ type: "rendered", id: next, result: { status: "failed", message: "This device can’t draw that.", still: lost } });

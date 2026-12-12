@@ -6,7 +6,7 @@ import { bloomHalo } from "../engine/gpu/tone";
 import { blur, blur3, smooth, steadyTone, toned } from "../engine/grid";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
 import { type Kept, keptFor, keptLaidOut } from "../engine/helpers/kept";
-import { fieldOf, readGrid } from "../engine/helpers/read";
+import { fieldOf, gridSurface, readGrid } from "../engine/helpers/read";
 import { fieldEAOf, guided } from "../engine/helpers/tone-ea";
 import { ghash } from "../engine/random";
 
@@ -417,7 +417,132 @@ function outlined(grid: Uint8Array, V: Float32Array, cols: number, rows: number,
   return { lay, haze, hw, hh };
 }
 
+// Outline on the GPU, as slopeOf and outlined work it out. The toned light twice over, for its blurs at the two whole
+// radii either side of the Gaussian's (gaussian, above); then its Sobel slope through the line's curve.
+const OUTLINE_LIGHT = `
+uniform sampler2D u_light;
+void main() {
+  float l = texelFetch(u_light, ivec2(gl_FragCoord.xy), 0).r;
+  o_col = vec4(l, l, 0.0, 1.0);
+}`;
+
+const OUTLINE_SLOPE = `
+uniform sampler2D u_blurred; // the light at the two radii (r, g)
+uniform float u_mix;         // how far between them the Gaussian lies
+uniform float u_nrm;         // the slope a step of height 1 gives, as 1
+uniform vec2 u_lines;        // the line's curve: from, to
+float at(ivec2 p) {
+  vec2 b = texelFetch(u_blurred, clamp(p, ivec2(0), ivec2(u_size) - 1), 0).rg;
+  return b.x + (b.y - b.x) * u_mix;
+}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float a = at(p + ivec2(-1, -1)), b = at(p + ivec2(0, -1)), c = at(p + ivec2(1, -1)), d = at(p + ivec2(-1, 0)), f = at(p + ivec2(1, 0));
+  float g = at(p + ivec2(-1, 1)), h = at(p + ivec2(0, 1)), i = at(p + ivec2(1, 1));
+  float gx = c + 2.0 * f + i - a - 2.0 * d - g, gy = g + 2.0 * h + i - a - 2.0 * b - c, s = sqrt(gx * gx + gy * gy) * u_nrm;
+  o_col = vec4(smooth01(u_lines.x, u_lines.y, s) * (0.3 + min(1.3, s * 2.0)) + min(s, u_lines.x) * 0.8 * smooth01(0.35, 0.75, at(p)), 0.0, 0.0, 1.0);
+}`;
+
+// The drawing: the picture washed toward the paper, the tint exposed by the line (on a dark paper the light screened
+// over it); with u_core, the light alone, for the bloom.
+const OUTLINE_LAY = `
+uniform sampler2D u_slope;
+uniform sampler2D u_grid;
+uniform vec3 u_ink;   // the tint, each channel at least 0.04
+uniform vec3 u_paper;
+uniform float u_keep;
+uniform bool u_dark;
+uniform bool u_core;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  float v = texelFetch(u_slope, p, 0).r;
+  vec3 b = u_paper + (texelFetch(u_grid, p, 0).rgb - u_paper) * u_keep, e = v > 0.0 ? 1.0 - exp(-u_ink * v * 3.4) : vec3(0.0);
+  o_col = vec4(u_dark ? (u_core ? e : b + (1.0 - b) * e) : b + (u_ink - b) * (1.0 - exp(-v * 3.0)), 1.0);
+}`;
+
+// The light averaged down to the bloom's grid, each cell the mean of the cells it covers (shrink), and weighted by its
+// brightness: the strong lines bloom most.
+const OUTLINE_SHRINK = `
+uniform sampler2D u_core;
+uniform ivec2 u_from; // the drawing's grid
+void main() {
+  ivec2 o = ivec2(gl_FragCoord.xy), to = ivec2(u_size);
+  ivec2 a = o * u_from / to, b = max(a + 1, (o + 1) * u_from / to);
+  vec3 s = vec3(0.0);
+  for (int j = 0; j < 8; j++) {
+    if (a.y + j >= b.y) break;
+    for (int i = 0; i < 8; i++) {
+      if (a.x + i >= b.x) break;
+      s += texelFetch(u_core, ivec2(a.x + i, a.y + j), 0).rgb;
+    }
+  }
+  vec3 hd = s / float((b.y - a.y) * (b.x - a.x));
+  o_col = vec4(hd * (0.25 + 0.75 * smooth01(0.15, 0.6, dot(hd, LUMA))), 1.0);
+}`;
+
+// The bloom: the weighted light blurred at three widths (each the blend of two radii), added, leaning to the tint, with
+// a little dither so the haze has no bands.
+const OUTLINE_HAZE = `
+uniform sampler2D u_a1;
+uniform sampler2D u_b1;
+uniform sampler2D u_a2;
+uniform sampler2D u_b2;
+uniform sampler2D u_a3;
+uniform sampler2D u_b3;
+uniform vec3 u_mix;
+uniform vec3 u_tint;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 b1 = mix(texelFetch(u_a1, p, 0).rgb, texelFetch(u_b1, p, 0).rgb, u_mix.x);
+  vec3 b2 = mix(texelFetch(u_a2, p, 0).rgb, texelFetch(u_b2, p, 0).rgb, u_mix.y);
+  vec3 b3 = mix(texelFetch(u_a3, p, 0).rgb, texelFetch(u_b3, p, 0).rgb, u_mix.z);
+  vec3 dn = (vec3(ghash(p.x, p.y, 0), ghash(p.x, p.y, 1), ghash(p.x, p.y, 2)) - 0.5) * 1.5;
+  o_col = vec4(clamp(floor((b1 * 0.8 + b2 * 2.1 + b3 * 1.1) * u_tint * 255.0 + dn + 0.5), 0.0, 255.0) / 255.0, 1.0);
+}`;
+
+/** The two whole radii of three boxes either side of a Gaussian of σ, and how far between them it lies (gaussian's blend). */
+function boxesFor(sigma: number) {
+  const v = sigma * sigma, r0 = Math.floor((Math.sqrt(1 + 4 * v) - 1) / 2), v0 = r0 * (r0 + 1), v1 = (r0 + 1) * (r0 + 2);
+  return { r0, mix: Math.min(1, Math.max(0, (v - v0) / (v1 - v0))) };
+}
+
+/**
+ * Outline's drawing and, on a dark paper, its bloom, as slopeOf and outlined work them out, on the GPU: surfaces on
+ * their grids, which the caller releases. A dozen small passes, so a drag of any of its settings only redraws.
+ */
+function outlineOnGpu(gpu: Gpu, input: Pick<EffectInput, "source">, grid: Uint8Array, cols: number, rows: number, slope: SlopeLook, look: OutlineLook): { lay: Surface; haze: Surface | null } {
+  const L = keptFor(lightKept, grid, `${slope.contrast}|${slope.light}`, () => toned(fieldOf(grid, cols, rows), slope.contrast, slope.light));
+  const fw = rows * (0.001 + 0.0045 * slope.weight), sd = rows * (1 - slope.detail) * 0.002, sig = Math.max(0.7, Math.sqrt((fw / 2.355) ** 2 + sd * sd)), { r0, mix } = boxesFor(sig);
+  const light = gpu.uploadKept(cols, rows, "r32f", L), twice = gpu.target(cols, rows, gpu.float);
+  gpu.draw(OUTLINE_LIGHT, twice, { u_light: light });
+  const blurred = blur3Surface(gpu, twice, [r0, r0 + 1, 0, 0]), V = gpu.target(cols, rows, gpu.floatOne), t0 = 0.012 + (1 - slope.thresh) * 0.12;
+  gpu.draw(OUTLINE_SLOPE, V, { u_blurred: blurred, u_mix: mix, u_nrm: (Math.max(1, sig) * 2.5066) / 8, u_lines: [t0, t0 + 0.2] });
+  gpu.release(light, twice, blurred);
+  const pic = gridSurface(gpu, input.source, cols, rows), dark = lum(look.paper) < 0.5, lay = gpu.target(cols, rows); // bytes, as outlined's
+  const shared = { u_slope: V, u_grid: pic, u_ink: look.ink.map((v) => Math.max(0.04, v / 255)), u_paper: look.paper.map((v) => v / 255), u_keep: look.wash > 0 ? look.wash ** 1.5 : 0, u_dark: dark };
+  gpu.draw(OUTLINE_LAY, lay, { ...shared, u_core: false });
+  if (!dark) {
+    gpu.release(V, pic);
+    return { lay, haze: null };
+  }
+  const core = gpu.target(cols, rows);
+  gpu.draw(OUTLINE_LAY, core, { ...shared, u_core: true });
+  gpu.release(V, pic);
+  const hh = Math.max(16, Math.min(rows, 360)), hw = Math.max(8, Math.round((hh * cols) / rows)), weighted = gpu.target(hw, hh, gpu.float);
+  gpu.draw(OUTLINE_SHRINK, weighted, { u_core: core, u_from: [cols, rows] });
+  gpu.release(core);
+  const widths = [0.008, 0.024, 0.055].map((w) => boxesFor(hh * w)), blurs = widths.flatMap(({ r0 }) => [blur3Surface(gpu, weighted, r0), blur3Surface(gpu, weighted, r0 + 1)]);
+  const ink = look.ink.map((v) => Math.max(0.04, v / 255)), im = Math.max(...ink), haze = gpu.target(hw, hh);
+  gpu.draw(OUTLINE_HAZE, haze, {
+    u_a1: blurs[0], u_b1: blurs[1], u_a2: blurs[2], u_b2: blurs[3], u_a3: blurs[4], u_b3: blurs[5],
+    u_mix: widths.map((w) => w.mix), u_tint: ink.map((v) => 0.7 + 0.3 * (v / im) ** 0.5),
+  });
+  gpu.release(weighted, ...blurs);
+  return { lay, haze };
+}
+
 const edgesKept: Kept<Edges> = new WeakMap();
+const lightKept: Kept<Float32Array> = new WeakMap();
 const inkKept: Kept<Float32Array> = new WeakMap();
 const slopeKept: Kept<Float32Array> = new WeakMap();
 const outlineKept: Kept<Outlined> = new WeakMap();
@@ -507,20 +632,25 @@ export async function inkedLines(gpu: Gpu, input: Pick<EffectInput, "source" | "
   return gpu.uploadKept(cols, rows, "rgba32f", keptFor(inkKept, grid, edgeKey + JSON.stringify(look), () => inkLinesOnCpu(edges, cols, rows, look)));
 }
 
-/** Line art's Outline for a layer: its drawing and bloom on their grids, the slope kept apart from the colours and Tone. Kept. */
-export function outlineOf(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values" | "colours">) {
+/**
+ * Line art's Outline for a layer: its drawing and, on a dark paper, its bloom, as surfaces on their grids, which the
+ * caller releases. Drawn on the GPU on a device that draws into floats; on the CPU otherwise, the slope kept apart from
+ * the colours and Tone, and both kept.
+ */
+export function outlineOf(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values" | "colours">): { lay: Surface; haze: Surface | null } {
   const { cols, rows } = gridOf(input.full, 1100), grid = readGrid(gpu, input.source, cols, rows), slope: SlopeLook = { ...edgeLook(input.values, input.tone), weight: num(input.values, "weight") }, slopeKey = JSON.stringify(slope);
-  const V = keptFor(slopeKept, grid, slopeKey, () => slopeOf(grid, cols, rows, slope));
   const look: OutlineLook = { wash: num(input.values, "wash"), ink: input.colours.ink, paper: input.colours.paper };
-  return { cols, rows, ...keptFor(outlineKept, grid, slopeKey + JSON.stringify(look), () => outlined(grid, V, cols, rows, look)) };
+  if (gpu.float !== "rgba8") return outlineOnGpu(gpu, input, grid, cols, rows, slope, look);
+  const V = keptFor(slopeKept, grid, slopeKey, () => slopeOf(grid, cols, rows, slope)), o = keptFor(outlineKept, grid, slopeKey + JSON.stringify(look), () => outlined(grid, V, cols, rows, look));
+  return { lay: gpu.uploadKept(cols, rows, "rgba8", o.lay), haze: o.haze ? gpu.uploadKept(o.hw, o.hh, "rgba32f", o.haze) : null };
 }
 
 const lineart: Effect = {
-  shaders: [INKED, OUTLINED, SCREEN, MOMENTS, COEFFS, SMOOTHED, LINES, INK_MOMENTS, INK_LINE],
+  shaders: [INKED, OUTLINED, SCREEN, MOMENTS, COEFFS, SMOOTHED, LINES, INK_MOMENTS, INK_LINE, OUTLINE_LIGHT, OUTLINE_SLOPE, OUTLINE_LAY, OUTLINE_SHRINK, OUTLINE_HAZE],
   async render(gpu, input) {
     const { size, full, colours, values } = input, mode = choice(values, "mode"), fullSize = [full.width, full.height];
     if (mode === "outline") {
-      const o = outlineOf(gpu, input), out = gpu.target(size.width, size.height), lay = gpu.uploadKept(o.cols, o.rows, "rgba8", o.lay), haze = o.haze ? gpu.uploadKept(o.hw, o.hh, "rgba32f", o.haze) : null;
+      const { lay, haze } = outlineOf(gpu, input), out = gpu.target(size.width, size.height);
       gpu.draw(OUTLINED, out, { u_full: fullSize, u_lay: lay, u_haze: haze ?? lay, u_glow: Boolean(haze) });
       gpu.release(lay, haze);
       return out;

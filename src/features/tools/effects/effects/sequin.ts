@@ -149,8 +149,18 @@ export type Sewn = {
 
 export type SequinLook = { size: number; colours: number; simplify: number; backdrop: string; finish: string; seed: number };
 
-/** His drawSequin up to the drawing: the layout and colours of the sequins on a W × H frame, from a cols × rows grid. */
-export function sewnOf(data: Uint8Array, gc: number, gr: number, W: number, H: number, P: Float32Array, s: SequinLook): Sewn {
+/**
+ * Where the sequins sit, without their colours: their rows and threads, the picture's cells their colours come from
+ * (`pixels`, three bytes a cell) and the one nearest each sequin's hole (`near`, -1 for none), and the backdrop.
+ */
+export type Laid = Pick<Sewn, "Dm" | "prev" | "backdrop" | "cols" | "rows"> & { readonly X: Float64Array; readonly Y: Float64Array; readonly W: number; readonly H: number; readonly pixels: Uint8Array; readonly near: Int32Array };
+
+// His drawSequin up to the drawing, on a W × H frame from a cols × rows grid, comes in two steps, each kept while what
+// it hangs on stays: the layout (laidOf: Size, Simplify, Backdrop, the seed), then its colours (colouredOf: Colours,
+// Simplify's vote, the finish).
+
+/** His drawSequin's layout: where each sequin sits and the picture's cells its colour is read from. */
+export function laidOf(data: Uint8Array, gc: number, gr: number, W: number, H: number, P: Float32Array, s: Omit<SequinLook, "colours" | "finish">): Laid {
   const Dm = Math.max(5, s.size * 0.0037 * H), A = 0.66 * Dm, B = 0.78 * Dm, r = mulberry32(s.seed * 977 + 13);
   const cw = W / gc, ch = H / gr, n = gc * gr;
   const Lb = new Float32Array(n * 3);
@@ -389,13 +399,12 @@ export function sewnOf(data: Uint8Array, gc: number, gr: number, W: number, H: n
         cellOf[k] = sub.length;
         sub.push(k);
       }
-  const spx = new Uint8Array(sub.length * 3);
+  const pixels = new Uint8Array(sub.length * 3), near = new Int32Array(N);
   sub.forEach((k, i) => {
-    spx[i * 3] = P[k * 3];
-    spx[i * 3 + 1] = P[k * 3 + 1];
-    spx[i * 3 + 2] = P[k * 3 + 2];
+    pixels[i * 3] = P[k * 3];
+    pixels[i * 3 + 1] = P[k * 3 + 1];
+    pixels[i * 3 + 2] = P[k * 3 + 2];
   });
-  const Q = quantise(spx, Math.round(s.colours)), K = Q.cols.length, lab = new Uint8Array(N);
   for (let i = 0; i < N; i++) {
     const ci = Math.min(gc - 1, Math.max(0, (X[i] / cw) | 0)), cj = Math.min(gr - 1, Math.max(0, (Y[i] / ch) | 0));
     let best = -1, bd = 1e9;
@@ -407,8 +416,38 @@ export function sewnOf(data: Uint8Array, gc: number, gr: number, W: number, H: n
           best = cellOf[k];
         }
       }
-    lab[i] = best >= 0 ? Q.lab[best] : 0;
+    near[i] = best;
   }
+  // the photo's own backdrop, kept as it is (a white sweep stays white, a dark one dark), smoothed, and carried in under the subject
+  let backdrop: Uint8Array | null = null;
+  if (plain && s.backdrop === "plain") {
+    const in0 = blur(Float32Array.from(bg), gc, gr, 2).map((u, k) => (bg[k] && u > 0.999 ? 1 : 0)), wide = Math.max(3, Math.round(gr / 8)), dW = blur3(in0, gc, gr, wide);
+    const Lw = [0, 1, 2].map((c) => blur3(Float32Array.from({ length: n }, (_, k) => Ls[c][k] * in0[k]), gc, gr, wide)); // the backdrop's own slow gradient
+    // only cells of the backdrop's own colour there: a blurred petal the flood took in is not kept, a sweep's gradient is
+    const mk = in0.map((u, k) => (u && (dW[k] < 1e-4 || Math.hypot(Ls[0][k] - Lw[0][k] / dW[k], Ls[1][k] - Lw[1][k] / dW[k], Ls[2][k] - Lw[2][k] / dW[k]) < 0.06) ? 1 : 0));
+    const rL = Math.max(3, Math.round(gr / 10)), dS = blur3(mk, gc, gr, 1), dL = blur3(mk, gc, gr, rL), im = new Uint8ClampedArray(n * 4);
+    const mo = [P[mode * 3], P[mode * 3 + 1], P[mode * 3 + 2]];
+    for (let c = 0; c < 3; c++) {
+      const ch0 = Float32Array.from({ length: n }, (_, k) => P[k * 3 + c] * mk[k]), nS = blur3(ch0, gc, gr, 1), nL = blur3(ch0, gc, gr, rL);
+      for (let k = 0; k < n; k++) {
+        const far2 = dL[k] > 1e-4 ? nL[k] / dL[k] : mo[c], w = smooth(0.05, 0.5, dS[k]);
+        im[k * 4 + c] = dS[k] > 0.05 ? (nS[k] / dS[k]) * w + far2 * (1 - w) : far2;
+      }
+    }
+    for (let k = 0; k < n; k++) im[k * 4 + 3] = 255;
+    backdrop = new Uint8Array(im.buffer);
+  }
+  return { Dm, X: Float64Array.from(X), Y: Float64Array.from(Y), prev: Int32Array.from(prev), backdrop, cols: gc, rows: gr, W, H, pixels, near };
+}
+
+/**
+ * His drawSequin's colours for a layout: the picture's colours quantised cell by cell, each sequin taking the colour
+ * at its hole, then a majority among its neighbours (Simplify); then the finish.
+ */
+export function colouredOf(laid: Laid, s: Pick<SequinLook, "colours" | "simplify" | "finish">): Sewn {
+  const { Dm, X, Y, W, H, near } = laid, N = X.length, A = 0.66 * Dm;
+  const Q = quantise(laid.pixels, Math.round(s.colours)), K = Q.cols.length, lab = new Uint8Array(N);
+  for (let i = 0; i < N; i++) lab[i] = near[i] >= 0 ? Q.lab[near[i]] : 0;
   let labS = lab;
   if (s.simplify > 0.02) {
     const bs = Dm, bw = Math.ceil(W / bs) + 1, bh = Math.ceil(H / bs) + 1, head = new Int32Array(bw * bh).fill(-1), nxt = new Int32Array(N);
@@ -463,26 +502,7 @@ export function sewnOf(data: Uint8Array, gc: number, gr: number, W: number, H: n
     iri.push(s.finish === "aurora" ? 1 : 0.45 * smooth(0.8, 0.93, L) * (1 - smooth(0.02, 0.06, Math.hypot(a, b))));
     return unlab(L, a * 1.35, b * 1.35);
   });
-  // the photo's own backdrop, kept as it is (a white sweep stays white, a dark one dark), smoothed, and carried in under the subject
-  let backdrop: Uint8Array | null = null;
-  if (plain && s.backdrop === "plain") {
-    const in0 = blur(Float32Array.from(bg), gc, gr, 2).map((u, k) => (bg[k] && u > 0.999 ? 1 : 0)), wide = Math.max(3, Math.round(gr / 8)), dW = blur3(in0, gc, gr, wide);
-    const Lw = [0, 1, 2].map((c) => blur3(Float32Array.from({ length: n }, (_, k) => Ls[c][k] * in0[k]), gc, gr, wide)); // the backdrop's own slow gradient
-    // only cells of the backdrop's own colour there: a blurred petal the flood took in is not kept, a sweep's gradient is
-    const mk = in0.map((u, k) => (u && (dW[k] < 1e-4 || Math.hypot(Ls[0][k] - Lw[0][k] / dW[k], Ls[1][k] - Lw[1][k] / dW[k], Ls[2][k] - Lw[2][k] / dW[k]) < 0.06) ? 1 : 0));
-    const rL = Math.max(3, Math.round(gr / 10)), dS = blur3(mk, gc, gr, 1), dL = blur3(mk, gc, gr, rL), im = new Uint8ClampedArray(n * 4);
-    const mo = [P[mode * 3], P[mode * 3 + 1], P[mode * 3 + 2]];
-    for (let c = 0; c < 3; c++) {
-      const ch0 = Float32Array.from({ length: n }, (_, k) => P[k * 3 + c] * mk[k]), nS = blur3(ch0, gc, gr, 1), nL = blur3(ch0, gc, gr, rL);
-      for (let k = 0; k < n; k++) {
-        const far2 = dL[k] > 1e-4 ? nL[k] / dL[k] : mo[c], w = smooth(0.05, 0.5, dS[k]);
-        im[k * 4 + c] = dS[k] > 0.05 ? (nS[k] / dS[k]) * w + far2 * (1 - w) : far2;
-      }
-    }
-    for (let k = 0; k < n; k++) im[k * 4 + 3] = 255;
-    backdrop = new Uint8Array(im.buffer);
-  }
-  return { Dm, X: Float32Array.from(X), Y: Float32Array.from(Y), prev: Int32Array.from(prev), lab: labS, base, iri, backdrop, cols: gc, rows: gr };
+  return { Dm, X: Float32Array.from(X), Y: Float32Array.from(Y), prev: laid.prev, lab: labS, base, iri, backdrop: laid.backdrop, cols: laid.cols, rows: laid.rows };
 }
 
 /** The sequin's turns: V of them, each its own turn and tilt and glitter, from the seed. */
@@ -676,6 +696,7 @@ void main() {
   o_col = vec4(c, 1.0);
 }`;
 
+const laidKept: Kept<Laid> = new WeakMap();
 const sewnKept: Kept<Sewn> = new WeakMap();
 const marksKept: Kept<ReturnType<typeof stitchesOf>> = new WeakMap();
 
@@ -687,8 +708,10 @@ const sequin: Effect = {
     const shine = num(values, "shine"), Dm = Math.max(5, look.size * 0.0037 * H);
     const gr = Math.min(720, Math.max(40, Math.round(H / Math.max(2, Dm / 4)))), gc = Math.max(8, Math.round((gr * W) / H));
     const grid = readGrid(gpu, input.source, gc, gr);
-    const key = `${tone.contrast}|${tone.light}|${tone.invert}|${W}x${H}|${look.size}|${look.colours}|${look.simplify}|${look.backdrop}|${look.finish}|${look.seed}`;
-    const sewn = keptFor(sewnKept, grid, key, () => sewnOf(grid, gc, gr, W, H, tunedColours(grid, tone), look));
+    // kept a step at a time: the layout (tone, Size, Simplify, Backdrop, the seed), then its colours (Colours, the finish)
+    const k1 = `${tone.contrast}|${tone.light}|${tone.invert}|${W}x${H}|${look.size}|${look.simplify}|${look.backdrop}|${look.seed}`, key = `${k1}|${look.colours}|${look.finish}`;
+    const layout = keptFor(laidKept, grid, k1, () => laidOf(grid, gc, gr, W, H, tunedColours(grid, tone), look), 2);
+    const sewn = keptFor(sewnKept, grid, key, () => colouredOf(layout, look));
     const S = Math.ceil(Dm * 1.4) + 2, cells = sewn.base.length * V, per = Math.ceil(Math.sqrt(cells)), scale = Math.min(1, Math.floor(gpu.facts.maxTexture / per) / S);
     const atlas = gpu.kept(sewn, `${shine}|${scale}`, () => {
       const a = drawSequins(sewn, shine, look.seed, S, per, scale);

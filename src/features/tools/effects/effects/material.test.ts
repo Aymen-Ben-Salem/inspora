@@ -37,6 +37,10 @@ const CASES: Case[] = [
   { name: "paper-folded-no-margin", id: "paper", values: { fold: "folded", creases: 5, margin: 0, light: 40, seed: 3 } },
   { name: "paper-wrinkled-deep", id: "paper", values: { fold: "wrinkled", cells: 30, depth: 1, margin: 0.6 } },
   { name: "paper-flat-inverted", id: "paper", values: { depth: 0, cells: 4 }, tone: { invert: true } },
+  { name: "cutout", id: "cutout" },
+  { name: "cutout-torn-deep", id: "cutout", values: { edge: "torn", depth: 1, light: 45, seed: 5 } },
+  { name: "cutout-inks-few", id: "cutout", values: { colour: "inks", ink: "#3a1f4a", paper: "#f6e7c8", layers: 3, smooth: 1 } },
+  { name: "cutout-many-flat", id: "cutout", values: { layers: 8, smooth: 0, depth: 0 }, tone: { contrast: 1.4, light: -0.1 } },
 ];
 
 /** Settings each device path draws much the same with. */
@@ -56,6 +60,8 @@ const DEVICE: [string, Values][] = [
   ["holo", { pattern: "oil", amount: 0.8, where: "all", sparkle: 0 }],
   ["paper", {}],
   ["paper", { fold: "folded", depth: 1 }],
+  ["cutout", {}],
+  ["cutout", { edge: "torn", colour: "inks" }],
 ];
 
 /** Settings whose draft is the full render made smaller, on the card times the given scale. */
@@ -82,6 +88,9 @@ const DRAFTS: [string, Values, number][] = [
   ["paper", {}, 4],
   ["paper", { fold: "folded", creases: 6, depth: 1 }, 4],
   ["paper", { fold: "wrinkled", margin: 0 }, 2],
+  ["cutout", {}, 4],
+  ["cutout", { edge: "torn", depth: 1 }, 4],
+  ["cutout", { layers: 3, colour: "inks" }, 2],
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));

@@ -1564,7 +1564,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "cutout",
     name: "Cutout",
     category: "material",
-    unbuilt: true,
     description: "Layers of cut or torn paper, stacked with shadows.",
     kind: "edge",
     settings: [

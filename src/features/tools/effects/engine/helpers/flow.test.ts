@@ -13,6 +13,15 @@ describe("flowField", () => {
     const cols = 24, rows = 16, D = flowField(new Float32Array(cols * rows).fill(0.5), cols, rows, 2), k = (rows >> 1) * cols + (cols >> 1);
     expect(Math.abs(D[k * 2])).toBeGreaterThan(0.99);
   });
+
+  it("runs at a given angle where the picture is calm, and still along the contours of a slope", () => {
+    const cols = 24, rows = 16, k = (rows >> 1) * cols + (cols >> 1), a = Math.PI / 6;
+    const calm = flowField(new Float32Array(cols * rows).fill(0.5), cols, rows, 2, 0.12, a);
+    expect(Math.abs(calm[k * 2] * Math.cos(a) + calm[k * 2 + 1] * Math.sin(a))).toBeGreaterThan(0.99);
+    const T = new Float32Array(cols * rows);
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) T[y * cols + x] = x / (cols - 1);
+    expect(Math.abs(flowField(T, cols, rows, 2, 0.12, a)[k * 2 + 1])).toBeGreaterThan(0.99);
+  });
 });
 
 describe("streams", () => {

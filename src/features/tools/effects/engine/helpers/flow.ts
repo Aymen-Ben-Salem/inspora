@@ -6,15 +6,17 @@ import { blur3 } from "../grid";
 
 /**
  * The way the forms run at each cell, a unit vector (x, y) a cell: the structure tensor of a tone field, blurred
- * (three boxes of radius r), turned a quarter to lie along its contours. `bias` is a faint level grain, so calm
- * areas run level.
+ * (three boxes of radius r), turned a quarter to lie along its contours. `bias` is a faint grain at `angle`
+ * (radians; level by default), so calm areas run that way.
  */
-export function flowField(T: ArrayLike<number>, cols: number, rows: number, r: number, bias = 0.12): Float32Array {
+export function flowField(T: ArrayLike<number>, cols: number, rows: number, r: number, bias = 0.12, angle = 0): Float32Array {
   const n = cols * rows, A = new Float32Array(n), B = new Float32Array(n), C = new Float32Array(n), D = new Float32Array(n * 2);
+  const ca = Math.cos(angle), sa = Math.sin(angle);
   let m = 0;
   for (let y = 0, k = 0; y < rows; y++)
     for (let x = 0; x < cols; x++, k++) {
-      const gx = T[k + (x < cols - 1 ? 1 : 0)] - T[k - (x > 0 ? 1 : 0)], gy = T[k + (y < rows - 1 ? cols : 0)] - T[k - (y > 0 ? cols : 0)];
+      const gx0 = T[k + (x < cols - 1 ? 1 : 0)] - T[k - (x > 0 ? 1 : 0)], gy0 = T[k + (y < rows - 1 ? cols : 0)] - T[k - (y > 0 ? cols : 0)];
+      const gx = gx0 * ca + gy0 * sa, gy = -gx0 * sa + gy0 * ca; // in the frame turned by angle
       A[k] = gx * gx;
       B[k] = gx * gy;
       C[k] = gy * gy;
@@ -22,9 +24,9 @@ export function flowField(T: ArrayLike<number>, cols: number, rows: number, r: n
     }
   const a = blur3(A, cols, rows, r), b = blur3(B, cols, rows, r), c = blur3(C, cols, rows, r), level = (bias * m) / n + 1e-9;
   for (let k = 0; k < n; k++) {
-    const th = 0.5 * Math.atan2(2 * b[k], a[k] - c[k] - level);
-    D[k * 2] = -Math.sin(th);
-    D[k * 2 + 1] = Math.cos(th);
+    const th = 0.5 * Math.atan2(2 * b[k], a[k] - c[k] - level), ux = -Math.sin(th), uy = Math.cos(th); // calm: along the turned x axis
+    D[k * 2] = ux * ca - uy * sa;
+    D[k * 2 + 1] = ux * sa + uy * ca;
   }
   return D;
 }

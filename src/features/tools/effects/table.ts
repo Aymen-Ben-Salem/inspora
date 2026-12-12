@@ -1585,7 +1585,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "paper",
     name: "Paper",
     category: "material",
-    unbuilt: true,
     description: "Printed on paper that was crumpled, folded or wrinkled.",
     kind: "fold",
     settings: [

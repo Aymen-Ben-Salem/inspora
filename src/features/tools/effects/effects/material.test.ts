@@ -33,6 +33,10 @@ const CASES: Case[] = [
   { name: "holo-strips-inverted", id: "holo", values: { pattern: "strips", scale: 0.9 }, tone: { invert: true } },
   { name: "holo-film", id: "holo", values: { pattern: "film", amount: 0.28, where: "all", sparkle: 0 } },
   { name: "holo-oil", id: "holo", values: { pattern: "oil", amount: 0.8, where: "all", sparkle: 0, tilt: 0.6 } },
+  { name: "paper", id: "paper" },
+  { name: "paper-folded-no-margin", id: "paper", values: { fold: "folded", creases: 5, margin: 0, light: 40, seed: 3 } },
+  { name: "paper-wrinkled-deep", id: "paper", values: { fold: "wrinkled", cells: 30, depth: 1, margin: 0.6 } },
+  { name: "paper-flat-inverted", id: "paper", values: { depth: 0, cells: 4 }, tone: { invert: true } },
 ];
 
 /** Settings each device path draws much the same with. */
@@ -50,6 +54,8 @@ const DEVICE: [string, Values][] = [
   ["holo", {}],
   ["holo", { pattern: "film", amount: 1, where: "all", sparkle: 0 }],
   ["holo", { pattern: "oil", amount: 0.8, where: "all", sparkle: 0 }],
+  ["paper", {}],
+  ["paper", { fold: "folded", depth: 1 }],
 ];
 
 /** Settings whose draft is the full render made smaller, on the card times the given scale. */
@@ -73,6 +79,9 @@ const DRAFTS: [string, Values, number][] = [
   ["holo", { pattern: "ice", sparkle: 1 }, 4],
   ["holo", { pattern: "film", amount: 1, where: "all", sparkle: 0 }, 4],
   ["holo", { pattern: "oil", amount: 0.8, where: "all", sparkle: 0 }, 2],
+  ["paper", {}, 4],
+  ["paper", { fold: "folded", creases: 6, depth: 1 }, 4],
+  ["paper", { fold: "wrinkled", margin: 0 }, 2],
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));

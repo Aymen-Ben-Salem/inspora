@@ -1,7 +1,7 @@
 import { choice, type Effect, num } from "../engine/effect";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { blur3 as blurGpu } from "../engine/gpu/passes";
-import { blur, lightField, smooth, steadyTone, toned } from "../engine/grid";
+import { blur, lightField, steadyTone, toned } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { readGrid } from "../engine/helpers/read";
 import { softened } from "../engine/helpers/soft";

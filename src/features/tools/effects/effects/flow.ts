@@ -15,7 +15,8 @@ import { mulberry32, valueNoise } from "../engine/random";
 // pushes, shaded as a height field so every fold gets its dark seam (Relief). Ported from his `flowMap`, `drawFlow`,
 // `swirlSim`, `swirlMap` and `drawSwirl` (effects.js at dd71277). Every kind is a map from each pixel back to where its
 // colour came from, worked out on a coarse grid of nodes and read between them: Marble, Melt and Comb on the GPU,
-// Swirl's fluid on the CPU. A node's place is kept in 16 bits of two bytes, so every device draws the same map.
+// Swirl's fluid simulated on the CPU and every node traced back through it on the GPU. A node's place is kept in 16
+// bits of two bytes, so every device draws the same map.
 
 /** A place in the frame packed into two bytes: (v / 4L + 0.375) in 16 bits, L the frame's longer side, so places from -1.5L to 2.5L fit. */
 const PACK = `
@@ -32,13 +33,6 @@ vec2 mapAt(sampler2D m, vec2 g, float L) {
   vec2 p01 = vec2(unpack16(t01.rg, L), unpack16(t01.ba, L)), p11 = vec2(unpack16(t11.rg, L), unpack16(t11.ba, L));
   return mix(mix(p00, p10, f.x), mix(p01, p11, f.x), f.y);
 }`;
-
-/** pack16 on the CPU, for Swirl's map. */
-function packInto(out: Uint8Array, at: number, v: number, L: number) {
-  const e = Math.floor(Math.min(1, Math.max(0, v / (4 * L) + 0.375)) * 65535 + 0.5);
-  out[at] = e >> 8;
-  out[at + 1] = e & 255;
-}
 
 const MAP = `
 ${PACK}
@@ -153,6 +147,39 @@ vec3 swirl(vec2 at) {
 }
 ${averagedMain("swirl")}`;
 
+// Swirl's map (his `swirlMap`): each node traced back through every step of the fluid to where its dye began, by the
+// midpoint rule in each step's sub-steps, then back to frame pixels (dye from the margin is the picture mirrored)
+const TRACE = `
+${PACK}
+uniform sampler2D u_steps; // every step's velocity, cells a step: two steps a texel (rg the even, ba the odd), a pair a tile of C × R
+uniform sampler2D u_subs; // each step's sub-steps
+uniform int u_T; // the steps traced back through
+uniform ivec4 u_grid; // C, R, the tiles a row of the atlas, 0
+uniform vec4 u_frame; // pixels between nodes, the margin, a cell's size, the frame's longer side
+uniform vec2 u_full;
+// the velocity at cell space p (inside the grid) of the step whose tile starts at o; odd picks its half of the texel
+vec2 vel(ivec2 o, float odd, vec2 p) {
+  ivec2 a = ivec2(p);
+  vec2 f = p - vec2(a);
+  vec4 s00 = texelFetch(u_steps, o + a, 0), s10 = texelFetch(u_steps, o + a + ivec2(1, 0), 0), s01 = texelFetch(u_steps, o + a + ivec2(0, 1), 0), s11 = texelFetch(u_steps, o + a + ivec2(1, 1), 0);
+  return mix(s00.rg, s00.ba, odd) * ((1.0 - f.x) * (1.0 - f.y)) + mix(s10.rg, s10.ba, odd) * (f.x * (1.0 - f.y)) + mix(s01.rg, s01.ba, odd) * ((1.0 - f.x) * f.y) + mix(s11.rg, s11.ba, odd) * (f.x * f.y);
+}
+float mirrored(float v, float W) { return v < 0.0 ? -v : v > W ? 2.0 * W - v : v; }
+void main() {
+  vec2 x = (floor(gl_FragCoord.xy) * u_frame.x + u_frame.y) / u_frame.z - 0.5; // in cell units, centred
+  vec2 top = vec2(u_grid.xy) - 1.001, edge = vec2(u_grid.xy) - 0.5;
+  for (int t = u_T - 1; t >= 0; t--) {
+    int tile = t >> 1, m = int(texelFetch(u_subs, ivec2(t, 0), 0).r + 0.5);
+    ivec2 o = ivec2(tile % u_grid.z, tile / u_grid.z) * u_grid.xy;
+    float odd = float(t & 1), h = 1.0 / float(m);
+    for (int z = 0; z < m; z++) {
+      vec2 mid = x - 0.5 * h * vel(o, odd, clamp(x, vec2(0.0), top));
+      x = clamp(x - h * vel(o, odd, clamp(mid, vec2(0.0), top)), vec2(-0.5), edge);
+    }
+  }
+  vec2 f = (x + 0.5) * u_frame.z - u_frame.y; // back to frame pixels
+  o_col = vec4(pack16(mirrored(f.x, u_full.x), u_frame.w), pack16(mirrored(f.y, u_full.y), u_frame.w));
+}`;
 type Look = { readonly kind: string; readonly amount: number; readonly scale: number; readonly detail: number; readonly at: number; readonly angle: number; readonly seed: number };
 
 /** Melt's drips: how far each column of nodes slides down past the line, pixels (his `flowMap`, Melt). */
@@ -179,7 +206,6 @@ export function dripsOf(T: Float32Array, cols: number, W: number, H: number, q: 
 type Sim = { C: number; R: number; cs: number; steps: Float32Array[]; subs: number[]; u: Float32Array; v: Float32Array; u2: Float32Array; v2: Float32Array; w: Float32Array; p: Float32Array; dv: Float32Array; pushes: Push[]; eps: number };
 type Push = { x: number; y: number; dx: number; dy: number; rad: number; sp: number; t: number };
 const sims = new Map<string, Sim>();
-const swirlMaps = new Map<string, { q: number; gw: number; gh: number; packed: Uint8Array }>();
 
 export function swirlSim(look: Look, W: number, H: number, T: number): Sim {
   const R = 100, cs = (H * 1.4) / R, C = Math.max(8, Math.round((W + H * 0.4) / cs)), n = C * R, key = [look.seed, look.scale, look.detail, C].join("|");
@@ -267,12 +293,23 @@ export function swirlSim(look: Look, W: number, H: number, T: number): Sim {
         dv[k] = 0.5 * (rr - l + b - d);
         p[k] *= 0.8;
       }
+    // Gauss-Seidel: Jacobi in place, converges faster; a cell on the grid's edge reads itself past it. Inside, its other
+    // three neighbours are summed first, so each cell waits on the one before it for a single addition. Summed in
+    // doubles, float32 values come out the same in either order unless their sizes lie very far apart (checked to the bit)
+    const edge = (i: number, j: number, k: number) => {
+      p[k] = 0.25 * ((i > 0 ? p[k - 1] : p[k]) + (i < C - 1 ? p[k + 1] : p[k]) + (j > 0 ? p[k - C] : p[k]) + (j < R - 1 ? p[k + C] : p[k]) - dv[k]);
+    };
     for (let it = 0; it < 24; it++)
-      for (let j = 0, k = 0; j < R; j++)
-        for (let i = 0; i < C; i++, k++) {
-          // Gauss-Seidel: Jacobi in place, converges faster
-          p[k] = 0.25 * ((i > 0 ? p[k - 1] : p[k]) + (i < C - 1 ? p[k + 1] : p[k]) + (j > 0 ? p[k - C] : p[k]) + (j < R - 1 ? p[k + C] : p[k]) - dv[k]);
+      for (let j = 0, k = 0; j < R; j++) {
+        if (j === 0 || j === R - 1 || C < 3) {
+          for (let i = 0; i < C; i++, k++) edge(i, j, k);
+          continue;
         }
+        edge(0, j, k++);
+        let left = p[k - 1];
+        for (const e = k + C - 2; k < e; k++) p[k] = left = Math.fround(0.25 * (left + (p[k + 1] + p[k - C] + p[k + C] - dv[k])));
+        edge(C - 1, j, k++);
+      }
     let vm = 0;
     for (let j = 0, k = 0; j < R; j++)
       for (let i = 0; i < C; i++, k++) {
@@ -291,56 +328,45 @@ export function swirlSim(look: Look, W: number, H: number, T: number): Sim {
   return e;
 }
 
-/** Swirl's map, packed (his `swirlMap`): each node traced back through every step to where its dye began. */
-export function swirlMapOf(look: Look, W: number, H: number) {
-  const T = Math.round(look.amount * 100), key = [look.amount, look.scale, look.detail, look.seed, W, H].join("|");
-  const found = swirlMaps.get(key);
-  if (found) return found;
-  const q = Math.max(2, H / 200), gw = Math.ceil(W / q) + 2, gh = Math.ceil(H / q) + 2, packed = new Uint8Array(gw * gh * 4), L = Math.max(W, H);
-  const S = swirlSim(look, W, H, T), { C, R } = S, cs = (H * 1.4) / R, pad = H * 0.2, C1 = C - 1.001, R1 = R - 1.001, X0 = -0.5, X1 = C - 0.5, Y1 = R - 0.5;
-  for (let j = 0, g = 0; j < gh; j++)
-    for (let i = 0; i < gw; i++, g++) {
-      let x = (i * q + pad) / cs - 0.5, y = (j * q + pad) / cs - 0.5; // in cell units, centred
-      for (let t = T - 1; t >= 0; t--) {
-        // back through each step, midpoint rule, in sub-steps
-        const st = S.steps[t], m = S.subs[t], h = 1 / m;
-        for (let z = 0; z < m; z++) {
-          let px = x < 0 ? 0 : x > C1 ? C1 : x, py = y < 0 ? 0 : y > R1 ? R1 : y, i0 = px | 0, j0 = py | 0, fx = px - i0, fy = py - j0, k = (j0 * C + i0) * 2, k2 = k + C * 2;
-          let a = (1 - fx) * (1 - fy), b = fx * (1 - fy), c = (1 - fx) * fy, d = fx * fy;
-          const mx = x - 0.5 * h * (st[k] * a + st[k + 2] * b + st[k2] * c + st[k2 + 2] * d), my = y - 0.5 * h * (st[k + 1] * a + st[k + 3] * b + st[k2 + 1] * c + st[k2 + 3] * d);
-          px = mx < 0 ? 0 : mx > C1 ? C1 : mx;
-          py = my < 0 ? 0 : my > R1 ? R1 : my;
-          i0 = px | 0;
-          j0 = py | 0;
-          fx = px - i0;
-          fy = py - j0;
-          k = (j0 * C + i0) * 2;
-          k2 = k + C * 2;
-          a = (1 - fx) * (1 - fy);
-          b = fx * (1 - fy);
-          c = (1 - fx) * fy;
-          d = fx * fy;
-          x -= h * (st[k] * a + st[k + 2] * b + st[k2] * c + st[k2 + 2] * d);
-          y -= h * (st[k + 1] * a + st[k + 3] * b + st[k2 + 1] * c + st[k2 + 3] * d);
-          x = x < X0 ? X0 : x > X1 ? X1 : x;
-          y = y < X0 ? X0 : y > Y1 ? Y1 : y;
-        }
+/**
+ * The fluid's steps for the GPU to trace through: every step's velocity in a float atlas, two steps a texel (rg the
+ * even, ba the odd), each pair a tile of C × R, `across` tiles a row; and each step's sub-steps. Laid again only when
+ * the simulation has run on.
+ */
+type Atlas = { readonly data: Float32Array; readonly aw: number; readonly ah: number; readonly across: number; readonly subs: Float32Array; readonly steps: number };
+const atlases = new WeakMap<Sim, Atlas>();
+
+export function atlasOf(S: Sim, maxSide: number): Atlas {
+  const found = atlases.get(S);
+  if (found?.steps === S.steps.length) return found;
+  const { C, R } = S, T = S.steps.length, pairs = Math.max(1, Math.ceil(T / 2)), across = Math.max(1, Math.min(pairs, Math.floor(maxSide / C))), down = Math.ceil(pairs / across);
+  if (C > maxSide || down * R > maxSide) throw new Error("The swirl's fluid doesn't fit this GPU's textures.");
+  const aw = across * C, ah = down * R, data = new Float32Array(aw * ah * 4), subs = new Float32Array(Math.max(1, T));
+  for (let t = 0; t < T; t++) {
+    const st = S.steps[t], tile = t >> 1, ox = (tile % across) * C, oy = Math.floor(tile / across) * R, half = (t & 1) * 2;
+    for (let j = 0, k = 0; j < R; j++)
+      for (let i = 0, o = ((oy + j) * aw + ox) * 4 + half; i < C; i++, k += 2, o += 4) {
+        data[o] = st[k];
+        data[o + 1] = st[k + 1];
       }
-      let fx = (x + 0.5) * cs - pad, fy = (y + 0.5) * cs - pad; // back to frame pixels; dye from the margin is the picture mirrored
-      fx = fx < 0 ? -fx : fx > W ? 2 * W - fx : fx;
-      fy = fy < 0 ? -fy : fy > H ? 2 * H - fy : fy;
-      packInto(packed, g * 4, fx, L);
-      packInto(packed, g * 4 + 2, fy, L);
-    }
-  const out = { q, gw, gh, packed };
-  swirlMaps.set(key, out);
-  if (swirlMaps.size > 2) swirlMaps.delete(swirlMaps.keys().next().value!);
-  return out;
+    subs[t] = S.subs[t];
+  }
+  const atlas = { data, aw, ah, across, subs, steps: T };
+  atlases.set(S, atlas);
+  return atlas;
 }
 
 function swirl(gpu: Gpu, input: Parameters<Effect["render"]>[1], look: Look): Surface {
   const { width: W, height: H } = input.full, L = Math.max(W, H), dep = num(input.values, "depth");
-  const { q, gw, gh, packed } = swirlMapOf(look, W, H), map = gpu.uploadKept(gw, gh, "rgba8", packed);
+  const T = Math.round(look.amount * 100), S = swirlSim(look, W, H, T), atlas = atlasOf(S, gpu.facts.maxTexture);
+  const q = Math.max(2, H / 200), gw = Math.ceil(W / q) + 2, gh = Math.ceil(H / q) + 2;
+  // the map, kept while the fluid and Amount stay: a Depth drag only shades it again
+  const map = gpu.kept(atlas, `${T}|${W}x${H}`, () => {
+    const steps = gpu.uploadKept(atlas.aw, atlas.ah, "rgba32f", atlas.data), subs = gpu.uploadKept(atlas.subs.length, 1, "r32f", atlas.subs), m = gpu.target(gw, gh);
+    gpu.draw(TRACE, m, { u_steps: steps, u_subs: subs, u_T: T, u_grid: [S.C, S.R, atlas.across, 0], u_frame: [q, H * 0.2, (H * 1.4) / S.R, L], u_full: [W, H] });
+    gpu.release(steps, subs);
+    return m;
+  });
   const fine = softened(gpu, input, Math.max(1, H / 320)), soft = softened(gpu, input, H / 45), fmt = gpu.float === "rgba8" ? "rgba8" : "rgba16f";
   const stretch = gpu.target(gw, gh, fmt);
   gpu.draw(STRETCH, stretch, { u_map: map, u_fine: fine, u_soft: soft, u_full: [W, H], u_q: q, u_L: L });
@@ -356,7 +382,7 @@ function swirl(gpu: Gpu, input: Parameters<Effect["render"]>[1], look: Look): Su
 }
 
 const flow: Effect = {
-  shaders: [...TONED_SHADERS, MAP, WARP, STRETCH, RELIEF, SWIRL],
+  shaders: [...TONED_SHADERS, MAP, WARP, STRETCH, RELIEF, SWIRL, TRACE],
   render(gpu, input) {
     const { width: W, height: H } = input.full, { values } = input, L = Math.max(W, H);
     const look: Look = { kind: choice(values, "kind"), amount: num(values, "amount"), scale: num(values, "scale"), detail: num(values, "detail"), at: num(values, "at"), angle: num(values, "angle"), seed: input.seed };

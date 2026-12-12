@@ -444,8 +444,11 @@ export function frontOf(Dg: Float32Array, cols: number, rows: number, f: number,
   return frontAt(frontGrid(Dg, cols, rows, W, H), f, H);
 }
 
-/** The scan's band in picture heights, THIN to THIN + SPAN by Width, and how far ahead of the front its widest still reads the distance. */
-const THIN = 0.008, SPAN = 0.026, REACH = 3.2 * (THIN + SPAN);
+/**
+ * The scan's band in picture heights, THIN to THIN + SPAN by Width; how many bands ahead of the front the scan still
+ * reads the distance (SCAN's own test); and with them how far its widest reads it.
+ */
+const THIN = 0.008, SPAN = 0.026, AHEAD = 3.2, REACH = AHEAD * (THIN + SPAN);
 
 /**
  * The signed distance from each cell to the nearest cell of the other kind, less half a cell and times `scale`: + where
@@ -509,6 +512,9 @@ export function signedTo(M: Uint8Array, cols: number, rows: number, most: number
   return out;
 }
 
+/** How far the softening (three boxes of radius 1) and the scan's sampling between cells reach, corner to corner, in whole cells and one to spare. */
+const SOFT_REACH = 7;
+
 /**
  * The front at depth f on the front's grid: the signed distance to it in pixels (+ behind it), not yet softened, exact
  * as far as the widest scan reads it and level past that.
@@ -520,9 +526,9 @@ export function frontAt({ D2, c2, r2 }: ReturnType<typeof frontGrid>, f: number,
   const minA = (0.05 * r2) ** 2 * 0.8;
   foldSmall(M, 1, c2, r2, minA);
   foldSmall(M, 0, c2, r2, minA);
-  // behind the front, the distance to the nearest cell ahead of it; ahead, to the nearest behind. The softening after
-  // it (softened) and the scan's own sampling reach 5 cells, so the distance is level only where no scan reads it.
-  return { SD: signedTo(M, c2, r2, Math.ceil(REACH * r2) + 6, H / r2), c2, r2 };
+  // behind the front, the distance to the nearest cell ahead of it; ahead, to the nearest behind: level only where no
+  // scan reads it, SOFT_REACH cells past the widest band
+  return { SD: signedTo(M, c2, r2, Math.ceil(REACH * r2) + SOFT_REACH, H / r2), c2, r2 };
 }
 
 const PICK = `
@@ -590,7 +596,7 @@ vec3 scan(vec2 at) {
   vec3 c = texelFetch(u_pic, ivec2(at), 0).rgb * 255.0;
   vec4 f;
   float graze, u, sd = lineAt(at, f, graze, u);
-  if (sd > -u_wp * 3.2) { // only near the line or behind it is anything drawn
+  if (sd > -u_wp * ${AHEAD.toFixed(1)}) { // only near the line or behind it is anything drawn
     if (u < 0.0 && u > -2.2 && u_lens > 0.0) { // the lens just ahead: the near side stretched toward the line, colours split
       float gm = length(f.yz) + 1e-7, b = sin(3.14159265 * -u / 2.2), dl = u_lens * b;
       vec2 dir = f.yz / gm;
@@ -648,7 +654,8 @@ const RIM_LUT = ramp(RIM, 256), WASH_LUT = ramp(WASH, 512);
 
 /**
  * The front's distance softened by three box blurs, so its line has no kinks: on the GPU where it draws into 32-bit
- * floats, kept with the front, so only a new Position draws it.
+ * floats, kept with the front, so only a new Position draws it. Three passes of one box, not one of three, so each
+ * clamps at the picture's edge as grid.ts blur3 does and the line meets the edge where it did.
  */
 function softened(gpu: Gpu, { SD, c2, r2 }: ReturnType<typeof frontAt>): Surface {
   return gpu.kept(SD, "soft", () => {
@@ -670,13 +677,13 @@ const depthscan: Effect = {
     const rows = Math.min(H, 360), cols = Math.max(4, Math.round((W * rows) / H)), n = cols * rows;
     const pic = tonedPicture(gpu, input, W, H);
     // inverted, the picture's light is the dark of the picture the depth is read from
-    const from: Depth = tone.invert && mode === "light" ? "dark" : tone.invert && mode === "dark" ? "light" : mode;
-    const key = `${W}x${H}|${from}|${seed}`, anchor = readGrid(gpu, input.source, cols * 2, rows * 2);
+    const read: Depth = tone.invert && mode === "light" ? "dark" : tone.invert && mode === "dark" ? "light" : mode;
+    const key = `${W}x${H}|${read}|${seed}`, anchor = readGrid(gpu, input.source, cols * 2, rows * 2);
     const { base, wobble, G2 } = keptFor(depths, anchor, key, () => {
-      const { L, A, B } = labGrid(anchor, cols, rows), Dp = depthOf(L, A, B, cols, rows, from);
+      const { L, A, B } = labGrid(anchor, cols, rows), Dp = depthOf(L, A, B, cols, rows, read);
       // the subject is the nearest thing (Auto or Subject): its depth lifted to 0.6..1, softened at its outline
       let D = Dp.D;
-      const su = from === "auto" || from === "subject" ? subjectOf(gpu, input.source, input.full) : null;
+      const su = read === "auto" || read === "subject" ? subjectOf(gpu, input.source, input.full) : null;
       if (su && su.conf > 0) {
         const Mb = blur(su.mask, su.cols, su.rows, 1);
         D = new Float32Array(Dp.D);

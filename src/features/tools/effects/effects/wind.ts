@@ -115,7 +115,7 @@ type Streams = { w: number; h: number; acc: Uint16Array };
 const F32 = new Float32Array(1), BITS = new Uint32Array(F32.buffer);
 /**
  * A light of 0 or more as a 16-bit float, rounded: 11 bits of it, a twentieth of a level of the picture at most. Under
- * the smallest whole 16-bit float (6.1e-5, far below what Strength at its most can show) it is 0.
+ * the smallest whole 16-bit float (6.2e-5, rounded up; far below what Strength at its most can show) it is 0.
  */
 export function half(v: number): number {
   if (v < 6.2e-5) return 0;

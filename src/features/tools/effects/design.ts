@@ -124,8 +124,8 @@ export type Stroke = { readonly from: Point; readonly to: Point; readonly brush:
 export const CENTRED: Framing = { x: 0, y: 0, zoom: 1 };
 
 export type TextPlacement = "over" | "in" | "inside";
-export const TEXT_PLACEMENTS: { id: TextPlacement; label: string; about: string }[] = [
-  { id: "over", label: "Over", about: "Clean type on top of the effects." },
+export const TEXT_PLACEMENTS: { id: TextPlacement; label: string; about?: string }[] = [
+  { id: "over", label: "Over" },
   { id: "in", label: "In", about: "Drawn into the picture first, so every layer treats it." },
   { id: "inside", label: "Inside", about: "The effect shows only within the letters, over the plain picture." },
 ];

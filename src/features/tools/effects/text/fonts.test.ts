@@ -37,7 +37,7 @@ describe("the font table", () => {
   });
 
   it("stores each family's files under its id: a variable file, or one per weight, with a name preview and its licence", () => {
-    const key = /^tools\/effects\/text-fonts\/v1\/[a-z0-9]+\/([a-z0-9-]+\.woff2|OFL\.txt|LICENSE\.txt)$/;
+    const key = /^tools\/effects\/text-fonts\/v1\/[a-z0-9]+\/([a-z0-9-]+\.woff2?|OFL\.txt|LICENSE\.txt)$/;
     for (const font of FONTS) {
       for (const file of fontFiles(font)) expect(file.key).toMatch(key);
       expect(fontPreviewKey(font)).toMatch(key);
@@ -50,6 +50,16 @@ describe("the font table", () => {
       { key: "tools/effects/text-fonts/v1/poppins/poppins-700.woff2", weight: "700" },
     ]);
     expect(fontFileFor(fontById("poppins")!, 650).key).toBe("tools/effects/text-fonts/v1/poppins/poppins-700.woff2");
+  });
+
+  it("stores whole, as WOFF, the 17 families whose OFL reserves their name, and shows their name in their regular file", () => {
+    const whole = FONTS.filter((f) => f.whole).map((f) => f.id);
+    expect(whole).toEqual(["bowlby", "monoton", "righteous", "krona", "abril", "orbitron", "audiowide", "alfaslab", "lobster", "playfair", "dmserif", "italiana", "baskerville", "dmseriftext", "press2p", "plexmono", "dancing"]);
+    for (const font of FONTS) for (const file of fontFiles(font)) expect(file.key.endsWith(font.whole ? ".woff" : ".woff2")).toBe(true);
+    expect(fontFiles(fontById("plexmono")!).map((f) => f.key)).toEqual(["tools/effects/text-fonts/v1/plexmono/plexmono-400.woff", "tools/effects/text-fonts/v1/plexmono/plexmono-700.woff"]);
+    expect(fontPreviewKey(fontById("plexmono")!)).toBe("tools/effects/text-fonts/v1/plexmono/plexmono-400.woff");
+    expect(fontPreviewKey(fontById("playfair")!)).toBe("tools/effects/text-fonts/v1/playfair/playfair.woff");
+    expect(fontPreviewKey(fontById("inter")!)).toBe("tools/effects/text-fonts/v1/inter/name.woff2");
   });
 
   it("has a confirmed licence for every family: 79 SIL OFL 1.1 and three Apache 2.0", () => {

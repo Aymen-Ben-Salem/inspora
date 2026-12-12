@@ -6,7 +6,8 @@ import { FONT_FALLBACK as FALLBACK, fontById, fontPreviewKey, fontUrl, type Text
 
 // The text fonts on the page. The engine sets the blocks' letters in its worker, with fonts it loads itself; the page
 // shows each family only by its name, in a subset of the family holding only those letters (a few kilobytes), loaded
-// the first time the name comes into view. Nothing loads before then: opening the tool loads no text font.
+// the first time the name comes into view. A family stored whole shows its name in its own regular file (15 to 147 KB),
+// as no subset of it may carry its name. Nothing loads before then: opening the tool loads no text font.
 
 /**
  * A block's type where the page sets its words itself (a device the engine can't run on): its family's name, then the

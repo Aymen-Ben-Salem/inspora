@@ -4,8 +4,10 @@
 //   npm run tools:effects-fonts -- fetch [--cache <folder>]
 //     For each family: its Latin subset from Google Fonts (a variable file, or a file per weight, as the table cuts
 //     it), a subset holding only the letters of its name (the font picker's preview), and from google/fonts its
-//     METADATA.pb and its licence file. The family's name and licence must match google/fonts, the licence file
-//     must be the one its licence names, and Google must serve the cut the table gives. A family that fails stops
+//     METADATA.pb and its licence file. A family the table stores whole (its OFL reserves its name) is instead each
+//     original upright file from google/fonts, in WOFF 1.0 with every table checked to read back unchanged, and no
+//     name subset. The family's name and licence must match google/fonts, the licence file must be the one its
+//     licence names, a reserved name must be stored whole, and Google must serve the cut the table gives. A family that fails stops
 //     the run, to be dropped from the table and the user told. Writes text/font-licences.ts (the copyright lines,
 //     for the notices) and lists the families whose OFL reserves a font name.
 //   npm run tools:effects-fonts -- upload --target development|preview [--cache <folder>] [--apply]
@@ -17,11 +19,13 @@
 // Development and Preview only until the tools launch; production joins with them.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 import { FONT_ROOT, FONTS, fontFiles, fontLicenceKey, fontPreviewKey, type TextFont } from "../src/features/tools/effects/text/fonts";
 import { loadDevelopmentMediaEnvironment } from "./lib/development-environment";
 import { loadPreviewEnvironment } from "./lib/preview-environment";
+import { sfntTables, unwoff, woff } from "./lib/woff";
 
 type Target = "development" | "preview";
 type Options = { mode: "fetch" | "upload" | "check"; target: Target | null; cache: string; apply: boolean };
@@ -92,6 +96,10 @@ async function fetchFamily(font: TextFont, folder: string) {
 
   mkdirSync(join(folder, font.id), { recursive: true });
   writeFileSync(join(folder, font.id, licenceFile), licenceText);
+  // the copyright lines above the licence say whether a name is reserved (the licence itself defines the words)
+  const reserved = /Reserved Font Name/i.test(licenceText.split(/This Font Software is licensed/i)[0]);
+  if (reserved && !font.whole) throw new Error(`${font.family}: its OFL reserves its name, so it must be stored whole (whole: true in the table)`);
+  if (font.whole) return { ...(await fetchWhole(font, repo, metadata, folder)), copyright: line, reserved };
   // the Latin subset, cut as the table says
   const axis = font.cut === "variable" ? `:wght@${font.weights[0]}..${font.weights[1]}` : `:wght@${font.cut.join(";")}`;
   const latin = faces(await getText(css2(font.family, axis))).filter((f) => f.subset === "latin");
@@ -113,9 +121,43 @@ async function fetchFamily(font: TextFont, folder: string) {
   const name2 = await getBytes(preview[0].url);
   if (!isWoff2(name2)) throw new Error(`${font.family}: its name subset isn't a WOFF2 file`);
   writeFileSync(join(folder, font.id, "name.woff2"), name2);
-  // the copyright lines above the licence say whether a name is reserved (the licence itself defines the words)
-  const reserved = /Reserved Font Name/i.test(licenceText.split(/This Font Software is licensed/i)[0]);
   return { bytes, preview: name2.length, copyright: line, reserved };
+}
+
+/** METADATA.pb's fonts: each upright or italic file, its weight, and for a variable file its weight axis. */
+function metadataFonts(metadata: string) {
+  const axis = metadata.match(/axes\s*{\s*tag: "wght"\s*min_value: ([\d.]+)\s*max_value: ([\d.]+)/);
+  return {
+    fonts: [...metadata.matchAll(/^fonts\s*{([^}]*)}/gm)].map((m) => ({
+      style: m[1].match(/style: "(\w+)"/)?.[1] ?? "",
+      weight: Number(m[1].match(/weight: (\d+)/)?.[1]),
+      filename: m[1].match(/filename: "([^"]+)"/)?.[1] ?? "",
+    })),
+    wght: axis ? ([Number(axis[1]), Number(axis[2])] as const) : null,
+  };
+}
+
+/**
+ * A family stored whole: each upright file from google/fonts as it is, in WOFF 1.0. Every table is read back and must
+ * match the original byte for byte, so the stored font is the original font (OFL FAQ 2.2.1). Its regular file shows its
+ * name in the picker, so it has no name subset.
+ */
+async function fetchWhole(font: TextFont, repo: string, metadata: string, folder: string) {
+  const { fonts, wght } = metadataFonts(metadata);
+  const upright = fonts.filter((f) => f.style === "normal");
+  const variable = upright.find((f) => f.filename.includes("["));
+  const spans = wght?.[0] === font.weights[0] && wght[1] === font.weights[1];
+  let bytes = 0;
+  for (const file of fontFiles(font)) {
+    const source = font.cut === "variable" ? (spans ? variable : null) : upright.find((f) => f.weight === Number(file.weight) && f !== variable);
+    if (!source) throw new Error(`${font.family}: google/fonts has no upright file for ${file.weight} (axis ${wght?.join("–") ?? "none"})`);
+    const original = await getBytes(`${repo}/${source.filename}`);
+    const stored = woff(original);
+    if (!isDeepStrictEqual(unwoff(stored), sfntTables(original))) throw new Error(`${font.family}: ${source.filename} doesn't read back as it was`);
+    writeFileSync(join(folder, font.id, file.key.split("/").pop()!), stored);
+    bytes += stored.length;
+  }
+  return { bytes, preview: 0 };
 }
 
 async function fetchAll(options: Options) {
@@ -160,7 +202,7 @@ function client(target: Target) {
 }
 
 /** Every key a family has in storage. */
-const keysOf = (font: TextFont) => [...fontFiles(font).map((f) => f.key), fontPreviewKey(font), fontLicenceKey(font)];
+const keysOf = (font: TextFont) => [...new Set([...fontFiles(font).map((f) => f.key), fontPreviewKey(font), fontLicenceKey(font)])];
 
 async function upload(options: Options) {
   const { r2, environment } = client(options.target!);
@@ -189,7 +231,7 @@ async function upload(options: Options) {
           Bucket: environment.r2BucketName,
           Key: key,
           Body: body,
-          ContentType: key.endsWith(".woff2") ? "font/woff2" : "text/plain; charset=utf-8",
+          ContentType: key.endsWith(".woff2") ? "font/woff2" : key.endsWith(".woff") ? "font/woff" : "text/plain; charset=utf-8",
           CacheControl: "public, max-age=31536000, immutable",
         }));
         uploaded++;

@@ -127,6 +127,8 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, 
   // where each position puts the block: its turned box against the margin, as the engine laid it out
   const half = turnedShare(boxes.find((b) => b.id === block.id) ?? estimateBox(block), block.rotate, aspect);
   const showsEffect = design.layers.some((l) => !l.hidden && l.opacity > 0);
+  // Over needs no word; In and Inside say what they do (the user, 2026-12-13)
+  const about = TEXT_PLACEMENTS.find((p) => p.id === block.placement)?.about;
   const inside = block.placement === "inside";
   const R = LOOK_RANGES;
   const pickFont = (f: TextFont) => ({ font: f.id, weight: snapWeight(f, block.weight) });
@@ -149,10 +151,12 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, 
           <small aria-live="polite">{[...block.text].length} / {MAX_TEXT_LENGTH}</small>
         </label>
         <Choices label="Placement" value={block.placement} options={TEXT_PLACEMENTS.map((p) => ({ value: p.id, label: p.label, name: p.label }))} onChange={(placement) => set({ placement })} />
-        <p className={fx.sheetTip}>
-          {TEXT_PLACEMENTS.find((p) => p.id === block.placement)?.about}
-          {block.placement !== "over" && !showsEffect ? " Add an effect to see it." : null}
-        </p>
+        {about ? (
+          <p className={fx.sheetTip}>
+            {about}
+            {!showsEffect ? " Add an effect to see it." : null}
+          </p>
+        ) : null}
       </Group>
 
       <Group title="Type">
@@ -289,7 +293,7 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, 
   );
 }
 
-/** The blocks as tabs, named by their first words, under a heading that adds another. */
+/** The blocks as tabs, numbered (Text 1, Text 2…: the user, 2026-12-13), under a heading that adds another. */
 function TextTabs({ api, selected, onSelect, onAdd }: { api: EditorApi; selected: string | null; onSelect: (id: string | null) => void; onAdd: () => void }) {
   const { texts } = api.design;
   return (
@@ -302,9 +306,9 @@ function TextTabs({ api, selected, onSelect, onAdd }: { api: EditorApi; selected
       </div>
       {texts.length ? (
         <div className={fx.textTabs} role="listbox" aria-label="Text blocks" aria-orientation="horizontal">
-          {texts.map((t) => (
+          {texts.map((t, i) => (
             <button key={t.id} type="button" role="option" aria-selected={t.id === selected} className={fx.textTab} title={t.text} onClick={() => onSelect(t.id)}>
-              {t.text.split("\n")[0].trim() || "Empty"}
+              Text {i + 1}
             </button>
           ))}
         </div>

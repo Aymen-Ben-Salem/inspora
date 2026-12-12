@@ -138,6 +138,16 @@ describe("the Drawn effects", () => {
     expect(seen.every((p, i) => p >= 0 && p < 1 && (i === 0 || p >= seen[i - 1]))).toBe(true);
   }, 20_000);
 
+  // A drag of a setting the layout doesn't hang on only redraws: the second render reports no progress.
+  it.each([
+    ["crosshatch", { size: 1.4 }],
+    ["crosshatch", { size: 0.3 }],
+    ["lineart", { weight: 0.9, wash: 0.8 }],
+    ["stringart", { weight: 2, crisp: 0.2 }],
+  ] as const)("%s keeps its layout when %j changes", async (id, then) => {
+    expect(await harness.page.evaluate((c) => window.H.checkpoints(c), { id, width: W * 2, height: H * 2, then })).toEqual([]);
+  }, 20_000);
+
   // A device that can't draw into floats, or only into 16-bit ones, takes its own path (Inspora Tools spec,
   // Robustness), and each effect draws much the same there.
   describe.each([

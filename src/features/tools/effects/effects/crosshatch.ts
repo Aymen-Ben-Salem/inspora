@@ -54,7 +54,8 @@ function groundLayer(grid: Uint8Array, cov: Float32Array, cols: number, rows: nu
   }
 }
 
-type Look = { detail: number; levels: number; angle: number; size: number; hand: boolean; contrast: number; light: number; marksLight: boolean; seed: number; W: number; H: number };
+/** What the layout hangs on. Not Weight: the ribbons are laid out at Weight 1 and widened when drawn (weighted). */
+type Look = { detail: number; levels: number; angle: number; hand: boolean; contrast: number; light: number; marksLight: boolean; seed: number; W: number; H: number };
 
 async function layOut(grid: Uint8Array, cols: number, rows: number, look: Look, checkpoint: (progress: number) => Promise<void>): Promise<Ribbon[]> {
   const { W, H } = look, sp = H / Math.max(6, Math.round(look.detail)), T0 = fieldEAOf(grid, cols, rows), C0 = new Float32Array(T0.length);
@@ -65,7 +66,7 @@ async function layOut(grid: Uint8Array, cols: number, rows: number, look: Look, 
   if (!look.marksLight) groundLayer(grid, C0, cols, rows);
   const cov = blur(C0, cols, rows, 1), at = (x: number, y: number) => bilinear(cov, cols, rows, (x / W) * cols, (y / H) * rows);
   const starts = STARTS[Math.min(4, Math.max(1, Math.round(look.levels))) - 1], hand = look.hand, r = mulberry32(look.seed * 977 + 11);
-  const hw0 = sp * 0.5 * 0.3 * look.size, step = Math.max(sp * 0.35, H / 1200), R = Math.hypot(W, H) / 2 + sp, cx = W / 2, cy = H / 2, minRun = sp * 1.1;
+  const hw0 = sp * 0.5 * 0.3, step = Math.max(sp * 0.35, H / 1200), R = Math.hypot(W, H) / 2 + sp, cx = W / 2, cy = H / 2, minRun = sp * 1.1;
   const width = (t: number, c: number, env: number) => hw0 * smooth(t, t + 0.14, c) * (0.8 + 0.75 * clamp01((c - t) / (1 - t)) ** 2) * Math.sqrt(Math.max(0, env));
   const paths: Ribbon[] = [];
   await checkpoint(0.3 / starts.length); // the tone read; the flow lines next
@@ -139,14 +140,35 @@ async function layOut(grid: Uint8Array, cols: number, rows: number, look: Look, 
   return paths;
 }
 
+/**
+ * Ribbons laid out at Weight 1 at `size`: each pair of edge points moved out from their middle `size` times as far.
+ * Where a line breaks for being too thin hangs on its width against the base width, which Weight scales alike, so the
+ * lines are the ones a layout at `size` would draw.
+ */
+function weighted(ribbons: readonly Ribbon[], size: number): Ribbon[] {
+  return ribbons.map(([top, bot]) => {
+    const t: Point[] = [], b: Point[] = [];
+    for (let i = 0; i < top.length; i++) {
+      const [x0, y0] = top[i], [x1, y1] = bot[i], mx = (x0 + x1) / 2, my = (y0 + y1) / 2, hx = ((x0 - x1) / 2) * size, hy = ((y0 - y1) / 2) * size;
+      t.push([mx + hx, my + hy]);
+      b.push([mx - hx, my - hy]);
+    }
+    return [t, b];
+  });
+}
+
 const kept: Kept<Ribbon[]> = new WeakMap();
 
-/** The hatching for a layer as ribbons over the full render's frame (also what its SVG draws), laid out between checkpoints. */
+/**
+ * The hatching for a layer as ribbons over the full render's frame (also what its SVG draws), laid out between
+ * checkpoints. A drag of Weight only widens the kept layout.
+ */
 export async function hatching(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "colours" | "values" | "seed" | "checkpoint">): Promise<Ribbon[]> {
   const { width: W, height: H } = input.full, { values } = input, tone = steadyTone(input.tone), detail = num(values, "detail"), sp = H / Math.max(6, Math.round(detail));
   const cols = Math.max(8, Math.round(W / (sp / 3))), rows = Math.max(8, Math.round(H / (sp / 3))), grid = readGrid(gpu, input.source, cols, rows);
-  const look: Look = { detail, levels: num(values, "levels"), angle: num(values, "angle"), size: num(values, "size"), hand: choice(values, "pen") === "hand", contrast: tone.contrast, light: tone.light, marksLight: lightMarks(input.colours, tone.invert), seed: input.seed, W, H };
-  return keptLaidOut(kept, grid, JSON.stringify(look), () => layOut(grid, cols, rows, look, input.checkpoint ?? (async () => {})));
+  const look: Look = { detail, levels: num(values, "levels"), angle: num(values, "angle"), hand: choice(values, "pen") === "hand", contrast: tone.contrast, light: tone.light, marksLight: lightMarks(input.colours, tone.invert), seed: input.seed, W, H };
+  const laid = await keptLaidOut(kept, grid, JSON.stringify(look), () => layOut(grid, cols, rows, look, input.checkpoint ?? (async () => {})));
+  return weighted(laid, num(values, "size"));
 }
 
 const crosshatch: Effect = {

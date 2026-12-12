@@ -112,15 +112,20 @@ const H = {
 
   /**
    * The progress an effect reports through input.checkpoint while it draws (its slow layout's steps), drawn once on the
-   * card at fixed settings; empty for an effect that reports none.
+   * card at fixed settings; empty for an effect that reports none. With `then`, the progress of a second render on the
+   * same picture with those values changed: empty when it kept the first one's layout.
    */
-  async checkpoints(c: EffectCase): Promise<number[]> {
+  async checkpoints(c: EffectCase & { then?: Record<string, number | string> }): Promise<number[]> {
     const { gpu, card } = await gpuWithCard();
-    const entry = effectById(c.id)!, effect = (await loadEffect(c.id))!, look = settleLayer(entry, { values: c.values ?? {}, tone: { ...entry.tone, ...c.tone } });
-    const full = { width: c.width, height: c.height }, rect = frameRect({ w: card.width, h: card.height }, full.width, full.height, CENTRED), seen: number[] = [];
-    const source = { surface: card, rect, key: `checkpoints ${c.id} ${JSON.stringify(c.values ?? {})}|${rect.x},${rect.y},${rect.w},${rect.h}` }; // its own key: no layout kept from another case
-    const out = await effect.render(gpu, { source, size: full, full, values: look.values, colours: look.colours, tone: look.tone, grain: look.post.grain, seed: look.seed, checkpoint: async (p) => void seen.push(p) });
-    gpu.release(out);
+    const entry = effectById(c.id)!, effect = (await loadEffect(c.id))!, full = { width: c.width, height: c.height }, rect = frameRect({ w: card.width, h: card.height }, full.width, full.height, CENTRED);
+    const source = { surface: card, rect, key: `checkpoints ${c.id} ${JSON.stringify(c)}|${rect.x},${rect.y},${rect.w},${rect.h}` }; // its own key: no layout kept from another case
+    let seen: number[] = [];
+    for (const values of c.then ? [c.values ?? {}, { ...c.values, ...c.then }] : [c.values ?? {}]) {
+      const look = settleLayer(entry, { values, tone: { ...entry.tone, ...c.tone } });
+      seen = [];
+      const out = await effect.render(gpu, { source, size: full, full, values: look.values, colours: look.colours, tone: look.tone, grain: look.post.grain, seed: look.seed, checkpoint: async (p) => void seen.push(p) });
+      gpu.release(out);
+    }
     return seen;
   },
 

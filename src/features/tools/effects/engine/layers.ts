@@ -19,8 +19,12 @@ export type StackLayer = {
 export interface CacheBackend<S, L extends StackLayer> {
   /** The framed picture, the ground under every layer. */
   ground(base: string): S;
-  /** Draws a layer's effect, on the picture (input null) or on what is under it, named by its key for caches. */
-  effect(layer: L, input: { surface: S; key: string } | null): Promise<S>;
+  /**
+   * Draws a layer's effect, on the picture (input null) or on what is under it, named by its key for caches. A slow
+   * effect calls `progress` between steps with how far it is, 0..1: the render's checkpoint, which throws once the
+   * render is dropped.
+   */
+  effect(layer: L, input: { surface: S; key: string } | null, progress: (share: number) => Promise<void>): Promise<S>;
   /** Puts a layer's drawing over what is under it, with its blend, opacity and mask (a Tone mask reads the ground). */
   composite(below: S, top: S, layer: L, ground: S): S;
   release(surface: S): void;
@@ -98,7 +102,8 @@ export function createLayerCache<S, L extends StackLayer>(budgetBytes: number) {
       let surface = from >= 0 ? take(steps[from].stack)! : ground();
       for (let i = from + 1; i < steps.length; i++) {
         const { layer, own, stack, onBelow } = steps[i];
-        const drawn = take(own) ?? keep(own, await backend.effect(layer, onBelow ? { surface, key: steps[i - 1].stack } : null), backend);
+        const progress = (share: number) => checkpoint((i + Math.min(1, Math.max(0, share))) / steps.length);
+        const drawn = take(own) ?? keep(own, await backend.effect(layer, onBelow ? { surface, key: steps[i - 1].stack } : null, progress), backend);
         surface = keep(stack, backend.composite(surface, drawn, layer, ground()), backend);
         await checkpoint((i + 1) / steps.length);
       }

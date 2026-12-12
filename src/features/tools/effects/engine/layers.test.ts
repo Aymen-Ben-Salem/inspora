@@ -31,6 +31,28 @@ const layer = (name: string, look = name, more: Partial<Layer> = {}): Layer => (
 const checkpoint = async () => {};
 
 describe("the layer cache", () => {
+  it("reports a slow layer's own progress as its share of the stack, and stops it when the render is dropped", async () => {
+    const log: string[] = [], reported: number[] = [], fake = backend(log);
+    // the second of two layers reports halfway through its own drawing
+    const slow: CacheBackend<Surface, Layer> = {
+      ...fake,
+      effect: async (l, input, progress) => {
+        if (l.name === "B") await progress(0.5);
+        return fake.effect(l, input, progress);
+      },
+    };
+    const cache = createLayerCache<Surface, Layer>(1000);
+    await cache.render("s", [layer("A"), layer("B")], slow, async (p) => void reported.push(p));
+    expect(reported).toEqual([0.5, 0.75, 1]);
+
+    const dropped = createLayerCache<Surface, Layer>(1000);
+    const stop = async (p: number) => {
+      if (p > 0.5) throw new Error("render superseded");
+    };
+    await expect(dropped.render("s", [layer("A"), layer("B")], slow, stop)).rejects.toThrow("superseded");
+    expect(log.filter((l) => l === "draw B on picture")).toHaveLength(1); // B was never drawn: it stopped at its checkpoint
+  });
+
   it("draws each layer once, then only what changed and what is above it", async () => {
     const log: string[] = [];
     const cache = createLayerCache<Surface, Layer>(1000), fake = backend(log);
@@ -93,7 +115,7 @@ describe("the layer cache", () => {
   it("stays within its memory, giving back the oldest surfaces first, never those of the last render", async () => {
     const log: string[] = [];
     const fake = backend(log), made: Surface[] = [];
-    const tracked: CacheBackend<Surface, Layer> = { ...fake, effect: async (l, i) => { const s = await fake.effect(l, i); made.push(s); return s; } };
+    const tracked: CacheBackend<Surface, Layer> = { ...fake, effect: async (l, i, p) => { const s = await fake.effect(l, i, p); made.push(s); return s; } };
     const cache = createLayerCache<Surface, Layer>(50); // five surfaces of 10: one render's worth
     for (let i = 0; i < 6; i++) await cache.render("s", [layer(`L${i}`), layer("top")], tracked, checkpoint);
     const last = await cache.render("s", [layer("L5"), layer("top")], tracked, checkpoint);

@@ -264,10 +264,10 @@ export function createRuntime(
     const effects: Timings["effects"][number][] = [];
     const backend: CacheBackend<Surface, EngineLayer> = {
       ground: () => sample(gpu, from, size.width, size.height),
-      async effect(layer, input) {
+      async effect(layer, input, progress) {
         const t0 = performance.now();
         const on: Source = input ? { surface: input.surface, rect: WHOLE, key: input.key } : from;
-        const drawn = await layer.effect.render(gpu, { source: on, size, full, values: layer.values, colours: layer.colours, tone: layer.tone, grain: layer.post.grain, seed: layer.seed });
+        const drawn = await layer.effect.render(gpu, { source: on, size, full, values: layer.values, colours: layer.colours, tone: layer.tone, grain: layer.post.grain, seed: layer.seed, checkpoint: progress });
         const out = post(gpu, drawn, layer.post, layer.colours.paper, layer.seed, !layer.effect.ownGrain);
         if (job.timed) gpu.sync(out);
         effects.push({ id: layer.id, ms: performance.now() - t0 });

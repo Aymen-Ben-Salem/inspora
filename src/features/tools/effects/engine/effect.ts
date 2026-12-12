@@ -50,6 +50,12 @@ export type EffectInput = {
   readonly grain: number;
   /** The layer's seed: the same seed draws the same marks. */
   readonly seed: number;
+  /**
+   * For an effect whose layout takes long on the CPU (String art's thread, Stipple's dots): call it between steps of
+   * that work with how far it has got, 0..1. It lets a newer request or a Cancel in, and throws once the render is
+   * dropped, so call it only before making any surface. Absent where nothing waits on the render (the tests).
+   */
+  readonly checkpoint?: (progress: number) => Promise<void>;
 };
 
 export type Effect = {

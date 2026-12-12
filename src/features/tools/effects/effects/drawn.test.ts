@@ -89,7 +89,7 @@ describe("the Drawn effects", () => {
     expect(diff.mean, c.name).toBeLessThan(1);
     expect(diff.off, c.name).toBeLessThan(0.005);
     expect(harness.errors).toEqual([]);
-  });
+  }, 20_000); // a fine Stipple or String art lays out for a second or more, longer when other suites share the GPU
 
   it.each(CASES)("$name gives back every surface it draws with, full and draft", async (c) => {
     for (const draft of [false, true]) {

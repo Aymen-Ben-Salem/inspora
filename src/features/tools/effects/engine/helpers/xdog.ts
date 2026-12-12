@@ -1,7 +1,7 @@
 import type { EffectInput } from "../effect";
 import type { Gpu, Surface } from "../gpu/gpu";
 import { blur3 as blurSurface } from "../gpu/passes";
-import { blur3, toned } from "../grid";
+import { blur3, steadyTone, toned } from "../grid";
 import { type Kept, keptFor } from "./kept";
 import { fieldOf, readGrid } from "./read";
 
@@ -46,8 +46,8 @@ const kept: Kept<Edges> = new WeakMap();
  * tone and level: a drag of a setting that doesn't change them redraws without them. Read-only.
  */
 export function xdog(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone">, detail: number, thresh: number, cap = 900): Edges {
-  const { cols, rows } = gridFor(input, cap), grid = readGrid(gpu, input.source, cols, rows);
-  return keptFor(kept, grid, `${input.tone.contrast}|${input.tone.light}|${detail}|${thresh}`, () => edgesOf(grid, cols, rows, input.tone, detail, thresh));
+  const { cols, rows } = gridFor(input, cap), grid = readGrid(gpu, input.source, cols, rows), tone = steadyTone(input.tone); // a redraw a hair apart keeps its edges
+  return keptFor(kept, grid, `${tone.contrast}|${tone.light}|${detail}|${thresh}`, () => edgesOf(grid, cols, rows, tone, detail, thresh));
 }
 
 // The light field toned, twice over: a copy for each blur.

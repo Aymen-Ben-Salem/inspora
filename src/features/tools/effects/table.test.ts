@@ -82,7 +82,11 @@ describe("the effects table", () => {
           expect(setting.options.map((o) => o.value), at).toContain(setting.value);
           for (const [kind, brings] of Object.entries(setting.brings ?? {})) {
             expect(setting.options.map((o) => o.value), at).toContain(kind);
-            for (const key of Object.keys(brings)) expect(keys.has(key), `${at} brings ${key}`).toBe(true);
+            for (const [key, v] of Object.entries(brings)) { // a setting, or a colour role (Line art's Outline opens on colours of its own)
+              const role = effect.colours.roles.some((r) => r.key === key);
+              expect(keys.has(key) || role, `${at} brings ${key}`).toBe(true);
+              if (role) expect(v, `${at} brings ${key}`).toMatch(/^#[0-9a-f]{6}$/);
+            }
           }
         } else expect(setting.value.length, at).toBeLessThanOrEqual(setting.maxLength);
         for (const condition of setting.when ?? []) expect(keys.has(condition.key), `${at} reads ${condition.key}`).toBe(true);

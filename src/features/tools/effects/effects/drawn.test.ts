@@ -158,3 +158,15 @@ describe("Lines' Angles", () => {
     expect(JSON.stringify([HOUSE_PRESETS, PRESET_NAMES, WORK_PRESETS])).not.toMatch(/komura/i);
   });
 });
+
+// Line art's Outline came from an X post that opened it on violet #494aff on black: ours opens on colours of our own.
+describe("Line art's Outline", () => {
+  it("opens on our own colours, not the post's violet on black, and gives the kind's colours back for another kind", async () => {
+    const { newLayer, setValue } = await import("../design");
+    const outline = setValue(newLayer("lineart"), "mode", "outline");
+    expect([outline.values.ink, outline.values.paper]).toEqual(["#ffb547", "#0e1626"]);
+    expect(JSON.stringify(outline.values).toLowerCase()).not.toMatch(/#494aff/);
+    const ink = setValue(outline, "mode", "ink");
+    expect([ink.values.ink, ink.values.paper]).toEqual([newLayer("lineart").values.ink, newLayer("lineart").values.paper]);
+  });
+});

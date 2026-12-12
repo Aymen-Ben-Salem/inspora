@@ -1,7 +1,7 @@
 import { lightMarks } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
-import { bilinear, blur, blur3, clamp01, smooth } from "../engine/grid";
+import { bilinear, blur, blur3, clamp01, smooth, steadyTone } from "../engine/grid";
 import { flowField, streams } from "../engine/helpers/flow";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { drawRibbons, type Point, type Ribbon, SHADERS as RIBBON_SHADERS } from "../engine/helpers/lines";
@@ -142,7 +142,7 @@ const kept: Kept<Ribbon[]> = new WeakMap();
 
 /** The hatching for a layer as ribbons over the full render's frame (also what its SVG draws), laid out between checkpoints. */
 export async function hatching(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "colours" | "values" | "seed" | "checkpoint">): Promise<Ribbon[]> {
-  const { width: W, height: H } = input.full, { values, tone } = input, detail = num(values, "detail"), sp = H / Math.max(6, Math.round(detail));
+  const { width: W, height: H } = input.full, { values } = input, tone = steadyTone(input.tone), detail = num(values, "detail"), sp = H / Math.max(6, Math.round(detail));
   const cols = Math.max(8, Math.round(W / (sp / 3))), rows = Math.max(8, Math.round(H / (sp / 3))), grid = readGrid(gpu, input.source, cols, rows);
   const look: Look = { detail, levels: num(values, "levels"), angle: num(values, "angle"), size: num(values, "size"), hand: choice(values, "pen") === "hand", contrast: tone.contrast, light: tone.light, marksLight: lightMarks(input.colours, tone.invert), seed: input.seed, W, H };
   const key = JSON.stringify(look), paths = kept.get(grid)?.get(key) ?? (await layOut(grid, cols, rows, look, input.checkpoint ?? (async () => {})));

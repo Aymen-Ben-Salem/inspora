@@ -1,7 +1,7 @@
 import { lum, type Rgb } from "../engine/colour";
 import { type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
-import { blur, clamp01, smooth } from "../engine/grid";
+import { blur, clamp01, smooth, steadyTone } from "../engine/grid";
 import { bluePoints, TILE } from "../engine/helpers/blue-points";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
 import { type Kept, keptFor } from "../engine/helpers/kept";
@@ -111,7 +111,7 @@ const kept: Kept<Layout> = new WeakMap();
 
 /** Pointillism's layout for a layer, laid out over the full render's frame and kept. */
 export function pointillism(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "colours" | "values" | "seed">): Layout {
-  const { width: W, height: H } = input.full, { values, tone } = input;
+  const { width: W, height: H } = input.full, { values } = input, tone = steadyTone(input.tone);
   const rows = Math.max(8, Math.round(num(values, "detail"))), cols = Math.max(4, Math.round(W / (H / rows))), grid = readGrid(gpu, input.source, cols, rows);
   const look: Look = { detail: rows, size: num(values, "size"), mix: num(values, "mix"), colours: num(values, "colours"), contrast: tone.contrast, light: tone.light, invert: tone.invert, paper: input.colours.paper, seed: input.seed, W, H };
   return keptFor(kept, grid, JSON.stringify(look), () => layOut(grid, cols, rows, look));

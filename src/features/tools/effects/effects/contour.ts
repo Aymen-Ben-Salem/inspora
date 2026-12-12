@@ -1,7 +1,7 @@
 import { lightMarks, lum, markColour, type Rgb } from "../engine/colour";
 import { type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
-import { bilinear, blur, blur3, smooth } from "../engine/grid";
+import { bilinear, blur, blur3, smooth, steadyTone } from "../engine/grid";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { offGround } from "../engine/helpers/off-ground";
 import { readGrid } from "../engine/helpers/read";
@@ -216,7 +216,7 @@ const kept: Kept<ContourGroup[]> = new WeakMap();
 
 /** The contours for a layer, by colour and width, over the full render's frame. */
 export function contours(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "colours" | "values">): ContourGroup[] {
-  const { width: W, height: H } = input.full, { values, tone, colours } = input;
+  const { width: W, height: H } = input.full, { values, colours } = input, tone = steadyTone(input.tone);
   const rows = Math.max(16, Math.round(num(values, "detail"))), cols = Math.max(16, Math.round(W / (H / rows))), grid = readGrid(gpu, input.source, cols, rows);
   const look: Look = {
     detail: rows, levels: num(values, "levels"), size: num(values, "size"), contrast: tone.contrast, light: tone.light, invert: tone.invert,

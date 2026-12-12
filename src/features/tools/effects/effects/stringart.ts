@@ -2,7 +2,7 @@ import { lum, type Rgb } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
 import { boxBlur, windowOf } from "../engine/gpu/passes";
-import { bilinear, blur, clamp01 } from "../engine/grid";
+import { bilinear, blur, clamp01, steadyTone } from "../engine/grid";
 import { edgeRing, ringSides, coons } from "../engine/helpers/ground";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { readGrid } from "../engine/helpers/read";
@@ -234,7 +234,7 @@ const kept: Kept<Thread> = new WeakMap();
 
 /** The thread for a layer, over the full render's frame (also what its SVG draws). Laid out once and kept. */
 export async function stringArt(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "colours" | "values" | "seed" | "checkpoint">): Promise<Thread> {
-  const { width: W, height: H } = input.full, { values, tone } = input;
+  const { width: W, height: H } = input.full, { values } = input, tone = steadyTone(input.tone);
   const look: Look = {
     pins: Math.round(num(values, "pins")), lines: Math.round(num(values, "lines")), square: choice(values, "shape") === "square", contrast: tone.contrast, light: tone.light,
     invert: tone.invert, darkBoard: lum(input.colours.paper) < 0.4, seed: input.seed, W, H,

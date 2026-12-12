@@ -1,7 +1,7 @@
 import type { Effect, EffectInput } from "../engine/effect";
 import { num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
-import { blur, clamp01, toned } from "../engine/grid";
+import { blur, clamp01, steadyTone, toned } from "../engine/grid";
 import { blurX } from "../engine/helpers/fields";
 import { groundModel } from "../engine/helpers/ground";
 import { type Kept, keptFor } from "../engine/helpers/kept";
@@ -67,7 +67,7 @@ function layOut(grid: Uint8Array, look: Look): Layout {
 const kept: Kept<Layout> = new WeakMap();
 
 function layout(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values" | "seed">): Layout {
-  const { width: W, height: H } = input.full, { values, tone } = input, detail = num(values, "detail"), { cols, n } = gridOf(W, H, detail), grid = readGrid(gpu, input.source, cols, n);
+  const { width: W, height: H } = input.full, { values } = input, tone = steadyTone(input.tone), detail = num(values, "detail"), { cols, n } = gridOf(W, H, detail), grid = readGrid(gpu, input.source, cols, n);
   const look: Look = { detail, height: num(values, "height"), size: num(values, "size"), pulse: num(values, "pulse"), contrast: tone.contrast, light: tone.light, invert: tone.invert, seed: input.seed, W, H };
   return keptFor(kept, grid, JSON.stringify(look), () => layOut(grid, look));
 }

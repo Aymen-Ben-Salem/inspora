@@ -1,7 +1,7 @@
 import type { Rgb } from "../engine/colour";
 import { type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
-import { bilinear, blur, clamp01, smooth, toned } from "../engine/grid";
+import { bilinear, blur, clamp01, smooth, steadyTone, toned } from "../engine/grid";
 import { bluePoints, TILE } from "../engine/helpers/blue-points";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
 import { type Kept, keptFor } from "../engine/helpers/kept";
@@ -337,7 +337,7 @@ const kept: Kept<Layout> = new WeakMap();
 
 /** Iron filings' layout for a layer, over the full render's frame, kept while the picture and settings stay; worked out between checkpoints. */
 export async function filingsLayout(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values" | "seed" | "checkpoint">): Promise<Layout> {
-  const { width: W, height: H } = input.full, { values, tone } = input, cols = Math.max(8, Math.round((ROWS * W) / H)), raw = readGrid(gpu, input.source, cols, ROWS);
+  const { width: W, height: H } = input.full, { values } = input, tone = steadyTone(input.tone), cols = Math.max(8, Math.round((ROWS * W) / H)), raw = readGrid(gpu, input.source, cols, ROWS);
   const look: Look = { amount: num(values, "amount"), length: num(values, "length"), bristles: num(values, "bristles"), haze: num(values, "haze"), contrast: tone.contrast, light: tone.light, invert: tone.invert, seed: input.seed, W, H };
   const key = JSON.stringify(look), plan = kept.get(raw)?.get(key) ?? (await layOut(raw, cols, look, input.checkpoint ?? (async () => {})));
   return keptFor(kept, raw, key, () => plan);

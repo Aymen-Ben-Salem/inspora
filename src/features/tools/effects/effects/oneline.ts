@@ -1,7 +1,7 @@
 import { lightMarks } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
-import { bilinear, coverage } from "../engine/grid";
+import { bilinear, coverage, steadyTone } from "../engine/grid";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { drawRibbons, type Point, type Ribbon, SHADERS as RIBBON_SHADERS } from "../engine/helpers/lines";
 import { fieldOf, readGrid } from "../engine/helpers/read";
@@ -79,7 +79,7 @@ const kept: Kept<Ribbon[]> = new WeakMap();
 
 /** The line for a layer as ribbons over the full render's frame (also what its SVG draws). */
 export function oneLine(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "colours" | "values">): Ribbon[] {
-  const { width: W, height: H } = input.full, { values, tone } = input;
+  const { width: W, height: H } = input.full, { values } = input, tone = steadyTone(input.tone);
   const look: Look = {
     kind: choice(values, "kind"), detail: num(values, "detail"), size: num(values, "size"), wave: num(values, "wave"), cx: num(values, "cx"), cy: num(values, "cy"),
     contrast: tone.contrast, light: tone.light, marksLight: lightMarks(input.colours, tone.invert), W, H,

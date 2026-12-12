@@ -2,7 +2,7 @@ import { lum, type Rgb } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
 import { bloomHalo } from "../engine/gpu/tone";
-import { blur, blur3, smooth, toned } from "../engine/grid";
+import { blur, blur3, smooth, steadyTone, toned } from "../engine/grid";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { fieldOf, readGrid } from "../engine/helpers/read";
@@ -313,7 +313,10 @@ void main() {
 }`;
 
 type Values = EffectInput["values"];
-const edgeLook = (values: Values, tone: EffectInput["tone"]): EdgeLook => ({ contrast: tone.contrast, light: tone.light, detail: num(values, "detail"), thresh: num(values, "thresh") });
+const edgeLook = (values: Values, tone: EffectInput["tone"]): EdgeLook => {
+  const { contrast, light } = steadyTone(tone); // a redraw a hair apart in tone keeps the edges
+  return { contrast, light, detail: num(values, "detail"), thresh: num(values, "thresh") };
+};
 
 /**
  * Line art's line for a layer in Ink, Blueprint, Neon or Night: the line and Night's lit parts on the grid. The edges are

@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   description: "Print, pixel, glass and material looks for your pictures.",
 };
 
-// The clickable mockup of Image Effects (ticket 01): the real layout and controls, a stand-in renderer. The works its
+// Image Effects: the editor on the engine, all 80 effects drawn by their own modules. The works its
 // presets and palettes credit are read from the catalog here; one that isn't public hides what is made after it.
 // Library pictures come from the site's media storage, as the tool will serve them.
 export default async function EffectsPage() {

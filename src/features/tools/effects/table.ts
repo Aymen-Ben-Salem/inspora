@@ -3,8 +3,9 @@
 // dd71277 as text (his final version of each: its first entry with every later patch merged), with the spec's drops
 // and renames applied. Names, descriptions and labels are ours; where his defaults were measured from a post, the
 // defaults here are ours, and tickets 07–12 compare them with the post before the effect ships.
-// Generated for ticket 01 (the mockup). Each built effect's module is effects/<name>.ts, loaded through
-// engine/registry.ts; an effect or a kind marked `unbuilt` has none yet, and the engine draws it as its default.
+// Generated for ticket 01 (the mockup); since ticket 12 every effect here is drawn by its module, effects/<name>.ts,
+// loaded through engine/registry.ts. An effect or a kind added later is marked `unbuilt` until its module draws it,
+// and the engine draws it as its default meanwhile.
 
 /** The seven categories, in the order the effect browser lists them. */
 export const EFFECT_CATEGORIES = [
@@ -65,7 +66,7 @@ export type EffectEntry = {
   /** The engine can't draw it yet: tickets 07–12 take the mark off as they add each effect's module. */
   unbuilt?: true;
   description: string;
-  /** One line crediting the open-source code it is built on, shown with its settings (the licence asks for it). */
+  /** One line crediting the open-source code or data it is built on, shown with its settings (the licence asks for it). */
   credit?: string;
   /** The setting that holds the effect's kind, when it has kinds. */
   kind?: string;
@@ -1404,6 +1405,7 @@ export const EFFECTS: readonly EffectEntry[] = [
     name: "Fuse beads",
     category: "material",
     description: "Fuse beads on a pegboard, ironed together.",
+    credit: "Bead colours from maxcleme's open-source bead colour table",
     settings: [
       { type: "number", key: "detail", label: "Rows", min: 8, max: 120, step: 1, value: 54 },
       { type: "choice", key: "grid", label: "Grid", options: [{ value: "hex", label: "Hex" }, { value: "square", label: "Square" }], value: "square" },

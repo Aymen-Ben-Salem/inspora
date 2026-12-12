@@ -30,8 +30,11 @@ describe("the effects table", () => {
     expect(new Set(EFFECTS.map((e) => e.id)).size).toBe(80);
   });
 
-  it("credits open-source code only where an effect is built on it, in one line", () => {
-    expect(EFFECTS.filter((e) => e.credit).map((e) => [e.id, e.credit])).toEqual([["heatglow", "Built on Paper's open-source heatmap shader"]]);
+  it("credits open-source code or data only where an effect is built on it, in one line", () => {
+    expect(EFFECTS.filter((e) => e.credit).map((e) => [e.id, e.credit])).toEqual([
+      ["heatglow", "Built on Paper's open-source heatmap shader"],
+      ["perler", "Bead colours from maxcleme's open-source bead colour table"],
+    ]);
   });
 
   it("ships none of the dropped effects, kinds or settings", () => {

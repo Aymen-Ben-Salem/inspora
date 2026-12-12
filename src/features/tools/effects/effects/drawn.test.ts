@@ -1,0 +1,115 @@
+import { fileURLToPath } from "node:url";
+import type { BrowserContext, Page } from "playwright-core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { bytesOf, type Harness, openHarness } from "../engine/testing/browser";
+import { difference, draftMatch, type Rgba, stored } from "../engine/testing/compare";
+
+// The Drawn effects of ticket 09, each drawn on the test card at fixed settings and compared with its stored result
+// (results/<case>.png; UPDATE_RESULTS=1 writes them again). Runs on SwiftShader in headless Chromium. Paint, ported in
+// ticket 04, is in effects.test.ts.
+
+const W = 160, H = 100;
+// scale: the card drawn this many times larger, for marks too fine to read on the card itself
+type Case = { name: string; id: string; values?: Record<string, number | string>; tone?: Record<string, number | boolean>; palette?: string; scale?: number };
+const CASES: Case[] = [
+  { name: "lines", id: "lines", scale: 2 },
+  { name: "lines-wave-tilted", id: "lines", values: { style: "wave", angle: 30, detail: 60 }, scale: 2 },
+  { name: "lines-hatch", id: "lines", values: { style: "hatch", detail: 80 }, scale: 2 },
+  { name: "lines-angles", id: "lines", values: { style: "angles", detail: 90 }, scale: 2 },
+  { name: "lines-angles-turned-heavy-inverted", id: "lines", values: { style: "angles", detail: 120, turn: 1.5, weight: 2, angle: 60 }, tone: { invert: true }, scale: 2 },
+];
+
+const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
+let harness: Harness;
+
+async function draw(c: Case, draft = false, scale = 1, page: Page = harness.page): Promise<Rgba> {
+  const width = W * scale, height = H * scale;
+  const b64 = await page.evaluate((args) => window.H.effect(args), { id: c.id, values: c.values, tone: c.tone, palette: c.palette, width, height, draft });
+  return { width: draft ? width / 2 : width, height: draft ? height / 2 : height, data: bytesOf(b64) };
+}
+
+beforeAll(async () => {
+  harness = await openHarness();
+}, 120_000);
+afterAll(() => harness?.close());
+
+/** The harness in a context of its own, on a device without the WebGL extensions `hidden` (a pattern) names (as print.test.ts). */
+async function openDevice(hidden: string): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await harness.page.context().browser()!.newContext(), page = await context.newPage();
+  await page.addInitScript((pattern: string) => {
+    const named = new RegExp(pattern), get = WebGL2RenderingContext.prototype.getExtension as (this: WebGL2RenderingContext, name: string) => unknown;
+    WebGL2RenderingContext.prototype.getExtension = function (this: WebGL2RenderingContext, name: string) {
+      return named.test(name) ? null : get.call(this, name);
+    } as WebGL2RenderingContext["getExtension"];
+  }, hidden);
+  await page.goto(`${harness.url}/`);
+  await page.waitForFunction(() => "H" in window);
+  return { context, page };
+}
+
+describe("the Drawn effects", () => {
+  it.each(CASES)("$name draws as stored", async (c) => {
+    const actual = await draw(c, false, c.scale);
+    const diff = difference(actual, await stored(result(c.name), actual));
+    expect(diff.mean, c.name).toBeLessThan(1);
+    expect(diff.off, c.name).toBeLessThan(0.005);
+    expect(harness.errors).toEqual([]);
+  });
+
+  it.each(CASES)("$name gives back every surface it draws with, full and draft", async (c) => {
+    for (const draft of [false, true]) {
+      const left = await harness.page.evaluate((args) => window.H.leftBehind(args), { id: c.id, values: c.values, tone: c.tone, palette: c.palette, width: W, height: H, draft, post: true });
+      expect(left, draft ? "draft" : "full").toBe(0);
+    }
+  });
+
+  // A draft is the full render made smaller (effects.test.ts says why): each of its pixels lies between the darkest
+  // and lightest of the four it stands for.
+  it.each([
+    ["lines", {}, 2],
+    ["lines", { style: "wave", angle: 30 }, 4], // on the card times 2 its slanted lines are under two draft pixels apart, too fine to stay between their four
+    ["lines", { style: "angles", detail: 90 }, 4],
+  ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
+    const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
+    expect(draftMatch(draft, full)).toBeGreaterThan(0.99);
+  });
+
+  // A device that can't draw into floats, or only into 16-bit ones, takes its own path (Inspora Tools spec,
+  // Robustness), and each effect draws much the same there.
+  describe.each([
+    { device: "can't draw into floats", hidden: "^EXT_color_buffer_(half_)?float$", floatTargets: "none" },
+    { device: "draws into 16-bit floats only", hidden: "^EXT_color_buffer_float$", floatTargets: "16f" },
+  ])("on a device that $device", ({ hidden, floatTargets }) => {
+    let context: BrowserContext, page: Page;
+    beforeAll(async () => {
+      ({ context, page } = await openDevice(hidden));
+    }, 120_000);
+    afterAll(() => context?.close());
+
+    it("takes that path", async () => {
+      expect((await page.evaluate(() => window.H.facts())).floatTargets).toBe(floatTargets);
+    });
+
+    const drawable = [...new Map(CASES.map((c) => [`${c.id} ${JSON.stringify(c.values ?? {})}`, c])).values()];
+    it.each(drawable.map((c) => [c.id, c.values ?? {}, c.scale ?? 1] as const))("%s (%j) draws much the same", async (id, values, scale) => {
+      const floats = await draw({ name: id, id, values }, false, scale), there = await draw({ name: id, id, values }, false, scale, page);
+      expect(difference(there, floats).mean).toBeLessThan(1);
+    });
+  });
+});
+
+// Lines' Angles came from an X post after one plotter drawing (Image Effects spec, "Effects and kinds that came from X
+// posts"): it ships with the method only, without the sheet's diagonal sweep or a preset after it.
+describe("Lines' Angles", () => {
+  it("has no sweep setting and no preset after the drawing", async () => {
+    const { effectById } = await import("../table");
+    const { HOUSE_PRESETS, PRESET_NAMES, WORK_PRESETS } = await import("../presets");
+    const lines = effectById("lines")!;
+    expect(lines.settings.map((s) => s.key)).not.toContain("sweep");
+    expect(lines.settings.map((s) => s.label.toLowerCase()).join(" ")).not.toMatch(/sweep|komura/);
+    const angles = lines.settings.find((s) => s.key === "style");
+    expect(angles?.type === "choice" && angles.brings?.angles).toBeFalsy(); // opening Angles brings no sheet's settings
+    expect(WORK_PRESETS.filter((p) => p.effect === "lines" && p.values?.style === "angles")).toEqual([]);
+    expect(JSON.stringify([HOUSE_PRESETS, PRESET_NAMES, WORK_PRESETS])).not.toMatch(/komura/i);
+  });
+});

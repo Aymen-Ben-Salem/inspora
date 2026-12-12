@@ -754,7 +754,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "lines",
     name: "Lines",
     category: "drawn",
-    unbuilt: true,
     description: "An engraver's line screen: lines that swell in the dark.",
     kind: "style",
     settings: [

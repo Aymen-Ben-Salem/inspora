@@ -1435,7 +1435,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "holo",
     name: "Holo",
     category: "material",
-    unbuilt: true,
     description: "A holographic foil that shifts with the tilt.",
     kind: "pattern",
     settings: [

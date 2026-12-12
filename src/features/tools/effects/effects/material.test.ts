@@ -27,6 +27,12 @@ const CASES: Case[] = [
   { name: "chrome-gold-melted-deep", id: "chrome", values: { metal: "gold", melt: 1, depth: 1, keep: 0 } },
   { name: "chrome-holo-kept", id: "chrome", values: { metal: "holo", keep: 1, melt: 0 }, tone: { contrast: 1.3, light: 0.1 } },
   { name: "chrome-black", id: "chrome", values: { metal: "black", depth: 0.1 } },
+  { name: "holo", id: "holo" },
+  { name: "holo-lines-all", id: "holo", values: { pattern: "lines", where: "all", tilt: 0.8, sparkle: 1, seed: 21 } },
+  { name: "holo-ice-shadows", id: "holo", values: { pattern: "ice", where: "dark", amount: 1, scale: 0.2 } },
+  { name: "holo-strips-inverted", id: "holo", values: { pattern: "strips", scale: 0.9 }, tone: { invert: true } },
+  { name: "holo-film", id: "holo", values: { pattern: "film", amount: 0.28, where: "all", sparkle: 0 } },
+  { name: "holo-oil", id: "holo", values: { pattern: "oil", amount: 0.8, where: "all", sparkle: 0, tilt: 0.6 } },
 ];
 
 /** Settings each device path draws much the same with. */
@@ -41,6 +47,9 @@ const DEVICE: [string, Values][] = [
   ["knit", { kind: "rib", detail: 30 }],
   ["chrome", {}],
   ["chrome", { metal: "holo", depth: 1 }],
+  ["holo", {}],
+  ["holo", { pattern: "film", amount: 1, where: "all", sparkle: 0 }],
+  ["holo", { pattern: "oil", amount: 0.8, where: "all", sparkle: 0 }],
 ];
 
 /** Settings whose draft is the full render made smaller, on the card times the given scale. */
@@ -60,6 +69,10 @@ const DRAFTS: [string, Values, number][] = [
   ["chrome", {}, 4],
   ["chrome", { metal: "copper", melt: 1, depth: 1 }, 4],
   ["chrome", { metal: "holo", keep: 0 }, 2],
+  ["holo", {}, 4],
+  ["holo", { pattern: "ice", sparkle: 1 }, 4],
+  ["holo", { pattern: "film", amount: 1, where: "all", sparkle: 0 }, 4],
+  ["holo", { pattern: "oil", amount: 0.8, where: "all", sparkle: 0 }, 2],
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));

@@ -1415,7 +1415,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "perler",
     name: "Fuse beads",
     category: "material",
-    unbuilt: true,
     description: "Fuse beads on a pegboard, ironed together.",
     settings: [
       { type: "number", key: "detail", label: "Rows", min: 8, max: 120, step: 1, value: 54 },

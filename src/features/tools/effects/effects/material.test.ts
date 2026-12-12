@@ -41,6 +41,11 @@ const CASES: Case[] = [
   { name: "cutout-torn-deep", id: "cutout", values: { edge: "torn", depth: 1, light: 45, seed: 5 } },
   { name: "cutout-inks-few", id: "cutout", values: { colour: "inks", ink: "#3a1f4a", paper: "#f6e7c8", layers: 3, smooth: 1 } },
   { name: "cutout-many-flat", id: "cutout", values: { layers: 8, smooth: 0, depth: 0 }, tone: { contrast: 1.4, light: -0.1 } },
+  { name: "perler", id: "perler" },
+  { name: "perler-hex-trail", id: "perler", values: { grid: "hex", iron: "trail", ironed: 0.5, border: 2, detail: 24, seed: 3 } },
+  { name: "perler-kit-patches", id: "perler", values: { beads: "kit", iron: "patches", ironed: 0.6, detail: 30 } },
+  { name: "perler-palette-loose-inverted", id: "perler", values: { beads: "perler", ironed: 0, border: 0, detail: 16 }, tone: { invert: true, contrast: 1.3 } },
+  { name: "perler-melted", id: "perler", values: { grid: "hex", iron: "even", ironed: 1, detail: 20 } },
 ];
 
 /** Settings each device path draws much the same with. */
@@ -62,6 +67,8 @@ const DEVICE: [string, Values][] = [
   ["paper", { fold: "folded", depth: 1 }],
   ["cutout", {}],
   ["cutout", { edge: "torn", colour: "inks" }],
+  ["perler", {}],
+  ["perler", { grid: "hex", iron: "trail", ironed: 0.5 }],
 ];
 
 /** Settings whose draft is the full render made smaller, on the card times the given scale. */
@@ -91,6 +98,9 @@ const DRAFTS: [string, Values, number][] = [
   ["cutout", {}, 4],
   ["cutout", { edge: "torn", depth: 1 }, 4],
   ["cutout", { layers: 3, colour: "inks" }, 2],
+  ["perler", {}, 4],
+  ["perler", { grid: "hex", iron: "trail", ironed: 0.5, detail: 30 }, 4],
+  ["perler", { beads: "kit", iron: "patches", ironed: 0.7 }, 2],
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));

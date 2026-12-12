@@ -45,12 +45,60 @@ export type Laying = { readonly detail: number; readonly shape: string; readonly
  */
 export type Tiles = { readonly polys: (number[] | null)[]; readonly rgb: Uint8Array; readonly g: number; readonly rim: number; readonly seam: boolean };
 
+// The tiles over a W × H frame (his Nov 29 `mosaicFx`) are laid in three steps, each kept while what it hangs on
+// stays: the sites of Cells and Squares (sitesOf), the tiles cut with the Gap and the colour under each (laidOf), and
+// their colours (colouredOf).
+
+/** A run of the layout's random numbers (his sequence for the seed), counted, so a later step can go on from where it stopped. */
+function drawn(seed: number, skip = 0) {
+  const next = mulberry32(seed * 101 + 7);
+  for (let i = 0; i < skip; i++) next();
+  const run = { draws: skip, r: () => (run.draws++, next()) };
+  return run;
+}
+
+/** Where the tiles of Cells and Squares sit, four numbers each (x, y, size, angle), and the random numbers drawn so far. */
+export type Sites = { readonly S: readonly number[]; readonly draws: number };
+
+/** The tiles' outlines (null where a tile came to nothing) and the picture's mean colour under each, before Colours. */
+export type Laid = { readonly polys: (number[] | null)[]; readonly mean: Float32Array; readonly g: number; readonly rim: number; readonly seam: boolean; readonly draws: number };
+
 /**
- * The tiles over a W × H frame (his Nov 29 `mosaicFx`): `sub`, the picture's levelled colours SS × SS a cell, and for
- * Cells and Squares `fine`, the same at two a cell, whose forms the rows follow.
+ * Cells and Squares: the tiles' sites along rows that follow the picture's contours (andamento), closer where its edges
+ * are, from `fine`, the picture's levelled colours at two a cell. Gap, Colours and the palette leave them as they are.
  */
-export function tilesOf(sub: Float32Array, fine: Float32Array | null, W: number, H: number, lay: Laying): Tiles {
-  const rows = Math.max(4, Math.round(lay.detail)), cols = Math.max(4, Math.round((rows * W) / H)), cw = W / cols, ch = H / rows, r = mulberry32(lay.seed * 101 + 7);
+export function sitesOf(fine: Float32Array, W: number, H: number, lay: Pick<Laying, "detail" | "shape" | "seed">): Sites {
+  const rows = Math.max(4, Math.round(lay.detail)), cols = Math.max(4, Math.round((rows * W) / H)), cw = W / cols, ch = H / rows, run = drawn(lay.seed), r = run.r;
+  const gc = cols * 2, gr = rows * 2, d0 = Math.min(cw, ch), T = new Float32Array(gc * gr), E = new Float32Array(gc * gr), F = fine;
+  for (let i = 0; i < gc * gr; i++) T[i] = (0.2126 * F[i * 3] + 0.7152 * F[i * 3 + 1] + 0.0722 * F[i * 3 + 2]) / 255;
+  for (let y = 0, k = 0; y < gr; y++)
+    for (let x = 0; x < gc; x++, k++) {
+      // colour edges, so a red on a green of one lightness still counts
+      const a = (k + (x < gc - 1 ? 1 : 0)) * 3, b = (k - (x > 0 ? 1 : 0)) * 3, c = (k + (y < gr - 1 ? gc : 0)) * 3, d = (k - (y > 0 ? gc : 0)) * 3;
+      E[k] = smooth(30, 120, Math.abs(F[a] - F[b]) + Math.abs(F[a + 1] - F[b + 1]) + Math.abs(F[a + 2] - F[b + 2]) + Math.abs(F[c] - F[d]) + Math.abs(F[c + 1] - F[d + 1]) + Math.abs(F[c + 2] - F[d + 2]));
+    }
+  const Eb = blur(E, gc, gr, 1), sq = lay.shape === "square";
+  const sp = (x: number, y: number) => d0 * (1 - 0.42 * clamp01(1.6 * bilinear(Eb, gc, gr, x / (cw / 2), y / (ch / 2))));
+  const D = flowField(blur3(T, gc, gr, 1), gc, gr, 2, 0.35), S: number[] = []; // a tile's site: x, y, size, angle
+  for (const p of streams(D, gc, gr, W, H, sp, d0 * 0.58, 0.72)) {
+    const n = p.length / 2;
+    let at = r() * sp(p[0], p[1]), next = 0;
+    for (let i = 1; i < n; i++) {
+      const ax = p[i * 2 - 2], ay = p[i * 2 - 1], bx = p[i * 2], by = p[i * 2 + 1], L = Math.hypot(bx - ax, by - ay);
+      for (next += L; next >= at; ) {
+        // the next tile along the row
+        const t = 1 - (next - at) / L, x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = sp(x, y), a = Math.atan2(by - ay, bx - ax), j = sq ? 0.04 : 0.16;
+        S.push(x + z * j * (r() - 0.5) * 2, y + z * j * (r() - 0.5) * 2, z, a);
+        at += z * (0.94 + 0.12 * r());
+      }
+    }
+  }
+  return { S, draws: run.draws };
+}
+
+/** The tiles laid with the Gap: from `sites` for Cells and Squares, else laid here; `sub` is the picture's levelled colours SS × SS a cell. */
+export function laidOf(sub: Float32Array, sites: Sites | null, W: number, H: number, lay: Laying): Laid {
+  const rows = Math.max(4, Math.round(lay.detail)), cols = Math.max(4, Math.round((rows * W) / H)), cw = W / cols, ch = H / rows, run = drawn(lay.seed, sites?.draws ?? 0), r = run.r;
   const SS = rows > 90 ? 2 : 4, sc = cols * SS, sr = rows * SS, g = lay.gap < 0.02 ? 0 : lay.gap * Math.min(cw, ch), polys: (number[] | null)[] = [];
   const subAt = (x: number, y: number) => (Math.min(sr - 1, Math.max(0, ((y / ch) * SS) | 0)) * sc + Math.min(sc - 1, Math.max(0, ((x / cw) * SS) | 0))) * 3;
   let acc: Float64Array | null = null;
@@ -103,31 +151,8 @@ export function tilesOf(sub: Float32Array, fine: Float32Array | null, W: number,
         polys.push(f.length >= 6 ? f : null);
       }
   } else {
-    // Cells and Squares: tiles laid in rows that follow the picture's contours (andamento), smaller where its edges are
-    const gc = cols * 2, gr = rows * 2, d0 = Math.min(cw, ch), T = new Float32Array(gc * gr), E = new Float32Array(gc * gr), F = fine!;
-    for (let i = 0; i < gc * gr; i++) T[i] = (0.2126 * F[i * 3] + 0.7152 * F[i * 3 + 1] + 0.0722 * F[i * 3 + 2]) / 255;
-    for (let y = 0, k = 0; y < gr; y++)
-      for (let x = 0; x < gc; x++, k++) {
-        // colour edges, so a red on a green of one lightness still counts
-        const a = (k + (x < gc - 1 ? 1 : 0)) * 3, b = (k - (x > 0 ? 1 : 0)) * 3, c = (k + (y < gr - 1 ? gc : 0)) * 3, d = (k - (y > 0 ? gc : 0)) * 3;
-        E[k] = smooth(30, 120, Math.abs(F[a] - F[b]) + Math.abs(F[a + 1] - F[b + 1]) + Math.abs(F[a + 2] - F[b + 2]) + Math.abs(F[c] - F[d]) + Math.abs(F[c + 1] - F[d + 1]) + Math.abs(F[c + 2] - F[d + 2]));
-      }
-    const Eb = blur(E, gc, gr, 1), sq = lay.shape === "square";
-    const sp = (x: number, y: number) => d0 * (1 - 0.42 * clamp01(1.6 * bilinear(Eb, gc, gr, x / (cw / 2), y / (ch / 2))));
-    const D = flowField(blur3(T, gc, gr, 1), gc, gr, 2, 0.35), S: number[] = []; // a tile's site: x, y, size, angle
-    for (const p of streams(D, gc, gr, W, H, sp, d0 * 0.58, 0.72)) {
-      const n = p.length / 2;
-      let at = r() * sp(p[0], p[1]), next = 0;
-      for (let i = 1; i < n; i++) {
-        const ax = p[i * 2 - 2], ay = p[i * 2 - 1], bx = p[i * 2], by = p[i * 2 + 1], L = Math.hypot(bx - ax, by - ay);
-        for (next += L; next >= at; ) {
-          // the next tile along the row
-          const t = 1 - (next - at) / L, x = ax + (bx - ax) * t, y = ay + (by - ay) * t, z = sp(x, y), a = Math.atan2(by - ay, bx - ax), j = sq ? 0.04 : 0.16;
-          S.push(x + z * j * (r() - 0.5) * 2, y + z * j * (r() - 0.5) * 2, z, a);
-          at += z * (0.94 + 0.12 * r());
-        }
-      }
-    }
+    // Cells and Squares: each site's tile, a Voronoi cell cut back by the grout (and squared for Squares)
+    const S = sites!.S, d0 = Math.min(cw, ch), sq = lay.shape === "square";
     const n = S.length / 4, bs = d0, bw = Math.ceil(W / bs) + 2, bh = Math.ceil(H / bs) + 2, head = new Int32Array(bw * bh).fill(-1), nx = new Int32Array(n);
     const cellOf = (x: number, y: number) => Math.min(bh - 1, Math.max(0, ((y / bs) | 0) + 1)) * bw + Math.min(bw - 1, Math.max(0, ((x / bs) | 0) + 1));
     for (let i = 0; i < n; i++) {
@@ -215,13 +240,19 @@ export function tilesOf(sub: Float32Array, fine: Float32Array | null, W: number,
     const m = acc[t * 4 + 3] || 1;
     for (let c = 0; c < 3; c++) mean[t * 3 + c] = acc[t * 4 + c] / m;
   }
+  return { polys, mean, g, rim: Math.max(1, (lay.shape === "tri" ? 0.06 : 0.09) * Math.min(cw, ch)), seam: lay.gap < 0.02, draws: run.draws }; // triangles are half a cell: a finer rim
+}
+
+/** The tiles' colours: their mean colours quantised to Colours (or the palette given), each shaded a little. */
+export function colouredOf(laid: Laid, lay: Pick<Laying, "colours" | "palette" | "seed">): Tiles {
+  const { polys, mean } = laid, r = drawn(lay.seed, laid.draws).r;
   const Q = quantise(mean, Math.round(lay.colours), [], lay.palette.length ? lay.palette : null), rgb = new Uint8Array(polys.length * 3);
   for (let i = 0; i < polys.length; i++) {
     if (!polys[i]) continue;
     const shade = 0.955 + 0.0225 * ((r() * 5) | 0), c = Q.cols[Q.lab[i]]; // no two tiles quite alike
     for (let e = 0; e < 3; e++) rgb[i * 3 + e] = Math.round(Math.max(0, Math.min(255, c[e] * shade)));
   }
-  return { polys, rgb, g, rim: Math.max(1, (lay.shape === "tri" ? 0.06 : 0.09) * Math.min(cw, ch)), seam: lay.gap < 0.02 }; // triangles are half a cell: a finer rim
+  return { polys, rgb, g: laid.g, rim: laid.rim, seam: laid.seam };
 }
 
 const SET = `
@@ -245,6 +276,9 @@ void main() {
   o_col = vec4(c, 1.0);
 }`;
 
+const siteKept: Kept<Sites> = new WeakMap();
+const subKept: Kept<Float32Array> = new WeakMap();
+const laidKept: Kept<Laid> = new WeakMap();
 const kept: Kept<Tiles> = new WeakMap();
 const GROUT_ROWS = 24;
 
@@ -254,12 +288,12 @@ const mosaic: Effect = {
     const { width: W, height: H } = input.full, { values, colours } = input, tone = steadyTone(input.tone), { width: w, height: h } = input.size;
     const lay: Laying = { detail: num(values, "detail"), shape: choice(values, "shape"), gap: num(values, "gap"), colours: num(values, "colours"), palette: colours.palette, seed: input.seed };
     const rows = Math.max(4, Math.round(lay.detail)), cols = Math.max(4, Math.round((rows * W) / H)), SS = rows > 90 ? 2 : 4, grid = readGrid(gpu, input.source, cols * SS, rows * SS);
-    const key = `${W}x${H}|${rows}|${lay.shape}|${lay.gap}|${lay.colours}|${colours.palette.join(";")}|${lay.seed}|${tone.contrast}|${tone.light}|${tone.invert}`;
-    const tiles = keptFor(kept, grid, key, () => {
-      const levelled = (g: Uint8Array, c: number, r: number) => nudgeOffGround(ownColours(g, c, r, tone, TILES), c, r);
-      const fine = lay.shape === "cell" || lay.shape === "square" ? levelled(readGrid(gpu, input.source, cols * 2, rows * 2), cols * 2, rows * 2) : null;
-      return tilesOf(levelled(grid, cols * SS, rows * SS), fine, W, H, lay);
-    });
+    // kept a step at a time: the sites (Detail, the seed, the tone), the tiles laid with the Gap, their colours (the rest)
+    const k1 = `${W}x${H}|${rows}|${lay.shape}|${lay.seed}|${tone.contrast}|${tone.light}|${tone.invert}`, k2 = `${k1}|${lay.gap}`, key = `${k2}|${lay.colours}|${colours.palette.join(";")}`;
+    const levelled = (g: Uint8Array, c: number, r: number) => nudgeOffGround(ownColours(g, c, r, tone, TILES), c, r);
+    const sites = lay.shape === "cell" || lay.shape === "square" ? keptFor(siteKept, grid, k1, () => sitesOf(levelled(readGrid(gpu, input.source, cols * 2, rows * 2), cols * 2, rows * 2), W, H, lay), 2) : null;
+    const laid = keptFor(laidKept, grid, k2, () => laidOf(keptFor(subKept, grid, k1, () => levelled(grid, cols * SS, rows * SS), 2), sites, W, H, lay), 2);
+    const tiles = keptFor(kept, grid, key, () => colouredOf(laid, lay));
     const kx = w / W, ky = h / H, a = Math.min(1, num(values, "relief") * 2);
     const scaled = tiles.polys.map((p) => (p ? p.map((v, i) => v * (i & 1 ? ky : kx)) : null));
     const painted = gpu.paint(w, h, scaled, Float32Array.from(tiles.rgb, (v) => v / 255));

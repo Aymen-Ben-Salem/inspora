@@ -388,8 +388,8 @@ ul.savedGrid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap
 ul.savedGrid button > span { font-size: 12px; font-weight: 500; }
 
 /* ---------- the Text panel ---------- */
-/* After the text panel of ascii-magic.com's editor (user, 2026-12-12): the blocks as tabs, then the picked block on
-   one card, every setting on the label column the sliders use, small headings and hairlines between its parts. */
+/* After the text panel of ascii-magic.com's editor (user, 2026-12-12): the blocks as tabs, then the picked block's
+   parts each on a grey card (user, 2026-12-13), every setting on the label column the sliders use. */
 .textTabs { display: flex; flex-wrap: wrap; gap: 4px; }
 .textTab {
   flex: 0 1 auto;
@@ -410,13 +410,11 @@ ul.savedGrid button > span { font-size: 12px; font-weight: 500; }
 .textTab:hover { color: var(--ink); }
 .textTab[aria-selected="true"] { color: #fff; background: var(--ink); }
 .textTab:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.textHead { margin: 0; color: var(--ink); font-size: 12px; font-weight: 500; }
-.sheetTip { margin: -4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
-.textField { display: flex; flex-direction: column; }
+.sheetTip { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
+* + .sheetTip { margin-top: -4px; }
+.textField { display: flex; flex-direction: column; gap: 4px; }
 .textField textarea { height: auto; min-height: 64px; padding: 8px 10px; line-height: 1.4; resize: vertical; }
-.textFoot { display: flex; align-items: center; justify-content: space-between; margin: -8px -6px -4px; }
-.textFoot small { padding-right: 6px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.textFoot button { height: 26px; padding: 0 6px; font-size: 12px; }
+.textField small { align-self: flex-end; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .effect { display: flex; flex-direction: column; gap: 12px; }
 .effect > label:first-child { font-size: 13px; }
 .colourButton {
@@ -613,7 +611,6 @@ div.footFade[data-more-below] { --fade-bottom: 16px; }
   .textTab { height: 40px; padding: 0 14px; font-size: 14px; }
   .colourButton { height: 44px; font-size: 14px; }
   .colourButton i { width: 24px; height: 24px; }
-  .textFoot button { height: 40px; font-size: 14px; }
   .textField textarea { font-size: 16px; }
   .fontButton { height: 44px; }
   .fontButton span { font-size: 16px; }

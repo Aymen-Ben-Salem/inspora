@@ -8,9 +8,8 @@ import { FONT_GROUPS, FONTS, fontById, snapWeight, type TextFont, weightsOf } fr
 import { estimateBox, placeAt, POSITIONS, turnedShare } from "@/features/tools/effects/text/layout";
 import { LOOK_RANGES, type TextEffect } from "@/features/tools/effects/text/look";
 import { ColourPicker } from "../colour-picker";
-import { useApple } from "../keys";
 import { MenuHighlight } from "../menu-highlight";
-import { chooseRadio, OWN_DISABLED_STATE, Option, OptionGroup, Picker } from "../picker";
+import { chooseRadio, Group, OWN_DISABLED_STATE, Option, OptionGroup, Picker } from "../picker";
 import styles from "../tools.module.css";
 import { Slider, Toggle } from "./controls";
 import type { EditorApi } from "./editor-api";
@@ -18,8 +17,9 @@ import { nameFamily, useFontName } from "./fonts";
 import fx from "./effects.module.css";
 
 // The Text panel (user, 2026-12-12, after the text panel of ascii-magic.com's editor): the blocks as tabs, then the
-// picked block on one card, every setting on one label column, in the order a block is made: its words and
-// placement, its type, where it sits, then the effects round its letters, each switched on where it is.
+// picked block in the order a block is made: its words and placement, its type, where it sits, then the effects round
+// its letters, each switched on where it is. Each part is a grey card as in the other tabs (user, 2026-12-13: one
+// card for all of it looked like a giant grey block), every setting on the sliders' label column.
 
 type Props = {
   api: EditorApi;
@@ -100,7 +100,6 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, 
     setFontOpen(false);
     endTrial();
   }, [endTrial]);
-  const apple = useApple();
   if (!block) {
     return (
       <>
@@ -136,25 +135,27 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, 
   return (
     <>
       <TextTabs api={api} selected={selected} onSelect={onSelect} onAdd={onAdd} />
-      <div className={`${styles.groupBody} ${fx.textSheet}`}>
+      <Group
+        title="Words"
+        action={
+          <button type="button" className={styles.headAction} aria-label="Delete this text block" onClick={() => onDelete(block.id)}>
+            <Trash2 size={13} aria-hidden="true" />Delete
+          </button>
+        }
+      >
         <label className={fx.textField}>
           <span className={styles.srOnly}>The block’s words</span>
           <textarea ref={textArea} className={styles.hexField} rows={3} value={block.text} maxLength={MAX_TEXT_LENGTH} onChange={(e) => set({ text: e.target.value }, true)} onBlur={api.commit} />
-        </label>
-        <div className={fx.textFoot}>
-          <button type="button" className={styles.textButton} onClick={() => onDelete(block.id)}>
-            <Trash2 size={13} aria-hidden="true" />Delete
-          </button>
           <small aria-live="polite">{[...block.text].length} / {MAX_TEXT_LENGTH}</small>
-        </div>
+        </label>
         <Choices label="Placement" value={block.placement} options={TEXT_PLACEMENTS.map((p) => ({ value: p.id, label: p.label, name: p.label }))} onChange={(placement) => set({ placement })} />
         <p className={fx.sheetTip}>
           {TEXT_PLACEMENTS.find((p) => p.id === block.placement)?.about}
           {block.placement !== "over" && !showsEffect ? " Add an effect to see it." : null}
         </p>
+      </Group>
 
-        <hr className={styles.groupRule} />
-        <h3 className={fx.textHead}>Type</h3>
+      <Group title="Type">
         <div className={fx.fontRow}>
           <Row label="Font">
             <button ref={fontButton} type="button" className={fx.fontButton} aria-haspopup="dialog" aria-expanded={fontOpen} aria-label={`Font: ${font?.family}. Choose another`} onClick={() => (fontOpen ? closeFont() : setFontOpen(true))}>
@@ -219,9 +220,9 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, 
         />
         <ColourRow label="Colour" name="Colour" {...colourProps("text", block.colour, (hex) => set({ colour: hex }, true))} />
         <Slider label="Opacity" value={Math.round(block.opacity * 100)} min={0} max={100} step={1} unit="%" onLive={(v) => set({ opacity: v / 100 }, true)} onCommit={api.commit} />
+      </Group>
 
-        <hr className={styles.groupRule} />
-        <h3 className={fx.textHead}>Place</h3>
+      <Group title="Place">
         <Row label="Position">
           <div className={fx.positions} role="group" aria-label="Position">
             {POSITIONS.map((p) => {
@@ -232,9 +233,9 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, 
           </div>
         </Row>
         <Slider label="Rotation" value={Math.round(block.rotate)} min={-180} max={180} step={1} unit="°" onLive={(v) => set({ rotate: v }, true)} onCommit={api.commit} />
+      </Group>
 
-        <hr className={styles.groupRule} />
-        <h3 className={fx.textHead}>Effects</h3>
+      <Group title="Effects">
         {inside ? (
           <p className={fx.sheetTip}>Inside, the letters are a window onto the effect, so they take no shadow, glow, outline or background. Pick Over or In for those.</p>
         ) : (
@@ -283,8 +284,7 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, 
             </div>
           </>
         )}
-      </div>
-      <p className={styles.note}>On the picture: drag to move (it holds to the middle, the thirds, the margins and other blocks; {apple ? "⌘" : "Ctrl"} moves it freely), the side handles set the width, the corner the size, the round one turns it. Arrow keys nudge a chosen block, Shift for ten.</p>
+      </Group>
     </>
   );
 }

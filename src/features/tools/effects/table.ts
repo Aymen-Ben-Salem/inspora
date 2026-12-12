@@ -657,11 +657,10 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "lineart",
     name: "Line art",
     category: "drawn",
-    unbuilt: true,
     description: "Clean lines traced from the edges, in ink, blueprint or neon.",
     kind: "mode",
     settings: [
-      { type: "choice", key: "mode", label: "Kind", options: [{ value: "ink", label: "Ink" }, { value: "blueprint", label: "Blueprint" }, { value: "neon", label: "Neon" }, { value: "night", label: "Night" }, { value: "outline", label: "Outline" }], value: "ink" },
+      { type: "choice", key: "mode", label: "Kind", options: [{ value: "ink", label: "Ink" }, { value: "blueprint", label: "Blueprint" }, { value: "neon", label: "Neon" }, { value: "night", label: "Night" }, { value: "outline", label: "Outline" }], value: "ink", brings: { outline: { ink: "#ffb547", paper: "#0e1626" } } },
       { type: "number", key: "weight", label: "Weight", min: 0, max: 1, step: 0.01, value: 0.4 },
       { type: "number", key: "detail", label: "Detail", min: 0, max: 1, step: 0.01, value: 0.55 },
       { type: "number", key: "thresh", label: "Lines", min: 0, max: 1, step: 0.01, value: 0.4 },

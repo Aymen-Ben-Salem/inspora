@@ -1,0 +1,332 @@
+import { lum, type Rgb } from "../engine/colour";
+import { choice, type Effect, type EffectInput, num } from "../engine/effect";
+import type { Gpu } from "../engine/gpu/gpu";
+import { bloomHalo } from "../engine/gpu/tone";
+import { blur, blur3, smooth, toned } from "../engine/grid";
+import { FIELDS_GLSL } from "../engine/helpers/fields";
+import { type Kept, keptFor } from "../engine/helpers/kept";
+import { fieldOf, readGrid } from "../engine/helpers/read";
+import { fieldEAOf, guided } from "../engine/helpers/tone-ea";
+import { ghash } from "../engine/random";
+
+// Line art: clean lines traced from the edges. Ported from his final `drawLineArt` (the Nov 29 fix) and `drawOutline`
+// (effects.js at dd71277). Ink, Blueprint, Neon and Night: an extended difference of Gaussians on the edge-aware tone,
+// smoothed first so texture under the line level is averaged away; specks dropped, crowded short marks (grass, leaves)
+// thinned to a few strokes, a more sensitive pass joining the firm lines, and a finer one keeping long quiet lines (dark
+// hair on a dark backdrop); Weight thickens, Tone washes the shadows beside the forms. Blueprint adds a grid, Neon
+// glows, Night keeps the brightest parts lit warm and glows a little. Outline traces the light's slope (Sobel) and lets
+// each line expose the tint like light on film, on a dark paper with a three-width bloom. Outline opens on colours of
+// our own (Image Effects spec, "Effects and kinds that came from X posts"), not the violet on black it came with.
+//
+// All of it is worked out on a grid at most 1000 rows tall (Outline 1100), kept while the picture and its settings
+// stay, and drawn read smoothly between the cells: a colour or a kind's change redraws without it.
+
+type Tone = { contrast: number; light: number };
+
+/** Edges where the narrow blur dips under the wide one past `eps`, through a steep curve: his XDoG's line. */
+function dog(G1: Float32Array, G2: Float32Array, eps: number, phi: number, skip?: Float32Array): Float32Array {
+  const C = new Float32Array(G1.length);
+  for (let k = 0; k < C.length; k++) {
+    const dd = G1[k] - 0.985 * G2[k] - 0.0075;
+    C[k] = (skip && skip[k] > 0.5) || dd >= eps ? 0 : Math.min(1, -Math.tanh(phi * (dd - eps)));
+  }
+  return C;
+}
+
+/**
+ * Marks (C > t) as 8-connected pieces, cleaned in place. A piece shorter than `base` cells (its bounding box's longer
+ * side) is a speck and goes; with `need`, so does a piece holding no cell where need > 0.5 (hysteresis). Where the
+ * marks crowd (ink covering much of a wide window) the pieces under `long` are thinned, a fixed share by a hash of where
+ * they sit, as a pen draws a field with a few strokes; long lines all stay. The soft fringe of a removed piece goes with
+ * it. Returns the crowding, 0..1.
+ */
+function clean(C: Float32Array, cols: number, rows: number, t: number, base: number, long: number, need?: Float32Array): Float32Array {
+  const n = cols * rows, seen = new Uint8Array(n), stack = new Int32Array(n), members = new Int32Array(n), pieces: number[] = []; // each: start, end, extent, x, y
+  let m = 0;
+  for (let i0 = 0; i0 < n; i0++) {
+    if (seen[i0] || C[i0] <= t) continue;
+    let sp = 0, x0 = cols, x1 = 0, y0 = rows, y1 = 0, strong = !need;
+    const m0 = m;
+    stack[sp++] = i0;
+    seen[i0] = 1;
+    while (sp) {
+      const k = stack[--sp], x = k % cols, y = (k / cols) | 0;
+      members[m++] = k;
+      if (need && need[k] > 0.5) strong = true;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) {
+        const yy = y + dy;
+        if (yy < 0 || yy >= rows) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const xx = x + dx;
+          if (xx < 0 || xx >= cols) continue;
+          const q = yy * cols + xx;
+          if (!seen[q] && C[q] > t) {
+            seen[q] = 1;
+            stack[sp++] = q;
+          }
+        }
+      }
+    }
+    const extent = Math.max(x1 - x0, y1 - y0) + 1;
+    if (!strong || extent < base) {
+      for (let j = m0; j < m; j++) C[members[j]] = 0;
+      continue;
+    }
+    pieces.push(m0, m, extent, (x0 + x1) >> 1, (y0 + y1) >> 1);
+  }
+  const M = new Float32Array(n);
+  for (let k = 0; k < n; k++) M[k] = C[k] > t ? 1 : 0;
+  const r = Math.max(3, Math.round(rows * 0.025)), cov = blur(blur(M, cols, rows, r), cols, rows, r), crowd = new Float32Array(n);
+  for (let k = 0; k < n; k++) crowd[k] = smooth(0.1, 0.26, cov[k]);
+  for (let p = 0; p < pieces.length; p += 5) {
+    if (pieces[p + 2] >= long) continue;
+    if (ghash(pieces[p + 3], pieces[p + 4], 41) < 0.7 * crowd[pieces[p + 4] * cols + pieces[p + 3]])
+      for (let j = pieces[p]; j < pieces[p + 1]; j++) {
+        C[members[j]] = 0;
+        M[members[j]] = 0;
+      }
+  }
+  const near = blur(M, cols, rows, 2);
+  for (let k = 0; k < n; k++) if (!(near[k] > 0)) C[k] = 0; // the soft fringe only beside a kept mark
+  return crowd;
+}
+
+type InkLook = Tone & { detail: number; thresh: number; weight: number; wash: number; night: boolean };
+
+/** Ink, Blueprint, Neon and Night's line (A, 0..1 a cell) and Night's lit parts (null otherwise), on the grid. */
+function inkLines(grid: Uint8Array, cols: number, rows: number, look: InkLook): { A: Float32Array; lit: Float32Array | null } {
+  const n = cols * rows, base = fieldEAOf(grid, cols, rows), L = toned(base, look.contrast, look.light), sg = 0.6 + (1 - look.detail) * 2.6 * (rows / 700);
+  const r1 = Math.max(1, Math.round(sg)), r2 = Math.max(2, Math.round(sg * 1.7)), eps = -0.004 - (1 - look.thresh) * 0.03, phi = 120;
+  const LS = guided(L, L, cols, rows, Math.max(2, Math.round(rows * 0.01)), 0.012); // grass blades and leaves averaged, outlines kept
+  const G1 = blur3(LS, cols, rows, r1), G2 = blur3(LS, cols, rows, r2), C = dog(G1, G2, eps, phi);
+  const busy = clean(C, cols, rows, 0.2, Math.max(4, Math.round(rows * 0.018)), Math.round(rows * 0.08));
+  // hysteresis: a more sensitive pass on the same field, kept where it runs into a firm line (it fills and joins the outlines)
+  const Ch = dog(G1, G2, eps * 0.45, phi * 1.6, busy);
+  clean(Ch, cols, rows, 0.3, Math.max(6, Math.round(rows * 0.035)), 0, C);
+  for (let k = 0; k < n; k++) if (Ch[k] * 0.9 > C[k]) C[k] = Ch[k] * 0.9;
+  // a second, finer and more sensitive pass for the long quiet lines the smoothing loses (dark hair on a dark backdrop, a
+  // jaw in shade): only pieces at least about 5% of the height long, and only where its own marks don't crowd
+  const L0 = guided(L, L, cols, rows, Math.max(2, Math.round(rows * 0.006)), 0.004), Cw = dog(blur3(L0, cols, rows, r1), blur3(L0, cols, rows, r2), eps * 0.45, phi * 1.6), Mw = new Float32Array(n);
+  for (let k = 0; k < n; k++) Mw[k] = Cw[k] > 0.3 ? 1 : 0;
+  clean(Cw, cols, rows, 0.3, Math.max(8, Math.round(rows * 0.05)), 0);
+  for (let k = 0; k < n; k++) if (Cw[k] > 0.3) Mw[k] = 0; // what crowds is the short marks it dropped, not the long lines it kept
+  const rw = Math.max(3, Math.round(rows * 0.025)), cw = blur(blur(Mw, cols, rows, rw), cols, rows, rw);
+  for (let k = 0; k < n; k++) {
+    const quiet = Math.min(1, Cw[k] * 2.2) * (1 - smooth(0.035, 0.09, cw[k])); // a kept quiet line is drawn as firmly as the rest
+    if (quiet > C[k]) C[k] = quiet;
+  }
+  // where marks still crowd (foliage, a gravel road) they thin to a lighter hand: a mat of ink reads as dirt, not drawing
+  const Dn = blur(C, cols, rows, Math.max(2, Math.round(rows * 0.012)));
+  for (let k = 0; k < n; k++) C[k] *= 1 - 0.6 * smooth(0.25, 0.5, Dn[k]);
+  let A = C;
+  const wr = Math.round(look.weight * 2 * (rows / 700));
+  if (wr > 0) {
+    A = blur(C, cols, rows, wr);
+    for (let k = 0; k < n; k++) A[k] = Math.min(1, A[k] * (1.6 + wr));
+  }
+  if (look.wash > 0) { // the wash shades the forms: only where the light varies, so a flat dark backdrop stays paper
+    const r = Math.max(2, Math.round(rows * 0.007)), m = blur(LS, cols, rows, r), L2 = new Float32Array(n);
+    for (let k = 0; k < n; k++) L2[k] = LS[k] * LS[k];
+    const m2 = blur(L2, cols, rows, r);
+    for (let k = 0; k < n; k++) {
+      const sd = Math.sqrt(Math.max(0, m2[k] - m[k] * m[k]));
+      A[k] = Math.max(A[k], (1 - LS[k]) ** 1.5 * look.wash * 0.5 * smooth(0.04, 0.12, sd) * (1 - busy[k]));
+    }
+  }
+  return { A, lit: look.night ? Float32Array.from(L, (v) => smooth(0.78, 0.95, v)) : null };
+}
+
+/** A Gaussian of any σ from three box passes: the two whole radii either side of it, blended by variance. */
+function gaussian(g: Float32Array, cols: number, rows: number, sigma: number): Float32Array {
+  const v = sigma * sigma, r0 = Math.floor((Math.sqrt(1 + 4 * v) - 1) / 2); // three boxes of radius r: variance r(r + 1)
+  const v0 = r0 * (r0 + 1), v1 = (r0 + 1) * (r0 + 2), t = Math.min(1, Math.max(0, (v - v0) / (v1 - v0)));
+  const A = r0 > 0 ? blur3(g, cols, rows, r0) : g, B = blur3(g, cols, rows, r0 + 1), o = new Float32Array(g.length);
+  for (let k = 0; k < o.length; k++) o[k] = A[k] + (B[k] - A[k]) * t;
+  return o;
+}
+
+/** An RGBA byte grid averaged down to w × h (each cell the mean of the cells it covers). */
+function shrink(src: Uint8ClampedArray, cols: number, rows: number, w: number, h: number): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const ya = Math.floor((y * rows) / h), yb = Math.max(ya + 1, Math.floor(((y + 1) * rows) / h));
+    for (let x = 0; x < w; x++) {
+      const xa = Math.floor((x * cols) / w), xb = Math.max(xa + 1, Math.floor(((x + 1) * cols) / w));
+      let r = 0, g = 0, b = 0;
+      for (let j = ya; j < yb; j++)
+        for (let i = xa; i < xb; i++) {
+          const o = (j * cols + i) * 4;
+          r += src[o];
+          g += src[o + 1];
+          b += src[o + 2];
+        }
+      const c = (yb - ya) * (xb - xa), o = (y * w + x) * 4;
+      out[o] = r / c;
+      out[o + 1] = g / c;
+      out[o + 2] = b / c;
+      out[o + 3] = 255;
+    }
+  }
+  return out;
+}
+
+type OutlineLook = Tone & { detail: number; thresh: number; weight: number; wash: number; ink: Rgb; paper: Rgb };
+/** Outline's drawing (RGBA bytes on its grid) and, on a dark paper, its bloom (RGBA floats 0..1 on a grid hw × hh) to add over it. */
+type Outlined = { lay: Uint8ClampedArray; haze: Float32Array | null; hw: number; hh: number };
+
+function outlined(grid: Uint8Array, cols: number, rows: number, look: OutlineLook): Outlined {
+  const n = cols * rows, L = toned(fieldOf(grid, cols, rows), look.contrast, look.light);
+  // 1. Sobel on the light, smoothed first: Weight sets the line's width (0.002–0.0055 of the height, as a Gaussian), low Detail smooths small texture away
+  const fw = rows * (0.001 + 0.0045 * look.weight), sd = rows * (1 - look.detail) * 0.002, sig = Math.max(0.7, Math.sqrt((fw / 2.355) ** 2 + sd * sd));
+  const G = gaussian(L, cols, rows, sig), nrm = (Math.max(1, sig) * 2.5066) / 8, V = new Float32Array(n); // Sobel of a blurred step of height h peaks at 8h/(σ√2π): c is the step's size
+  const t0 = 0.012 + (1 - look.thresh) * 0.12, t1 = t0 + 0.2;
+  for (let y = 0; y < rows; y++) {
+    const u = (y > 0 ? y - 1 : 0) * cols, m = y * cols, dn = (y < rows - 1 ? y + 1 : y) * cols;
+    for (let i = 0; i < cols; i++) {
+      const l = i > 0 ? i - 1 : 0, r = i < cols - 1 ? i + 1 : i;
+      const gx = G[u + r] + 2 * G[m + r] + G[dn + r] - G[u + l] - 2 * G[m + l] - G[dn + l], gy = G[dn + l] + 2 * G[dn + i] + G[dn + r] - G[u + l] - 2 * G[u + i] - G[u + r];
+      const c = Math.sqrt(gx * gx + gy * gy) * nrm; // over the line level it lights up, a bigger step brighter; under it, on lit surfaces only, a faint glow of their soft shading
+      V[m + i] = smooth(t0, t1, c) * (0.3 + Math.min(1.3, c * 2)) + Math.min(c, t0) * 0.8 * smooth(0.35, 0.75, G[m + i]);
+    }
+  }
+  // 2. The light: each channel of the tint exposed by the line (weak lines keep the hue, strong ones burn white)
+  const ink = look.ink.map((v) => Math.max(0.04, v / 255)), pap = look.paper, dark = lum(pap) < 0.5, keep = look.wash > 0 ? look.wash ** 1.5 : 0, K = 3.4;
+  const lay = new Uint8ClampedArray(n * 4), core = dark ? new Uint8ClampedArray(n * 4) : null;
+  for (let k = 0; k < n; k++) {
+    const v = V[k], o = k * 4, b = [0, 1, 2].map((c) => pap[c] + (grid[o + c] - pap[c]) * keep);
+    for (let c = 0; c < 3; c++) {
+      if (core) {
+        const e = v > 0 ? 1 - Math.exp(-ink[c] * v * K) : 0;
+        core[o + c] = e * 255;
+        lay[o + c] = b[c] + (255 - b[c]) * e; // the light screened over the ground
+      } else lay[o + c] = b[c] + (ink[c] * 255 - b[c]) * (1 - Math.exp(-v * 3));
+    }
+    lay[o + 3] = 255;
+    if (core) core[o + 3] = 255;
+  }
+  if (!core) return { lay, haze: null, hw: 0, hh: 0 };
+  // 3. The bloom: the light blurred at three widths (0.008, 0.024 and 0.055 of the height), added; a little dither so the haze has no bands
+  const hh = Math.max(16, Math.min(rows, 360)), hw = Math.max(8, Math.round((hh * cols) / rows)), hd = shrink(core, cols, rows, hw, hh), hn = hw * hh;
+  const im = Math.max(...ink), tint = ink.map((v) => 0.7 + 0.3 * (v / im) ** 0.5), bright = new Float32Array(hn), haze = new Float32Array(hn * 4); // the haze leans to the tint
+  for (let i = 0; i < hn; i++) bright[i] = 0.25 + 0.75 * smooth(0.15, 0.6, (0.2126 * hd[i * 4] + 0.7152 * hd[i * 4 + 1] + 0.0722 * hd[i * 4 + 2]) / 255); // the strong lines bloom most
+  for (let c = 0; c < 3; c++) {
+    const P = new Float32Array(hn);
+    for (let i = 0; i < hn; i++) P[i] = (hd[i * 4 + c] / 255) * bright[i];
+    const B1 = gaussian(P, hw, hh, hh * 0.008), B2 = gaussian(P, hw, hh, hh * 0.024), B3 = gaussian(P, hw, hh, hh * 0.055);
+    for (let i = 0; i < hn; i++) {
+      const dn = (ghash(i % hw, (i / hw) | 0, c) - 0.5) * 1.5;
+      haze[i * 4 + c] = Math.min(255, Math.max(0, Math.round((B1[i] * 0.8 + B2[i] * 2.1 + B3[i] * 1.1) * tint[c] * 255 + dn))) / 255;
+    }
+    for (let i = 0; i < hn; i++) haze[i * 4 + 3] = 1;
+  }
+  return { lay, haze, hw, hh };
+}
+
+const inkKept: Kept<{ A: Float32Array; lit: Float32Array | null }> = new WeakMap();
+const outlineKept: Kept<Outlined> = new WeakMap();
+
+const gridOf = (full: { width: number; height: number }, cap: number) => {
+  const rows = Math.min(full.height, cap);
+  return { rows, cols: Math.max(4, Math.round((full.width * rows) / full.height)) };
+};
+
+// The grid read smoothly at this output pixel as the full render's pixels have it: the full render's pixel itself, or
+// in a draft the full render's pixels it stands for, averaged.
+const OVER_GLSL = `${FIELDS_GLSL}
+uniform vec2 u_full;
+vec2 fullAt(int i, int j, ivec2 n, vec2 k) { return (floor(gl_FragCoord.xy) + (vec2(i, j) + 0.5) / vec2(n)) * k; }
+`;
+
+// Ink, Blueprint, Neon and Night: the paper (Night's warmed where the picture is brightest) inked by the line; Blueprint's
+// grid a full render's pixel wide every 24th of the height.
+const INKED = `${OVER_GLSL}
+uniform sampler2D u_line;
+uniform sampler2D u_lit;
+uniform bool u_night;
+uniform float u_grid;
+uniform vec3 u_ink;
+uniform vec3 u_paper;
+void main() {
+  vec2 k = u_full / u_size, s = vec2(textureSize(u_line, 0)) / u_full;
+  ivec2 n = ivec2(ceil(k - 0.001));
+  vec3 acc = vec3(0.0);
+  for (int j = 0; j < n.y; j++) for (int i = 0; i < n.x; i++) {
+    vec2 P = fullAt(i, j, n, k), at = floor(P);
+    float a = clamp(fieldsAt(u_line, P * s).r, 0.0, 1.0);
+    if (u_grid > 0.0 && (mod(at.x, u_grid) < 0.5 || mod(at.y, u_grid) < 0.5)) a = max(a, 0.18);
+    vec3 paper = u_paper;
+    if (u_night) paper = mix(paper, vec3(1.0, 196.0 / 255.0, 110.0 / 255.0), clamp(fieldsAt(u_lit, P * s).r, 0.0, 1.0));
+    acc += mix(paper, u_ink, a);
+  }
+  o_col = vec4(acc / float(n.x * n.y), 1.0);
+}`;
+
+// Outline: its drawing read smoothly, and on a dark paper its bloom added over it, as his canvas drew it ("lighter").
+const OUTLINED = `${OVER_GLSL}
+uniform sampler2D u_lay;
+uniform sampler2D u_haze;
+uniform bool u_glow;
+void main() {
+  vec2 k = u_full / u_size, s = vec2(textureSize(u_lay, 0)) / u_full;
+  ivec2 n = ivec2(ceil(k - 0.001));
+  vec3 acc = vec3(0.0);
+  for (int j = 0; j < n.y; j++) for (int i = 0; i < n.x; i++) acc += clamp(fieldsAt(u_lay, fullAt(i, j, n, k) * s).rgb, 0.0, 1.0);
+  vec3 c = acc / float(n.x * n.y);
+  if (u_glow) c = min(vec3(1.0), c + clamp(fieldsAt(u_haze, gl_FragCoord.xy * k * vec2(textureSize(u_haze, 0)) / u_full).rgb, 0.0, 1.0));
+  o_col = vec4(c, 1.0);
+}`;
+
+const SCREEN = `
+uniform sampler2D u_src;
+uniform sampler2D u_halo;
+uniform float u_amount;
+void main() {
+  vec3 c = texelFetch(u_src, ivec2(gl_FragCoord.xy), 0).rgb, g = clamp(texture(u_halo, gl_FragCoord.xy / u_size).rgb, 0.0, 1.0);
+  o_col = vec4(mix(c, 1.0 - (1.0 - c) * (1.0 - g), u_amount), 1.0);
+}`;
+
+type Values = EffectInput["values"];
+const shared = (values: Values, tone: EffectInput["tone"]) => ({ contrast: tone.contrast, light: tone.light, detail: num(values, "detail"), thresh: num(values, "thresh"), weight: num(values, "weight"), wash: num(values, "wash") });
+
+/** Line art's line for a layer in Ink, Blueprint, Neon or Night: the line and Night's lit parts on the grid. Kept. */
+export function inkedLines(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values">) {
+  const { cols, rows } = gridOf(input.full, 1000), grid = readGrid(gpu, input.source, cols, rows), look: InkLook = { ...shared(input.values, input.tone), night: choice(input.values, "mode") === "night" };
+  return { cols, rows, ...keptFor(inkKept, grid, JSON.stringify(look), () => inkLines(grid, cols, rows, look)) };
+}
+
+/** Line art's Outline for a layer: its drawing and bloom on their grids. Kept. */
+export function outlineOf(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values" | "colours">) {
+  const { cols, rows } = gridOf(input.full, 1100), grid = readGrid(gpu, input.source, cols, rows), look: OutlineLook = { ...shared(input.values, input.tone), ink: input.colours.ink, paper: input.colours.paper };
+  return { cols, rows, ...keptFor(outlineKept, grid, JSON.stringify(look), () => outlined(grid, cols, rows, look)) };
+}
+
+const lineart: Effect = {
+  shaders: [INKED, OUTLINED, SCREEN],
+  render(gpu, input) {
+    const { size, full, colours, values } = input, mode = choice(values, "mode"), fullSize = [full.width, full.height];
+    const out = gpu.target(size.width, size.height);
+    if (mode === "outline") {
+      const o = outlineOf(gpu, input), lay = gpu.uploadKept(o.cols, o.rows, "rgba8", o.lay), haze = o.haze ? gpu.uploadKept(o.hw, o.hh, "rgba32f", o.haze) : null;
+      gpu.draw(OUTLINED, out, { u_full: fullSize, u_lay: lay, u_haze: haze ?? lay, u_glow: Boolean(haze) });
+      gpu.release(lay, haze);
+      return out;
+    }
+    const { cols, rows, A, lit } = inkedLines(gpu, input), line = gpu.uploadKept(cols, rows, "r32f", A), litTex = lit ? gpu.uploadKept(cols, rows, "r32f", lit) : null;
+    gpu.draw(INKED, out, {
+      u_full: fullSize, u_line: line, u_lit: litTex ?? line, u_night: Boolean(litTex), u_grid: mode === "blueprint" ? Math.round(full.height / 24) : 0,
+      u_ink: colours.ink.map((v) => v / 255), u_paper: colours.paper.map((v) => v / 255),
+    });
+    gpu.release(line, litTex);
+    if (mode !== "neon" && mode !== "night") return out;
+    const halo = bloomHalo(gpu, out, 0), glowed = gpu.target(size.width, size.height);
+    gpu.draw(SCREEN, glowed, { u_src: out, u_halo: halo, u_amount: mode === "neon" ? 0.7 : 0.4 });
+    gpu.release(out, halo);
+    return glowed;
+  },
+};
+
+export default lineart;

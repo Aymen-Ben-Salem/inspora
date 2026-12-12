@@ -1,6 +1,6 @@
 import type { Rgb } from "../engine/colour";
 import { choice, type Effect, num } from "../engine/effect";
-import { bilinear, blur, blur3, clamp01, steadyTone, tunedColours } from "../engine/grid";
+import { bilinear, blur, blur3, steadyTone, tunedColours } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { LINEAR, oklab } from "../engine/helpers/oklab";
@@ -126,8 +126,8 @@ function coons(f: Float32Array, cols: number, rows: number, ring: number): Float
 
 type Look = { readonly tone: { contrast: number; light: number; invert: boolean }; readonly simplify: number; readonly texture: number; readonly fuzz: number; readonly sc: number; readonly ground: string; readonly paper: Rgb };
 
-/** The cells: each one's dyed colour (r, g, b) and how much of it is felt (a), bytes; the board's own colour on its coarse grid, or null. */
-export type Cells = { readonly cells: Uint8Array; readonly board: { readonly w: number; readonly h: number; readonly rgba: Uint8Array } | null };
+/** The board's own colour on its coarse grid (Backdrop Smooth), or null. */
+type Board = { readonly w: number; readonly h: number; readonly rgba: Uint8Array } | null;
 
 /**
  * The board under a plain backdrop (his Nov 29 rule): grown in from the frame's edge on a coarser grid, against a
@@ -288,10 +288,9 @@ function boardOf(P2: Float32Array, cc: number, rr: number): { cb: Uint8Array; G:
   return { cb, G };
 }
 
-/** His drawFelt's steps 1 to 3 and the felt's share of each cell: see the header. */
-export function cellsOf(data: Uint8Array, cols: number, rows: number, coarse: Uint8Array, cc: number, rr: number, H: number, look: Look): Cells {
-  const n = cols * rows, q = H / rows, t = look.texture;
-  // 1. the colours, flattened into patches (a soft Kuwahara: eight windows round each cell, the calmest weighted most)
+/** His drawFelt's step 1: the picture's colours, tuned, flattened into patches by Simplify (a soft Kuwahara: eight windows round each cell, the calmest weighted most). */
+export function flattened(data: Uint8Array, cols: number, rows: number, H: number, look: Pick<Look, "tone" | "simplify">): Float32Array[] {
+  const n = cols * rows, q = H / rows;
   const C = [new Float32Array(n), new Float32Array(n), new Float32Array(n)], tuned = tunedColours(data, look.tone);
   for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) C[c][i] = tuned[i * 3 + c];
   const R = (look.simplify * 0.014 * H) / q;
@@ -332,26 +331,38 @@ export function cellsOf(data: Uint8Array, cols: number, rows: number, coarse: Ui
         C[2][k] = c / ws;
       }
   }
-  // 2. the backdrop: a cut-out's transparent part, or an even colour grown in from the frame's edge
-  const bg = new Uint8Array(n);
-  let alphaM = false, board: Cells["board"] = null;
-  if (look.ground !== "felt") {
+  return C;
+}
+
+/** Where the backdrop is (bg, 1 a cell; gn of them), the felt's share of each cell, and the board's own colour where it stays smooth. */
+export type Backdrop = { readonly bg: Uint8Array; readonly gn: number; readonly share: Float32Array; readonly board: Board };
+
+/**
+ * His drawFelt's step 2, the backdrop: a cut-out's transparent part, or an even colour grown in from the frame's edge
+ * (`grown`, the board on the coarse grid, asked for only then), its outline decided near the edge by the flattened
+ * colours C. The felt's share of each cell: a cut-out keeps its own soft edge; else the backdrop's cells, softened by a
+ * box.
+ */
+export function backdropOf(data: Uint8Array, cols: number, rows: number, C: readonly Float32Array[], ground: string, grown: () => { b: ReturnType<typeof boardOf>; cc: number; rr: number }): Backdrop {
+  const n = cols * rows, bg = new Uint8Array(n);
+  let alphaM = false, board: Board = null;
+  if (ground !== "felt") {
     for (let i = 0; i < n && !alphaM; i++) alphaM = data[i * 4 + 3] < 128;
     if (alphaM) for (let i = 0; i < n; i++) bg[i] = data[i * 4 + 3] < 128 ? 1 : 0;
     else {
-      const P2 = tunedColours(coarse, look.tone), b = boardOf(P2, cc, rr);
+      const { b, cc, rr } = grown();
       if (b) {
         const { cb, G } = b, nc = cc * rr, g = blur3(Float32Array.from(cb), cc, rr, 1), fx = cc / cols, fy = rr / rows; // the outline smoothed
         const at = (i: number) => Math.min(nc - 1, i);
         for (let j = 0, k = 0; j < rows; j++)
           for (let i = 0; i < cols; i++, k++) {
             const u = (i + 0.5) * fx, w = (j + 0.5) * fy, ci = Math.min(cc - 1, Math.max(0, u - 0.5) | 0), cj = Math.min(rr - 1, Math.max(0, w - 0.5) | 0), q0 = cj * cc + ci, q1 = at(q0 + cc);
-            const c4 = [g[q0], g[at(q0 + 1)], g[q1], g[at(q1 + 1)]];
-            if (c4.every((v) => v > 0.9)) {
+            const g0 = g[q0], g1 = g[at(q0 + 1)], g2 = g[q1], g3 = g[at(q1 + 1)];
+            if (g0 > 0.9 && g1 > 0.9 && g2 > 0.9 && g3 > 0.9) {
               bg[k] = 1;
               continue;
             }
-            if (c4.every((v) => v < 0.1)) continue;
+            if (g0 < 0.1 && g1 < 0.1 && g2 < 0.1 && g3 < 0.1) continue;
             const v = bilinear(g, cc, rr, u, w);
             if (v > 0.9) bg[k] = 1;
             else if (v > 0.1) {
@@ -361,7 +372,7 @@ export function cellsOf(data: Uint8Array, cols: number, rows: number, coarse: Ui
               bg[k] = Math.hypot(o[0] - b0[0], o[1] - b0[1], o[2] - b0[2]) < 0.06 ? 1 : 0;
             }
           }
-        if (look.ground === "smooth") {
+        if (ground === "smooth") {
           const rgba = new Uint8Array(nc * 4);
           for (let i = 0; i < nc; i++) {
             for (let c = 0; c < 3; c++) rgba[i * 4 + c] = Math.round(Math.max(0, Math.min(255, G[c][i])));
@@ -374,65 +385,89 @@ export function cellsOf(data: Uint8Array, cols: number, rows: number, coarse: Ui
   }
   let gn = 0;
   for (let i = 0; i < n; i++) gn += bg[i];
-  // 3. the felt's dyed colours, grown out under the backdrop so a jittered read near the outline still finds felt
+  const M = new Float32Array(n);
+  for (let i = 0; i < n; i++) M[i] = alphaM ? data[i * 4 + 3] / 255 : bg[i] ? 0 : 1;
+  return { bg, gn, share: alphaM ? M : blur(M, cols, rows, 1), board };
+}
+
+/**
+ * His drawFelt's step 3: the felt's dyed colours (Texture), grown out under the backdrop as far as its hairy edge can
+ * reach (Fuzz and Scale) so a jittered read near the outline still finds felt; the rest is the Board colour. Four
+ * bytes a cell: the colour and the felt's share.
+ */
+export function dyedCells(C0: readonly Float32Array[], { bg, gn, share }: Backdrop, cols: number, rows: number, H: number, look: Pick<Look, "texture" | "fuzz" | "sc" | "paper">): Uint8Array {
+  const n = cols * rows, q = H / rows, t = look.texture, C = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
   const e = 1 + 0.53 * t, lo = 7 * t, hi = 255 - 57.6 * t, dye = Float32Array.from({ length: 256 }, (_, v) => lo + (hi - lo) * (v / 255) ** e);
-  const has = new Uint8Array(n);
-  for (let i = 0; i < n; i++)
-    if (!bg[i]) {
-      for (const f of C) f[i] = dye[f[i] < 0 ? 0 : f[i] > 255 ? 255 : f[i] | 0];
-      has[i] = 1;
-    }
+  const has = new Uint8Array(n), at = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : v | 0);
+  for (let c = 0; c < 3; c++) {
+    const from = C0[c], to = C[c];
+    for (let i = 0; i < n; i++) if (!bg[i]) to[i] = dye[at(from[i])];
+  }
+  for (let i = 0; i < n; i++) has[i] = bg[i] ? 0 : 1;
   const A = (0.0008 + 0.006 * look.fuzz * look.fuzz) * H * look.sc, reach = Math.ceil(A / q) + 3;
   if (gn) {
     // layer by layer from the outline: each new cell takes the mean of its felt neighbours (only the outline is visited)
-    let front: number[] = [];
-    const mark = new Uint8Array(n);
+    const mark = new Uint8Array(n), [C0r, C1r, C2r] = C;
+    let front = new Int32Array(n), fn = 0, next = new Int32Array(n);
     for (let k = 0; k < n; k++) {
       if (has[k]) continue;
       const i = k % cols, j = (k / cols) | 0;
       if ((i > 0 && has[k - 1]) || (i < cols - 1 && has[k + 1]) || (j > 0 && has[k - cols]) || (j < rows - 1 && has[k + cols])) {
-        front.push(k);
+        front[fn++] = k;
         mark[k] = 1;
       }
     }
-    for (let p = 0; p < reach && front.length; p++) {
-      const vals = new Float32Array(front.length * 3);
-      front.forEach((k, z) => {
-        const i = k % cols, j = (k / cols) | 0;
+    let vals = new Float32Array(Math.max(1, fn) * 3);
+    for (let p = 0; p < reach && fn; p++) {
+      if (vals.length < fn * 3) vals = new Float32Array(fn * 3);
+      else vals.fill(0, 0, fn * 3);
+      for (let z = 0; z < fn; z++) {
+        const k = front[z], i = k % cols, j = (k / cols) | 0;
         let m = 0;
-        for (const o of [i > 0 ? k - 1 : -1, i < cols - 1 ? k + 1 : -1, j > 0 ? k - cols : -1, j < rows - 1 ? k + cols : -1])
+        // its felt neighbours, left, right, up and down, summed in that order
+        for (let s = 0; s < 4; s++) {
+          const o = s === 0 ? (i > 0 ? k - 1 : -1) : s === 1 ? (i < cols - 1 ? k + 1 : -1) : s === 2 ? (j > 0 ? k - cols : -1) : j < rows - 1 ? k + cols : -1;
           if (o >= 0 && has[o]) {
-            for (let c = 0; c < 3; c++) vals[z * 3 + c] += C[c][o];
+            vals[z * 3] += C0r[o];
+            vals[z * 3 + 1] += C1r[o];
+            vals[z * 3 + 2] += C2r[o];
             m++;
           }
-        for (let c = 0; c < 3; c++) vals[z * 3 + c] /= m;
-      });
-      const next: number[] = [];
-      front.forEach((k, z) => {
-        for (let c = 0; c < 3; c++) C[c][k] = vals[z * 3 + c];
+        }
+        vals[z * 3] /= m;
+        vals[z * 3 + 1] /= m;
+        vals[z * 3 + 2] /= m;
+      }
+      for (let z = 0; z < fn; z++) {
+        const k = front[z];
+        C0r[k] = vals[z * 3];
+        C1r[k] = vals[z * 3 + 1];
+        C2r[k] = vals[z * 3 + 2];
         has[k] = 1;
-      });
-      for (const k of front) {
-        const i = k % cols, j = (k / cols) | 0;
-        for (const o of [i > 0 ? k - 1 : -1, i < cols - 1 ? k + 1 : -1, j > 0 ? k - cols : -1, j < rows - 1 ? k + cols : -1])
+      }
+      let nn = 0;
+      for (let z = 0; z < fn; z++) {
+        const k = front[z], i = k % cols, j = (k / cols) | 0;
+        for (let s = 0; s < 4; s++) {
+          const o = s === 0 ? (i > 0 ? k - 1 : -1) : s === 1 ? (i < cols - 1 ? k + 1 : -1) : s === 2 ? (j > 0 ? k - cols : -1) : j < rows - 1 ? k + cols : -1;
           if (o >= 0 && !has[o] && !mark[o]) {
             mark[o] = 1;
-            next.push(o);
+            next[nn++] = o;
           }
+        }
       }
-      front = next;
+      [front, next] = [next, front];
+      fn = nn;
     }
   }
-  for (let i = 0; i < n; i++) if (!has[i]) for (let c = 0; c < 3; c++) C[c][i] = look.paper[c];
-  // the felt's share of each cell: a cut-out keeps its own soft edge; else the backdrop's cells, softened by a box
-  const M = new Float32Array(n);
-  for (let i = 0; i < n; i++) M[i] = alphaM ? data[i * 4 + 3] / 255 : bg[i] ? 0 : 1;
-  const Ms = alphaM ? M : blur(M, cols, rows, 1), cells = new Uint8Array(n * 4);
-  for (let i = 0; i < n; i++) {
-    for (let c = 0; c < 3; c++) cells[i * 4 + c] = Math.round(Math.max(0, Math.min(255, C[c][i])));
-    cells[i * 4 + 3] = Math.round(clamp01(Ms[i]) * 255);
+  // bytes, rounded as Math.round would (every value here is at least 0 once clamped)
+  const cells = new Uint8Array(n * 4), paper = look.paper, byte = (v: number) => (v <= 0 ? 0 : v >= 255 ? 255 : (v + 0.5) | 0);
+  for (let c = 0; c < 3; c++) {
+    const from = C[c], fill = byte(paper[c]);
+    for (let i = 0, o = c; i < n; i++, o += 4) cells[o] = has[i] ? byte(from[i]) : fill;
   }
-  return { cells, board };
+  for (let i = 0, o = 3; i < n; i++, o += 4) cells[o] = byte(share[i] * 255);
+  return cells;
 }
 
 /** His `feltFibres`: a seamless tile of loose fibres, short curved strokes, light and dark; 128 is none. */
@@ -467,7 +502,10 @@ export function fibresOf(H: number, sc: number, seed: number): Uint8Array {
   return out;
 }
 
-const kept: Kept<Cells> = new WeakMap();
+const flats: Kept<Float32Array[]> = new WeakMap();
+const boards: Kept<ReturnType<typeof boardOf>> = new WeakMap();
+const backdrops: Kept<Backdrop> = new WeakMap();
+const kept: Kept<Uint8Array> = new WeakMap();
 const fibreTiles = new Map<string, Uint8Array>();
 
 const felt: Effect = {
@@ -478,8 +516,15 @@ const felt: Effect = {
     const rr = Math.min(rows, 300), cc = Math.max(4, Math.round((W * rr) / H));
     const look: Look = { tone, simplify: num(values, "simplify"), texture: num(values, "texture"), fuzz: num(values, "fuzz"), sc: 0.55 + 0.9 * num(values, "scale"), ground: choice(values, "ground"), paper: colours.paper };
     const grid = readGrid(gpu, input.source, cols, rows);
-    const key = `${H}|${tone.contrast}|${tone.light}|${tone.invert}|${look.simplify}|${look.texture}|${look.fuzz}|${look.sc}|${look.ground}|${look.paper.join()}`;
-    const { cells, board } = keptFor(kept, grid, key, () => cellsOf(grid, cols, rows, readGrid(gpu, input.source, cc, rr), cc, rr, H, look));
+    // kept a step at a time: the flattened colours (tone, Simplify), the backdrop (and Backdrop), the dyed cells (the rest)
+    const k1 = `${H}|${tone.contrast}|${tone.light}|${tone.invert}|${look.simplify}`, k2 = `${k1}|${look.ground}`, key = `${k2}|${look.texture}|${look.fuzz}|${look.sc}|${look.paper.join()}`;
+    const C = keptFor(flats, grid, k1, () => flattened(grid, cols, rows, H, look), 2);
+    const back = keptFor(backdrops, grid, k2, () =>
+      backdropOf(grid, cols, rows, C, look.ground, () => {
+        const coarse = readGrid(gpu, input.source, cc, rr);
+        return { b: keptFor(boards, coarse, `${tone.contrast}|${tone.light}|${tone.invert}`, () => boardOf(tunedColours(coarse, look.tone), cc, rr), 2), cc, rr };
+      }), 2);
+    const cells = keptFor(kept, grid, key, () => dyedCells(C, back, cols, rows, H, look)), board = back.board;
     // the surface: crinkled pockets, soft ridges and a slow mottle on a half grid, then a fine speckle and the jitter a cell
     const t = look.texture, sc = look.sc, r = mulberry32(seed * 811 + 5), ox = r() * 97, oy = r() * 97;
     const cr = (0.014 * H * sc) / q, mo = (0.05 * H * sc) / q, jc = (0.0035 * H * sc) / q, hc = Math.ceil(cols / 2) + 1, hr = Math.ceil(rows / 2) + 1;

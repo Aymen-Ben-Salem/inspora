@@ -1479,7 +1479,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "knit",
     name: "Knit",
     category: "material",
-    unbuilt: true,
     description: "Knitted in rows of yarn.",
     kind: "kind",
     settings: [

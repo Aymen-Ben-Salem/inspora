@@ -20,6 +20,9 @@ const CASES: Case[] = [
   { name: "stitch", id: "stitch" },
   { name: "stitch-coarse-dark-cloth", id: "stitch", values: { detail: 24, colours: 6, paper: "#1d2230" } },
   { name: "stitch-palette-inverted", id: "stitch", values: { detail: 40, pal: "#d9480f,#2b8a3e,#1864ab,#f8f0e3" }, tone: { invert: true } },
+  { name: "knit", id: "knit" },
+  { name: "knit-rib-coarse", id: "knit", values: { kind: "rib", detail: 20, colours: 5, fuzz: 1, seed: 12 } },
+  { name: "knit-fine-no-fuzz", id: "knit", values: { detail: 90, fuzz: 0, paper: "#e8e0d0" }, tone: { contrast: 1.3 } },
 ];
 
 /** Settings each device path draws much the same with. */
@@ -30,6 +33,8 @@ const DEVICE: [string, Values][] = [
   ["bricks", { mode: "domes" }],
   ["stitch", {}],
   ["stitch", { detail: 30, paper: "#1d2230" }],
+  ["knit", {}],
+  ["knit", { kind: "rib", detail: 30 }],
 ];
 
 /** Settings whose draft is the full render made smaller, on the card times the given scale. */
@@ -43,6 +48,9 @@ const DRAFTS: [string, Values, number][] = [
   ["stitch", {}, 4],
   ["stitch", { detail: 140, colours: 20 }, 4],
   ["stitch", { detail: 30, paper: "#1d2230" }, 2],
+  ["knit", {}, 4],
+  ["knit", { kind: "rib", detail: 120, fuzz: 1 }, 4],
+  ["knit", { detail: 24 }, 2],
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));

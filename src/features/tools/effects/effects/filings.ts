@@ -283,14 +283,14 @@ async function layOut({ D, Db, Fw, UX, UY, CO }: Fields, cols: number, look: Loo
   // 1. the haze: filings deeper in the oil, out of focus, drawn small and enlarged soft; laid out at any Depth
   const haze: Haze[] = [];
   for (const [q, hsp, hl, ha, oo] of [[6, 0.028, 0.032, 0.34, 37], [2.5, 0.024, 0.017, 0.16, 91]]) {
-      const hb = buckets(6);
-      scatter(H * hsp, oo, oo * 1.7, (px, py, rank) => {
-        const f = at(Fw, px, py), d = at(D, px, py);
-        if (rank > 0.4 + 0.6 * Math.min(1, 0.5 * d + 1.4 * f)) return;
-        const ang = Math.atan2(at(UY, px, py), at(UX, px, py)) + (r() - 0.5) * 1.1, l = H * hl * Lm * (0.5 + 0.9 * r());
-        hb[Math.min(5, (r() * 6) | 0)].push(spindle(px, py, Math.cos(ang), Math.sin(ang), l, H * 0.0045, 1 / q));
-      });
-      haze.push({ q, alpha: ha, buckets: hb });
+    const hb = buckets(6);
+    scatter(H * hsp, oo, oo * 1.7, (px, py, rank) => {
+      const f = at(Fw, px, py), d = at(D, px, py);
+      if (rank > 0.4 + 0.6 * Math.min(1, 0.5 * d + 1.4 * f)) return;
+      const ang = Math.atan2(at(UY, px, py), at(UX, px, py)) + (r() - 0.5) * 1.1, l = H * hl * Lm * (0.5 + 0.9 * r());
+      hb[Math.min(5, (r() * 6) | 0)].push(spindle(px, py, Math.cos(ang), Math.sin(ang), l, H * 0.0045, 1 / q));
+    });
+    haze.push({ q, alpha: ha, buckets: hb });
   }
   await step(0.55);
   // 2. the field: chains of slivers along the contours, crowding with the dark and round the dark masses

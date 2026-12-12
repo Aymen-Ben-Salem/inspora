@@ -81,7 +81,9 @@ async function relax(X: Float32Array, D: Float32Array, cols: number, rows: numbe
   }
 }
 
-// The relaxation on the GPU, as relax works it out, a point's number + 1 a cell standing for the nearest point (0, none).
+// The relaxation on the GPU, a point's number + 1 a cell standing for the nearest point (0, none). relax gives a cell
+// the nearest point whose box reaches it, the flood the nearest it hears of: the same where dots are close, a few dots
+// settled a little elsewhere where they are sparse.
 // Jump flooding: each cell takes the nearest of the points its own and eight neighbours' cells hold, `u_step` cells
 // away; the earlier point where two are as near, as relax keeps the first.
 const FLOOD = `
@@ -160,7 +162,7 @@ async function relaxOnGpu(gpu: Gpu, X: Float32Array, D: Float32Array, cols: numb
     const px = X[p * 2] * sub, py = X[p * 2 + 1] * sub;
     points0.set([px, py, 0, 1], p * 4);
     const cx = Math.min(gw - 1, px | 0), cy = Math.min(gh - 1, py | 0);
-    search: for (let r = 0; r <= 3; r++) // its own cell, or the nearest free one round it: every point starts with a cell
+    search: for (let r = 0; r < Math.max(gw, gh); r++) // its own cell, or the nearest free one round it (the grid has several cells a point): every point starts with a cell
       for (let j = cy - r; j <= cy + r; j++)
         for (let i = cx - r; i <= cx + r; i++) {
           if ((Math.abs(i - cx) !== r && Math.abs(j - cy) !== r) || i < 0 || j < 0 || i >= gw || j >= gh || own0[j * gw + i]) continue;

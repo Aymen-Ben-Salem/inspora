@@ -19,8 +19,9 @@ import { ghash } from "../engine/random";
 // each line expose the tint like light on film, on a dark paper with a three-width bloom. Outline opens on colours of
 // our own (Image Effects spec, "Effects and kinds that came from X posts"), not the violet on black it came with.
 //
-// All of it is worked out on a grid at most 1000 rows tall (Outline 1100), kept while the picture and its settings
-// stay, and drawn read smoothly between the cells: a colour or a kind's change redraws without it.
+// All of it is worked out on a grid at most 1000 rows tall (Outline 1100) and drawn read smoothly between the cells.
+// The edges are kept while the picture and their settings stay; on a device that draws into floats, Weight, Tone and
+// all of Outline are a few passes on the GPU each render, and on one that can't they are kept too.
 
 type Tone = { contrast: number; light: number };
 
@@ -141,7 +142,7 @@ type Edges = { readonly cells: Float32Array };
 type Passes = { C: Float32Array; Ch: Float32Array; Cw: Float32Array; LS: Float32Array };
 
 /** The two blurs' radii and the curve's threshold for a grid `rows` tall (Detail narrows the blurs, Lines lowers the threshold), and the two smoothings' box radii. */
-function levels(rows: number, look: EdgeLook) {
+function edgeScales(rows: number, look: EdgeLook) {
   const sg = 0.6 + (1 - look.detail) * 2.6 * (rows / 700);
   return { r1: Math.max(1, Math.round(sg)), r2: Math.max(2, Math.round(sg * 1.7)), eps: -0.004 - (1 - look.thresh) * 0.03, near: Math.max(2, Math.round(rows * 0.01)), fine: Math.max(2, Math.round(rows * 0.006)) };
 }
@@ -150,10 +151,9 @@ const PHI = 120, NEAR_EPS = 0.012, FINE_EPS = 0.004;
 
 /** The three passes from the toned light L on the CPU, between checkpoints. */
 async function passesOnCpu(L: Float32Array, cols: number, rows: number, look: EdgeLook, step: (progress: number) => Promise<void>): Promise<Passes> {
-  const { r1, r2, eps, near, fine } = levels(rows, look), LS = guided(L, L, cols, rows, near, NEAR_EPS);
+  const { r1, r2, eps, near, fine } = edgeScales(rows, look), LS = guided(L, L, cols, rows, near, NEAR_EPS);
   await step(0.15);
   const G1 = blur3(LS, cols, rows, r1), G2 = blur3(LS, cols, rows, r2), C = dog(G1, G2, eps, PHI), Ch = dog(G1, G2, eps * 0.45, PHI * 1.6), L0 = guided(L, L, cols, rows, fine, FINE_EPS);
-  await step(0.3);
   return { C, Ch, Cw: dog(blur3(L0, cols, rows, r1), blur3(L0, cols, rows, r2), eps * 0.45, PHI * 1.6), LS };
 }
 
@@ -207,7 +207,7 @@ void main() {
  */
 function passesOnGpu(gpu: Gpu, L: Float32Array, cols: number, rows: number, look: EdgeLook): Passes | null {
   if (gpu.float !== "rgba32f") return null;
-  const { r1, r2, eps, near, fine } = levels(rows, look), light = gpu.upload(cols, rows, "r32f", L), moments = gpu.target(cols, rows, "rgba32f");
+  const { r1, r2, eps, near, fine } = edgeScales(rows, look), light = gpu.upload(cols, rows, "r32f", L), moments = gpu.target(cols, rows, "rgba32f");
   gpu.draw(MOMENTS, moments, { u_light: light });
   const means = boxBlur(gpu, moments, [near, near, fine, fine], 1), coeffs = gpu.target(cols, rows, "rgba32f");
   gpu.draw(COEFFS, coeffs, { u_means: means, u_eps: [NEAR_EPS, FINE_EPS] });
@@ -314,7 +314,11 @@ void main() {
   o_col = vec4(a, u_night ? smooth01(0.78, 0.95, e.w) : 0.0, 0.0, 1.0);
 }`;
 
-/** inkLinesOnCpu on the GPU: the line in red and Night's lit parts in green of a float surface on the grid, which the caller releases. */
+/**
+ * inkLinesOnCpu on the GPU: the line in red and Night's lit parts in green of a float surface on the grid, which the
+ * caller releases. Any float device: the wash's spread starts at 0.04, far above what 16 bits lose (passesOnGpu's
+ * smoothings work at 0.004); the 16-bit device test checks it.
+ */
 function inkLinesOnGpu(gpu: Gpu, { cells }: Edges, cols: number, rows: number, look: InkLook): Surface {
   const { wr, rw } = inkRadii(rows, look), edges = gpu.uploadKept(cols, rows, "rgba32f", cells), moments = gpu.target(cols, rows, gpu.float);
   gpu.draw(INK_MOMENTS, moments, { u_edges: edges });
@@ -324,12 +328,16 @@ function inkLinesOnGpu(gpu: Gpu, { cells }: Edges, cols: number, rows: number, l
   return line;
 }
 
+/** The two whole radii of three boxes either side of a Gaussian of σ, and how far between them it lies (three boxes of radius r: variance r(r + 1)). */
+function boxesFor(sigma: number) {
+  const v = sigma * sigma, r0 = Math.floor((Math.sqrt(1 + 4 * v) - 1) / 2), v0 = r0 * (r0 + 1), v1 = (r0 + 1) * (r0 + 2);
+  return { r0, mix: Math.min(1, Math.max(0, (v - v0) / (v1 - v0))) };
+}
+
 /** A Gaussian of any σ from three box passes: the two whole radii either side of it, blended by variance. */
 function gaussian(g: Float32Array, cols: number, rows: number, sigma: number): Float32Array {
-  const v = sigma * sigma, r0 = Math.floor((Math.sqrt(1 + 4 * v) - 1) / 2); // three boxes of radius r: variance r(r + 1)
-  const v0 = r0 * (r0 + 1), v1 = (r0 + 1) * (r0 + 2), t = Math.min(1, Math.max(0, (v - v0) / (v1 - v0)));
-  const A = r0 > 0 ? blur3(g, cols, rows, r0) : g, B = blur3(g, cols, rows, r0 + 1), o = new Float32Array(g.length);
-  for (let k = 0; k < o.length; k++) o[k] = A[k] + (B[k] - A[k]) * t;
+  const { r0, mix } = boxesFor(sigma), A = r0 > 0 ? blur3(g, cols, rows, r0) : g, B = blur3(g, cols, rows, r0 + 1), o = new Float32Array(g.length);
+  for (let k = 0; k < o.length; k++) o[k] = A[k] + (B[k] - A[k]) * mix;
   return o;
 }
 
@@ -363,19 +371,27 @@ type OutlineLook = { wash: number; ink: Rgb; paper: Rgb };
 /** Outline's drawing (RGBA bytes on its grid) and, on a dark paper, its bloom (RGBA floats 0..1 on a grid hw × hh) to add over it. */
 type Outlined = { lay: Uint8ClampedArray; haze: Float32Array | null; hw: number; hh: number };
 
+/**
+ * The slope's smoothing σ (Weight sets the line's width, 0.002–0.0055 of the height as a Gaussian; low Detail smooths
+ * small texture away), the Sobel's scale to a step's size (a blurred step of height h peaks at 8h/(σ√2π)), and the
+ * line level (Lines lowers it).
+ */
+function slopeScales(rows: number, look: SlopeLook) {
+  const fw = rows * (0.001 + 0.0045 * look.weight), sd = rows * (1 - look.detail) * 0.002, sig = Math.max(0.7, Math.sqrt((fw / 2.355) ** 2 + sd * sd));
+  return { sig, nrm: (Math.max(1, sig) * 2.5066) / 8, t0: 0.012 + (1 - look.thresh) * 0.12 };
+}
+
 /** Outline's line strength a cell, from the light's slope: the slow part, kept apart so the colours and Tone draw without it. */
 function slopeOf(grid: Uint8Array, cols: number, rows: number, look: SlopeLook): Float32Array {
   const n = cols * rows, L = toned(fieldOf(grid, cols, rows), look.contrast, look.light);
-  // 1. Sobel on the light, smoothed first: Weight sets the line's width (0.002–0.0055 of the height, as a Gaussian), low Detail smooths small texture away
-  const fw = rows * (0.001 + 0.0045 * look.weight), sd = rows * (1 - look.detail) * 0.002, sig = Math.max(0.7, Math.sqrt((fw / 2.355) ** 2 + sd * sd));
-  const G = gaussian(L, cols, rows, sig), nrm = (Math.max(1, sig) * 2.5066) / 8, V = new Float32Array(n); // Sobel of a blurred step of height h peaks at 8h/(σ√2π): c is the step's size
-  const t0 = 0.012 + (1 - look.thresh) * 0.12, t1 = t0 + 0.2;
+  // 1. Sobel on the light, smoothed first
+  const { sig, nrm, t0 } = slopeScales(rows, look), G = gaussian(L, cols, rows, sig), V = new Float32Array(n), t1 = t0 + 0.2;
   for (let y = 0; y < rows; y++) {
     const u = (y > 0 ? y - 1 : 0) * cols, m = y * cols, dn = (y < rows - 1 ? y + 1 : y) * cols;
     for (let i = 0; i < cols; i++) {
       const l = i > 0 ? i - 1 : 0, r = i < cols - 1 ? i + 1 : i;
       const gx = G[u + r] + 2 * G[m + r] + G[dn + r] - G[u + l] - 2 * G[m + l] - G[dn + l], gy = G[dn + l] + 2 * G[dn + i] + G[dn + r] - G[u + l] - 2 * G[u + i] - G[u + r];
-      const c = Math.sqrt(gx * gx + gy * gy) * nrm; // over the line level it lights up, a bigger step brighter; under it, on lit surfaces only, a faint glow of their soft shading
+      const c = Math.sqrt(gx * gx + gy * gy) * nrm; // c is the step's size: over the line level it lights up, a bigger step brighter; under it, on lit surfaces only, a faint glow of their soft shading
       V[m + i] = smooth(t0, t1, c) * (0.3 + Math.min(1.3, c * 2)) + Math.min(c, t0) * 0.8 * smooth(0.35, 0.75, G[m + i]);
     }
   }
@@ -500,26 +516,22 @@ void main() {
   o_col = vec4(clamp(floor((b1 * 0.8 + b2 * 2.1 + b3 * 1.1) * u_tint * 255.0 + dn + 0.5), 0.0, 255.0) / 255.0, 1.0);
 }`;
 
-/** The two whole radii of three boxes either side of a Gaussian of σ, and how far between them it lies (gaussian's blend). */
-function boxesFor(sigma: number) {
-  const v = sigma * sigma, r0 = Math.floor((Math.sqrt(1 + 4 * v) - 1) / 2), v0 = r0 * (r0 + 1), v1 = (r0 + 1) * (r0 + 2);
-  return { r0, mix: Math.min(1, Math.max(0, (v - v0) / (v1 - v0))) };
-}
-
 /**
  * Outline's drawing and, on a dark paper, its bloom, as slopeOf and outlined work them out, on the GPU: surfaces on
- * their grids, which the caller releases. A dozen small passes, so a drag of any of its settings only redraws.
+ * their grids, which the caller releases. A dozen small passes, so a drag of any of its settings only redraws. Any
+ * float device: the line level starts at 0.012 of a step and the bloom is bytes, far above what 16 bits lose; the
+ * 16-bit device test checks it.
  */
 function outlineOnGpu(gpu: Gpu, input: Pick<EffectInput, "source">, grid: Uint8Array, cols: number, rows: number, slope: SlopeLook, look: OutlineLook): { lay: Surface; haze: Surface | null } {
   const L = keptFor(lightKept, grid, `${slope.contrast}|${slope.light}`, () => toned(fieldOf(grid, cols, rows), slope.contrast, slope.light));
-  const fw = rows * (0.001 + 0.0045 * slope.weight), sd = rows * (1 - slope.detail) * 0.002, sig = Math.max(0.7, Math.sqrt((fw / 2.355) ** 2 + sd * sd)), { r0, mix } = boxesFor(sig);
+  const { sig, nrm, t0 } = slopeScales(rows, slope), { r0, mix } = boxesFor(sig);
   const light = gpu.uploadKept(cols, rows, "r32f", L), twice = gpu.target(cols, rows, gpu.float);
   gpu.draw(OUTLINE_LIGHT, twice, { u_light: light });
-  const blurred = blur3Surface(gpu, twice, [r0, r0 + 1, 0, 0]), V = gpu.target(cols, rows, gpu.floatOne), t0 = 0.012 + (1 - slope.thresh) * 0.12;
-  gpu.draw(OUTLINE_SLOPE, V, { u_blurred: blurred, u_mix: mix, u_nrm: (Math.max(1, sig) * 2.5066) / 8, u_lines: [t0, t0 + 0.2] });
+  const blurred = blur3Surface(gpu, twice, [r0, r0 + 1, 0, 0]), V = gpu.target(cols, rows, gpu.floatOne);
+  gpu.draw(OUTLINE_SLOPE, V, { u_blurred: blurred, u_mix: mix, u_nrm: nrm, u_lines: [t0, t0 + 0.2] });
   gpu.release(light, twice, blurred);
   const pic = gridSurface(gpu, input.source, cols, rows), dark = lum(look.paper) < 0.5, lay = gpu.target(cols, rows); // bytes, as outlined's
-  const shared = { u_slope: V, u_grid: pic, u_ink: look.ink.map((v) => Math.max(0.04, v / 255)), u_paper: look.paper.map((v) => v / 255), u_keep: look.wash > 0 ? look.wash ** 1.5 : 0, u_dark: dark };
+  const ink = look.ink.map((v) => Math.max(0.04, v / 255)), shared = { u_slope: V, u_grid: pic, u_ink: ink, u_paper: look.paper.map((v) => v / 255), u_keep: look.wash > 0 ? look.wash ** 1.5 : 0, u_dark: dark };
   gpu.draw(OUTLINE_LAY, lay, { ...shared, u_core: false });
   if (!dark) {
     gpu.release(V, pic);
@@ -532,7 +544,7 @@ function outlineOnGpu(gpu: Gpu, input: Pick<EffectInput, "source">, grid: Uint8A
   gpu.draw(OUTLINE_SHRINK, weighted, { u_core: core, u_from: [cols, rows] });
   gpu.release(core);
   const widths = [0.008, 0.024, 0.055].map((w) => boxesFor(hh * w)), blurs = widths.flatMap(({ r0 }) => [blur3Surface(gpu, weighted, r0), blur3Surface(gpu, weighted, r0 + 1)]);
-  const ink = look.ink.map((v) => Math.max(0.04, v / 255)), im = Math.max(...ink), haze = gpu.target(hw, hh);
+  const im = Math.max(...ink), haze = gpu.target(hw, hh);
   gpu.draw(OUTLINE_HAZE, haze, {
     u_a1: blurs[0], u_b1: blurs[1], u_a2: blurs[2], u_b2: blurs[3], u_a3: blurs[4], u_b3: blurs[5],
     u_mix: widths.map((w) => w.mix), u_tint: ink.map((v) => 0.7 + 0.3 * (v / im) ** 0.5),

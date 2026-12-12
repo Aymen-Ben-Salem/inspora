@@ -53,15 +53,17 @@ void main() {
 
 /** The relief and its light on the grid, four numbers a cell (height, softened light, slope across, slope down). */
 type Relief = Float32Array;
+/** What the relief takes from the picture and its tone, whatever Melt is: its light, that softened, and how much fine form each part keeps. */
+type Lit = { L: Float32Array; sm: Float32Array; fine: Float32Array };
+const lits: Kept<Lit> = new WeakMap();
 const reliefs: Kept<Relief> = new WeakMap();
 
 /**
- * The relief (his Nov 29 `drawChrome`): the light stretched between its 1st and 99th percentiles (never more than a
- * 0.2 span), toned; how busy each part is (fine texture over little large form); and the height, a fine and a wide blur
- * of the light (by Melt) mixed toward the wide one where the picture is busy. Its slope is the height's central
- * difference, before Depth.
+ * The picture's side of the relief (his Nov 29 `drawChrome`): the light stretched between its 1st and 99th percentiles
+ * (never more than a 0.2 span), toned; and how busy each part is (fine texture over little large form), as the share
+ * of the fine blur its height keeps.
  */
-export function reliefOf(grid: Uint8Array, cols: number, rows: number, tone: { contrast: number; light: number }, melt: number): Relief {
+export function litOf(grid: Uint8Array, cols: number, rows: number, tone: { contrast: number; light: number }): Lit {
   const n = cols * rows, L = new Float32Array(n), hist = new Uint32Array(256);
   for (let i = 0; i < n; i++) {
     const l = (0.2126 * grid[i * 4] + 0.7152 * grid[i * 4 + 1] + 0.0722 * grid[i * 4 + 2]) / 255;
@@ -79,12 +81,21 @@ export function reliefOf(grid: Uint8Array, cols: number, rows: number, tone: { c
     hf[i] = Math.abs(L[i] - sm[i]);
     lf[i] = Math.abs(sm[i] - sm2[i]);
   }
-  const rb = Math.max(1, Math.round(rows * 0.02)), E = blur3(hf, cols, rows, rb), Ec = blur3(lf, cols, rows, rb);
-  const r0 = Math.max(1, Math.round(rows * (0.006 + melt * 0.02))), A = blur3(L, cols, rows, r0), B = blur3(L, cols, rows, Math.round(r0 * 2 + rows * 0.02)), h = new Float32Array(n);
+  const rb = Math.max(1, Math.round(rows * 0.02)), E = blur3(hf, cols, rows, rb), Ec = blur3(lf, cols, rows, rb), fine = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    const busy = clamp01((E[i] / (Ec[i] + 0.015) - 0.35) / 0.5) * clamp01((E[i] - 0.015) / 0.03), w = 0.35 * (1 - busy); // fine forms only where the picture is calm
-    h[i] = w * A[i] + (1 - w) * B[i];
+    const busy = clamp01((E[i] / (Ec[i] + 0.015) - 0.35) / 0.5) * clamp01((E[i] - 0.015) / 0.03);
+    fine[i] = 0.35 * (1 - busy); // fine forms only where the picture is calm
   }
+  return { L, sm, fine };
+}
+
+/**
+ * The relief for Melt: the height, a fine and a wide blur of the light (by Melt) mixed toward the wide one where the
+ * picture is busy. Its slope is the height's central difference, before Depth.
+ */
+export function reliefOf({ L, sm, fine }: Lit, cols: number, rows: number, melt: number): Relief {
+  const n = cols * rows, r0 = Math.max(1, Math.round(rows * (0.006 + melt * 0.02))), A = blur3(L, cols, rows, r0), B = blur3(L, cols, rows, Math.round(r0 * 2 + rows * 0.02)), h = A;
+  for (let i = 0; i < n; i++) h[i] = fine[i] * A[i] + (1 - fine[i]) * B[i];
   const out = new Float32Array(n * 4);
   for (let j = 0, q = 0; j < rows; j++)
     for (let i = 0; i < cols; i++, q++) {
@@ -103,7 +114,8 @@ const chrome: Effect = {
     const rows = Math.max(1, Math.min(Math.round(H), 600)), cols = Math.max(4, Math.round((W * rows) / H)), melt = num(values, "melt"), keep = num(values, "keep");
     const metal = METALS[choice(values, "metal")] ?? METALS.silver, holo = choice(values, "metal") === "holo";
     const grid = readGrid(gpu, input.source, cols, rows);
-    const relief = keptFor(reliefs, grid, `${tone.contrast}|${tone.light}|${melt}`, () => reliefOf(grid, cols, rows, tone, melt));
+    const lit = keptFor(lits, grid, `${tone.contrast}|${tone.light}`, () => litOf(grid, cols, rows, tone), 2);
+    const relief = keptFor(reliefs, grid, `${tone.contrast}|${tone.light}|${melt}`, () => reliefOf(lit, cols, rows, melt));
     const { width: w, height: h } = input.size, field = gpu.uploadKept(cols, rows, "rgba32f", relief), film = filmSurface(gpu);
     const pic = keep > 0 ? sample(gpu, input.source, w, h) : film, out = gpu.target(w, h);
     gpu.draw(METAL, out, {

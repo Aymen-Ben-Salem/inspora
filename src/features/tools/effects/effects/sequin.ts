@@ -5,6 +5,7 @@ import { resize, SHADERS as PASSES } from "../engine/gpu/passes";
 import { blur, blur3, smooth, steadyTone, tunedColours } from "../engine/grid";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { LINEAR, oklab, unlab } from "../engine/helpers/oklab";
+import { envelope, INF } from "../engine/helpers/distance";
 import { quantise } from "../engine/helpers/quantise";
 import { readGrid } from "../engine/helpers/read";
 import { ghash, mulberry32 } from "../engine/random";
@@ -127,40 +128,6 @@ function chaikin(p: number[]): number[] {
   return o;
 }
 
-/** Exact squared distance along a line, f in, o out (Felzenszwalb and Huttenlocher), his `edt`. */
-function envelope(f: Float64Array, o: Float64Array, v: Int32Array, z: Float64Array, len: number) {
-  let k = 0;
-  v[0] = 0;
-  z[0] = -INF;
-  z[1] = INF;
-  for (let q = 1; q < len; q++) {
-    let s: number;
-    for (;;) {
-      const p = v[k];
-      s = f[q] + q * q - (f[p] + p * p);
-      s /= 2 * q - 2 * p;
-      if (s <= z[k] && k > 0) k--;
-      else break;
-    }
-    if (s <= z[k]) {
-      v[0] = q;
-      z[0] = -INF;
-      z[1] = INF;
-      k = 0;
-      continue;
-    }
-    k++;
-    v[k] = q;
-    z[k] = s;
-    z[k + 1] = INF;
-  }
-  for (let q = 0, kq = 0; q < len; q++) {
-    while (z[kq + 1] < q) kq++;
-    const d = q - v[kq];
-    o[q] = d * d + f[v[kq]];
-  }
-}
-const INF = 1e12;
 
 /** The sequins of a picture: where each sits, its colour, its thread, the order they are sewn in and a backdrop to show. */
 export type Sewn = {

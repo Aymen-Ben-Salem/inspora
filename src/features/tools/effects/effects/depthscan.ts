@@ -12,6 +12,7 @@ import { readGrid } from "../engine/helpers/read";
 import { subjectOf } from "../engine/helpers/subject";
 import { TONED_SHADERS, tonedPicture } from "../engine/helpers/toned";
 import { mulberry32, valueNoise } from "../engine/random";
+import { envelope, INF } from "../engine/helpers/distance";
 
 // Depth scan: a front of one depth crosses the picture. It hugs every outline at that depth in a bright rim, the part it
 // has passed is washed in shifting colour that fades with the depth behind it, and just ahead of it a lens band bends
@@ -39,41 +40,6 @@ function ramp(stops: readonly string[], n: number): Float32Array {
   return out;
 }
 
-const INF = 1e12;
-
-/** One line of Felzenszwalb and Huttenlocher's lower envelope: d[q] = min over p of (q − p)² + f[p], for q < len. */
-function envelope(f: Float64Array, d: Float64Array, v: Int32Array, z: Float64Array, len: number) {
-  let k = 0;
-  v[0] = 0;
-  z[0] = -INF;
-  z[1] = INF;
-  for (let q = 1; q < len; q++) {
-    let s: number;
-    for (;;) {
-      const p = v[k];
-      s = (f[q] + q * q - (f[p] + p * p)) / (2 * q - 2 * p);
-      if (s <= z[k] && k > 0) k--;
-      else break;
-    }
-    if (s <= z[k]) {
-      v[0] = q;
-      z[0] = -INF;
-      z[1] = INF;
-      k = 0;
-      continue;
-    }
-    k++;
-    v[k] = q;
-    z[k] = s;
-    z[k + 1] = INF;
-  }
-  k = 0;
-  for (let q = 0; q < len; q++) {
-    while (z[k + 1] < q) k++;
-    const p = v[k];
-    d[q] = (q - p) * (q - p) + f[p];
-  }
-}
 
 /** Exact Euclidean distance, in cells, from each cell with m > 0.5 to the nearest cell without (Felzenszwalb and Huttenlocher). */
 export function edt(m: ArrayLike<number>, cols: number, rows: number): Float32Array {

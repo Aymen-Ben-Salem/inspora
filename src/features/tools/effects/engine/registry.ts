@@ -47,6 +47,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   paint: () => import("../effects/paint"),
   pointillism: () => import("../effects/pointillism"),
   ridges: () => import("../effects/ridges"),
+  sketch: () => import("../effects/sketch"),
   stipple: () => import("../effects/stipple"),
   // Glass and lens (ticket 10)
   stained: () => import("../effects/stained"),

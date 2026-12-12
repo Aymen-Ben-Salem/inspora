@@ -715,7 +715,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "sketch",
     name: "Sketch",
     category: "drawn",
-    unbuilt: true,
     description: "Loose pencil or charcoal strokes over an outline.",
     kind: "medium",
     settings: [

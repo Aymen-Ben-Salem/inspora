@@ -17,6 +17,9 @@ const CASES: Case[] = [
   { name: "bricks", id: "bricks" },
   { name: "bricks-beads-few", id: "bricks", values: { mode: "beads", detail: 30, colours: 5 } },
   { name: "bricks-domes-contrast", id: "bricks", values: { mode: "domes", detail: 20 }, tone: { contrast: 1.3 } },
+  { name: "stitch", id: "stitch" },
+  { name: "stitch-coarse-dark-cloth", id: "stitch", values: { detail: 24, colours: 6, paper: "#1d2230" } },
+  { name: "stitch-palette-inverted", id: "stitch", values: { detail: 40, pal: "#d9480f,#2b8a3e,#1864ab,#f8f0e3" }, tone: { invert: true } },
 ];
 
 /** Settings each device path draws much the same with. */
@@ -25,6 +28,8 @@ const DEVICE: [string, Values][] = [
   ["embroidery", { detail: 120, colours: 4 }],
   ["bricks", {}],
   ["bricks", { mode: "domes" }],
+  ["stitch", {}],
+  ["stitch", { detail: 30, paper: "#1d2230" }],
 ];
 
 /** Settings whose draft is the full render made smaller, on the card times the given scale. */
@@ -35,6 +40,9 @@ const DRAFTS: [string, Values, number][] = [
   ["bricks", {}, 4],
   ["bricks", { mode: "beads", detail: 90 }, 4],
   ["bricks", { mode: "domes" }, 2],
+  ["stitch", {}, 4],
+  ["stitch", { detail: 140, colours: 20 }, 4],
+  ["stitch", { detail: 30, paper: "#1d2230" }, 2],
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));

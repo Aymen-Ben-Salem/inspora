@@ -1515,7 +1515,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "stitch",
     name: "Cross-stitch",
     category: "material",
-    unbuilt: true,
     description: "A cross in every cell, in threads matched to the picture.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 16, max: 160, step: 1, value: 64 },

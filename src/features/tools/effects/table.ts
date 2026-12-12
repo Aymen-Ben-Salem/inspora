@@ -788,7 +788,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "pointillism",
     name: "Pointillism",
     category: "drawn",
-    unbuilt: true,
     description: "Touches of pure colour that mix when seen from afar.",
     settings: [
       { type: "number", key: "detail", label: "Dots", min: 40, max: 320, step: 1, value: 80 },

@@ -48,6 +48,10 @@ const CASES: Case[] = [
   { name: "lines-hatch", id: "lines", values: { style: "hatch", detail: 80 }, scale: 2 },
   { name: "lines-angles", id: "lines", values: { style: "angles", detail: 90 }, scale: 2 },
   { name: "lines-angles-turned-heavy-inverted", id: "lines", values: { style: "angles", detail: 120, turn: 1.5, weight: 2, angle: 60 }, tone: { invert: true }, scale: 2 },
+  // the thread is laid out at its true width, a tenth of a pixel on the card times 2: drawn larger to be seen
+  { name: "stringart", id: "stringart", scale: 4 },
+  { name: "stringart-square-dark-board", id: "stringart", values: { shape: "square", ink: "#f2ede4", paper: "#16171c" }, scale: 4 },
+  { name: "stringart-few-thick-plain-inverted", id: "stringart", values: { pins: 150, lines: 1500, weight: 2.5, crisp: 0 }, tone: { invert: true }, scale: 4 },
 ];
 
 const result = (name: string) => fileURLToPath(new URL(`./results/${name}.png`, import.meta.url));
@@ -119,6 +123,8 @@ describe("the Drawn effects", () => {
     ["lines", {}, 2],
     ["lines", { style: "wave", angle: 30 }, 4], // on the card times 2 its slanted lines are under two draft pixels apart, too fine to stay between their four
     ["lines", { style: "angles", detail: 90 }, 4],
+    ["stringart", {}, 4],
+    ["stringart", { shape: "square", weight: 2, crisp: 0 }, 4],
   ] as const)("%s's draft is its full render made smaller (%j, the card times %i)", async (id, values, scale) => {
     const full = await draw({ name: id, id, values }, false, scale), draft = await draw({ name: id, id, values }, true, scale);
     expect(draftMatch(draft, full)).toBeGreaterThan(0.99);
@@ -144,7 +150,7 @@ describe("the Drawn effects", () => {
     it.each(drawable.map((c) => [c.id, c.values ?? {}, c.scale ?? 1] as const))("%s (%j) draws much the same", async (id, values, scale) => {
       const floats = await draw({ name: id, id, values }, false, scale), there = await draw({ name: id, id, values }, false, scale, page);
       expect(difference(there, floats).mean).toBeLessThan(1);
-    });
+    }, 20_000); // String art lays its thread out again on the other page: a second or two on the CPU
   });
 });
 

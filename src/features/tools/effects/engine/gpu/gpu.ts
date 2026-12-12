@@ -5,7 +5,7 @@ import { HEAD, VERTEX } from "./glsl";
 // nothing else: programs from a fragment shader's body, targets from a pool bounded by memory, passes over a whole
 // target, small reads back for the CPU's serial work. Pictures are stored top row first; see glsl.ts.
 
-export type Format = "rgba8" | "rgba16f" | "rgba32f" | "r32f" | "r16f" | "r8";
+export type Format = "rgba8" | "rgba16f" | "rgba32f" | "r32f" | "r16f" | "r8" | "rg8";
 
 /** A texture with a framebuffer to draw into it. */
 export interface Surface {
@@ -137,7 +137,9 @@ export class Gpu {
   private spareBytes = 0;
   private lentCount = 0;
   /** What each surface from kept() still holds, until it is lent as a plain target or drawn into. */
-  private readonly holds = new WeakMap<Surface, { anchor: WeakRef<object>; tag: string }>();
+  private readonly holds = new WeakMap<Surface, { anchor: WeakRef<object>; tag: string; back: number }>();
+  /** Counts the surfaces given back that hold kept work: `back` in `holds`, the later the larger. */
+  private givenBack = 0;
   /** The surfaces kept() made, by their anchor and tag: the last KEPT_TAGS tags an anchor. */
   private readonly keptOn = new WeakMap<object, Map<string, Surface>>();
   private readonly vao: WebGLVertexArrayObject;
@@ -156,6 +158,7 @@ export class Gpu {
       r32f: { internal: gl.R32F, format: gl.RED, type: gl.FLOAT, bytes: 4, float: true },
       r16f: { internal: gl.R16F, format: gl.RED, type: gl.HALF_FLOAT, bytes: 2, float: true },
       r8: { internal: gl.R8, format: gl.RED, type: gl.UNSIGNED_BYTE, bytes: 1, float: false },
+      rg8: { internal: gl.RG8, format: gl.RG, type: gl.UNSIGNED_BYTE, bytes: 2, float: false },
     };
     this.vao = gl.createVertexArray()!;
     gl.bindVertexArray(this.vao);
@@ -318,7 +321,8 @@ export class Gpu {
     for (const s of surfaces) {
       if (!s) continue;
       this.lentCount--;
-      const key = `${s.width}x${s.height}:${s.format}`;
+      const key = `${s.width}x${s.height}:${s.format}`, held = this.holds.get(s);
+      if (held) held.back = ++this.givenBack;
       if (s.mipped) { // a reused target starts without levels: drop them now
         this.gl.bindTexture(this.gl.TEXTURE_2D, s.tex);
         this.gl.texParameteri(this.gl.TEXTURE_2D, this.gl.TEXTURE_MIN_FILTER, this.filterOf(s.format));
@@ -332,13 +336,19 @@ export class Gpu {
     this.trim(this.spareBudget);
   }
 
-  /** Frees spare targets and fill buffers until they fit `budget` bytes, the largest first. */
+  /**
+   * Frees spare targets and fill buffers until they fit `budget` bytes, the largest first; a target still holding kept
+   * work (see kept) only once the others are gone, the one given back longest ago first. Kept work is often the
+   * largest spare there is, and freeing it first made every render draw it again.
+   */
   trim(budget: number) {
     if (this.spareBytes <= budget) return;
-    const all = [...this.spare.entries()].flatMap(([key, list]) => list.map((s) => ({ key, s, bytes: s.bytes }))).sort((a, b) => b.bytes - a.bytes);
+    const all = [...this.spare.entries()].flatMap(([key, list]) => list.map((s) => ({ key, s, bytes: s.bytes })));
+    const back = (s: Surface) => this.holds.get(s)?.back ?? 0;
+    all.sort((a, b) => back(a.s) - back(b.s) || b.bytes - a.bytes);
     const fills = [...this.fills].sort((a, b) => b.bytes - a.bytes);
     while (this.spareBytes > budget && (all.length || fills.length)) {
-      if (fills.length && (!all.length || fills[0].bytes >= all[0].bytes)) {
+      if (fills.length && (!all.length || back(all[0].s) > 0 || fills[0].bytes >= all[0].bytes)) {
         const fill = fills.shift()!;
         this.fills.splice(this.fills.indexOf(fill), 1);
         this.spareBytes -= fill.bytes;
@@ -377,7 +387,7 @@ export class Gpu {
       }
     }
     const made = make();
-    this.holds.set(made, { anchor: new WeakRef(anchor), tag });
+    this.holds.set(made, { anchor: new WeakRef(anchor), tag, back: 0 });
     let tags = this.keptOn.get(anchor);
     if (!tags) this.keptOn.set(anchor, (tags = new Map()));
     tags.delete(tag);

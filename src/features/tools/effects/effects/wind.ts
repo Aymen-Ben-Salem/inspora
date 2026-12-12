@@ -11,7 +11,7 @@ import { ghash, mulberry32 } from "../engine/random";
 // subject stands in front of the moving light. Each row of the turned picture runs its own streak length. Ported from
 // his `drawWindFix_wind` (effects.js at dd71277, his Nov 29 fix). The streaks are a running sum along each row of the
 // picture turned to the wind, worked out on the CPU at up to 1000 rows (laid out on the full render, so a draft shows
-// the same streaks) and screened back over the picture on the GPU.
+// the same streaks), then given their Strength and screened back over the picture on the GPU.
 
 const TURN = `
 uniform sampler2D u_pic; // the toned picture at the streaks' scale
@@ -106,51 +106,41 @@ export function lightsOf(d: Uint8Array, w: number, h: number): Lights {
 type Wind = { length: number; thresh: number; streaks: number; seed: number; long: number; q: number };
 
 /**
- * The streams before Strength: each pixel's light carried along its row (three channels) and each row's own factors
- * (1 - decay, √length, its gust). Strength only scales them, so a drag of it reuses these.
+ * The streams before Strength: each pixel's light carried along its row (three channels of four, as 16-bit floats, the
+ * form the GPU takes them in), already times its row's own factors (1 - decay, √length, its gust). Strength only scales
+ * them, so a drag of it draws from these as they are.
  */
-type Streams = { n: number; w: number; acc: Float32Array; rowC: Float64Array; rowL: Float64Array; rowF: Float64Array };
+type Streams = { w: number; h: number; acc: Uint16Array };
 
+const F32 = new Float32Array(1), BITS = new Uint32Array(F32.buffer);
 /**
- * A stream's light as a byte: 255 (1 − e^−x), rounded. Under 0.0019 it rounds to 0 and past 6.25 to 255 (at 0.484
- * and 254.508, inside the halves either side), so most of a frame skips the exponential.
+ * A light of 0 or more as a 16-bit float, rounded: 11 bits of it, a twentieth of a level of the picture at most. Under
+ * the smallest whole 16-bit float (6.1e-5, far below what Strength at its most can show) it is 0.
  */
-const streamByte = (a: number, g: number) => {
-  const x = a * g;
-  return x < 0.0019 ? 0 : x > 6.25 ? 255 : Math.round(255 * (1 - Math.exp(-x)));
-};
-
-/** The streaks in the wind's frame at Strength `amount`: RGBA bytes, w × h. */
-function shone({ n, w, acc, rowC, rowL, rowF }: Streams, amount: number): Uint8Array {
-  const gain = amount * 2.6, out = new Uint8Array(n * 4);
-  for (let y = 0, h = rowC.length; y < h; y++) {
-    const g = gain * rowC[y] * rowL[y] * 0.45 * rowF[y];
-    for (let x = 0, k = y * w; x < w; x++, k++) {
-      const o = k * 4;
-      out[o] = streamByte(acc[k * 3], g);
-      out[o + 1] = streamByte(acc[k * 3 + 1], g);
-      out[o + 2] = streamByte(acc[k * 3 + 2], g);
-      out[o + 3] = 255;
-    }
-  }
-  return out;
+export function half(v: number): number {
+  if (v < 6.2e-5) return 0;
+  F32[0] = v;
+  const h = ((BITS[0] + 0x1000) >> 13) - 0x1c000; // the 32-bit float's exponent and top ten bits, its exponent moved from 127 to 15
+  return h > 0x7bff ? 0x7bff : h;
 }
 
-function streamsOf(lit: Lights, s: Wind): Streams {
-  const { w, h, d, L, LB, Sc, hs, tot } = lit, n = w * h;
-  let qv = 255, top = 255;
-  for (let cc = 0, want = tot * (0.01 + 0.17 * (1 - s.thresh)); qv > 0 && (cc += hs[qv]) < want; ) qv--;
-  for (let cc = 0; top > 0 && (cc += hs[top]) < tot * 0.003; ) top--; // the light of the brightest spots, so a pale photo streaks as well as a night one
-  const t0 = Math.min(0.92, Math.max(0.3 + 0.5 * s.thresh, qv / 255)), span = Math.max(0.06, top / 255 - t0), r = mulberry32(s.seed * 41 + 9), rows = rowNoise(h + 1, r);
-  const base = (0.03 + 0.5 * s.length) * s.long * s.q, st = s.streaks, E = new Float32Array(n * 3);
-  for (let k = 0; k < n; k++) {
-    if (Sc[k] <= t0) continue;
-    const b = Math.min(1, (Sc[k] - t0) / span) ** 1.4 * (0.65 + 0.35 * smooth(-0.03, 0.1, L[k] - LB[k])), o = k * 4, mm = (d[o] + d[o + 1] + d[o + 2]) / 3;
-    for (let ch = 0; ch < 3; ch++) E[k * 3 + ch] = (Math.max(0, Math.min(255, mm + (d[o + ch] - mm) * 1.5)) / 255) * b;
-  }
-  // A stream stops where it meets a darker shape with an edge: the subject stands in front of the moving light instead
-  // of turning into a ghost under it. Flat darks (a night sky, a studio backdrop) let it run.
-  const O = new Float32Array(n), lo = t0 * 0.75, e2 = Math.max(2, Math.round(h * 0.004));
+const SHINE = `
+uniform sampler2D u_streams;
+uniform float u_gain;
+void main() { // a stream's light as it shows: 1 − e^−x, so no pile of light burns past white
+  o_col = vec4(1.0 - exp(-u_gain * texelFetch(u_streams, ivec2(gl_FragCoord.xy), 0).rgb), 1.0);
+}`;
+
+/**
+ * Where a stream stops: a darker shape with an edge, so the subject stands in front of the moving light instead of
+ * turning into a ghost under it. Flat darks (a night sky, a studio backdrop) let it run. Kept per lights at the last
+ * darkness `lo`, so only the tone, Direction and Threshold find them again.
+ */
+const walls = new WeakMap<Lights, { lo: number; Ob: Float32Array }>();
+function wallsOf(lit: Lights, lo: number): Float32Array {
+  const found = walls.get(lit);
+  if (found?.lo === lo) return found.Ob;
+  const { w, h, L } = lit, O = new Float32Array(w * h), e2 = Math.max(2, Math.round(h * 0.004));
   for (let y = e2; y < h - e2; y++) {
     for (let x = e2, k = y * w + e2; x < w - e2; x++, k++) {
       const l = L[k];
@@ -161,50 +151,54 @@ function streamsOf(lit: Lights, s: Wind): Streams {
       O[k] = smooth(0.05, 0.16, g) * (1 - smooth(lo * 0.7, lo, l));
     }
   }
-  const Ob = blur(O, w, h, Math.max(1, Math.round(h * 0.004))), n0 = h * 0.04, n1 = h * 0.12, acc = new Float32Array(n * 3), faded = Math.ceil(n1) + 1;
+  const Ob = blur(O, w, h, Math.max(1, Math.round(h * 0.004)));
+  walls.set(lit, { lo, Ob });
+  return Ob;
+}
+
+function streamsOf(lit: Lights, s: Wind): Streams {
+  const { w, h, d, L, LB, Sc, hs, tot } = lit, n = w * h;
+  let qv = 255, top = 255;
+  for (let cc = 0, want = tot * (0.01 + 0.17 * (1 - s.thresh)); qv > 0 && (cc += hs[qv]) < want; ) qv--;
+  for (let cc = 0; top > 0 && (cc += hs[top]) < tot * 0.003; ) top--; // the light of the brightest spots, so a pale photo streaks as well as a night one
+  const t0 = Math.min(0.92, Math.max(0.3 + 0.5 * s.thresh, qv / 255)), span = Math.max(0.06, top / 255 - t0), r = mulberry32(s.seed * 41 + 9), rows = rowNoise(h + 1, r);
+  const base = (0.03 + 0.5 * s.length) * s.long * s.q, st = s.streaks;
+  const Ob = wallsOf(lit, t0 * 0.75), n0 = h * 0.04, n1 = h * 0.12, acc = new Uint16Array(n * 4), faded = Math.ceil(n1) + 1;
   const fade = new Float64Array(faded + 1); // smooth(n0, n1, far) by the whole number far; 1 from faded on
   for (let f = 0; f <= faded; f++) fade[f] = smooth(n0, n1, f);
-  const rowC = new Float64Array(h), rowL = new Float64Array(h), rowF = new Float64Array(h);
   for (let y = 0; y < h; y++) {
     const rv = (1 - st) * 0.6 + st * (0.55 * rows[y] + 0.45 * ghash(y, s.seed, 3) ** 1.5) * 1.3, len = Math.max(2, base * (0.15 + 1.25 * rv)), dec = Math.exp(-1 / len);
-    [rowC[y], rowL[y], rowF[y]] = [1 - dec, Math.sqrt(len), 1 - st * 0.4 + st * 0.8 * ghash(y, s.seed, 7)];
+    const own = (1 - dec) * Math.sqrt(len) * 0.45 * (1 - st * 0.4 + st * 0.8 * ghash(y, s.seed, 7));
     let ar = 0, ag = 0, ab = 0, far = 1e9;
     for (let x = 0, k = y * w; x < w; x++, k++) {
-      far = E[k * 3] + E[k * 3 + 1] + E[k * 3 + 2] > 0.15 ? 0 : far + 1; // a stream leaving its own light is not stopped by that light's far rim
+      let er = 0, eg = 0, eb = 0;
+      if (Sc[k] > t0) { // a light: what it sends, its colour pushed from its grey
+        const b = Math.min(1, (Sc[k] - t0) / span) ** 1.4 * (0.65 + 0.35 * smooth(-0.03, 0.1, L[k] - LB[k])), o = k * 4, mm = (d[o] + d[o + 1] + d[o + 2]) / 3;
+        er = Math.fround((Math.max(0, Math.min(255, mm + (d[o] - mm) * 1.5)) / 255) * b);
+        eg = Math.fround((Math.max(0, Math.min(255, mm + (d[o + 1] - mm) * 1.5)) / 255) * b);
+        eb = Math.fround((Math.max(0, Math.min(255, mm + (d[o + 2] - mm) * 1.5)) / 255) * b);
+      } else if (ar === 0 && ag === 0 && ab === 0) continue; // no light yet in this row: nothing streams
+      far = er + eg + eb > 0.15 ? 0 : far + 1; // a stream leaving its own light is not stopped by that light's far rim
       const dk = dec * (1 - Math.min(0.5, Ob[k] * 1.3) * fade[far < faded ? far : faded]);
-      ar = ar * dk + E[k * 3];
-      ag = ag * dk + E[k * 3 + 1];
-      ab = ab * dk + E[k * 3 + 2];
-      acc[k * 3] = ar;
-      acc[k * 3 + 1] = ag;
-      acc[k * 3 + 2] = ab;
+      ar = ar * dk + er;
+      ag = ag * dk + eg;
+      ab = ab * dk + eb;
+      acc[k * 4] = half(ar * own);
+      acc[k * 4 + 1] = half(ag * own);
+      acc[k * 4 + 2] = half(ab * own);
     }
   }
-  return { n, w, acc, rowC, rowL, rowF };
+  return { w, h, acc };
 }
 
-// the streaks at the last Strength, per streams: a drag of Darken sends the same ones (gpu.uploadKept)
-const shines = new WeakMap<Streams, { amount: number; bytes: Uint8Array }>();
-function keptShine(s: Streams, amount: number): Uint8Array {
-  const found = shines.get(s);
-  if (found?.amount === amount) return found.bytes;
-  const bytes = shone(s, amount);
-  shines.set(s, { amount, bytes });
-  return bytes;
-}
-
-// the streams of the last few settings but Strength, per picture's lights
-const streams = new WeakMap<Lights, Map<string, Streams>>();
+// the streams of the last settings but Strength, per picture's lights
+const streams = new WeakMap<Lights, { key: string; streams: Streams }>();
 function keptStreams(lit: Lights, s: Wind): Streams {
-  let m = streams.get(lit);
-  if (!m) streams.set(lit, (m = new Map()));
-  const key = `${s.length}|${s.thresh}|${s.streaks}|${s.seed}|${s.long}|${s.q}`;
-  let found = m.get(key);
-  if (found) m.delete(key);
-  else found = streamsOf(lit, s);
-  m.set(key, found);
-  if (m.size > 1) m.delete(m.keys().next().value!);
-  return found;
+  const key = `${s.length}|${s.thresh}|${s.streaks}|${s.seed}|${s.long}|${s.q}`, found = streams.get(lit);
+  if (found?.key === key) return found.streams;
+  const made = streamsOf(lit, s);
+  streams.set(lit, { key, streams: made });
+  return made;
 }
 
 const kept = new Map<string, Lights>(); // a drag of anything but the tone and Direction streams from the same lights
@@ -227,11 +221,18 @@ function keptLights(gpu: Gpu, input: EffectInput, q: number, A: number): Lights 
 }
 
 const wind: Effect = {
-  shaders: [TURN, WIND, ...TONED_SHADERS],
+  shaders: [TURN, SHINE, WIND, ...TONED_SHADERS],
   render(gpu, input) {
     const { width: W, height: H } = input.full, { values } = input, q = Math.min(1, 1000 / H), A = (num(values, "angle") * Math.PI) / 180;
-    const lit = keptLights(gpu, input, q, A), dim = num(values, "dim");
-    const streaks = gpu.uploadKept(lit.w, lit.h, "rgba8", keptShine(keptStreams(lit, { length: num(values, "length"), thresh: num(values, "thresh"), streaks: num(values, "streaks"), seed: input.seed, long: Math.max(W, H), q }), num(values, "amount")));
+    const lit = keptLights(gpu, input, q, A), dim = num(values, "dim"), amount = num(values, "amount");
+    const flow = keptStreams(lit, { length: num(values, "length"), thresh: num(values, "thresh"), streaks: num(values, "streaks"), seed: input.seed, long: Math.max(W, H), q });
+    // the streams are sent once and Strength maps them on the GPU: a drag of it or of Darken costs no CPU work
+    const streaks = gpu.kept(flow, `${amount}`, () => {
+      const sent = gpu.uploadKept(flow.w, flow.h, "rgba16f", flow.acc), shown = gpu.target(flow.w, flow.h);
+      gpu.draw(SHINE, shown, { u_streams: sent, u_gain: amount * 2.6 });
+      gpu.release(sent);
+      return shown;
+    });
     const pic = tonedPicture(gpu, input, W, H), out = gpu.target(input.size.width, input.size.height);
     // a pale photo darkens a touch more, or white streaks on white fog never show
     gpu.draw(WIND, out, { u_pic: pic, u_streaks: streaks, u_full: [W, H], u_turn: [Math.cos(A), Math.sin(A)], u_q: q, u_dim: dim * 0.5 + 0.12 * lit.pale * Math.min(1, dim * 4) });

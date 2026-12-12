@@ -843,7 +843,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "oneline",
     name: "One line",
     category: "drawn",
-    unbuilt: true,
     description: "The picture drawn with one unbroken line.",
     kind: "kind",
     settings: [

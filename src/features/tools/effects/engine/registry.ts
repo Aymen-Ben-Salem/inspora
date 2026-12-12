@@ -43,6 +43,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   contour: () => import("../effects/contour"),
   crosshatch: () => import("../effects/crosshatch"),
   lines: () => import("../effects/lines"),
+  oneline: () => import("../effects/oneline"),
   paint: () => import("../effects/paint"),
   // Glass and lens (ticket 10)
   stained: () => import("../effects/stained"),

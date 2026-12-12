@@ -12,6 +12,9 @@ const W = 160, H = 100;
 // scale: the card drawn this many times larger, for marks too fine to read on the card itself
 type Case = { name: string; id: string; values?: Record<string, number | string>; tone?: Record<string, number | boolean>; palette?: string; scale?: number };
 const CASES: Case[] = [
+  { name: "contour", id: "contour", scale: 2 },
+  { name: "contour-many-heavy", id: "contour", values: { levels: 40, size: 2.5, detail: 220 }, scale: 2 },
+  { name: "contour-original-dark-inverted", id: "contour", values: { colour: "image", paper: "#15171c", levels: 10 }, tone: { invert: true }, scale: 2 },
   { name: "crosshatch", id: "crosshatch", scale: 2 },
   { name: "crosshatch-hand-two-layers", id: "crosshatch", values: { pen: "hand", levels: 2, angle: 30, size: 1.2 }, scale: 2 },
   { name: "crosshatch-coarse-inverted", id: "crosshatch", values: { detail: 40, levels: 3 }, tone: { invert: true }, scale: 2 },
@@ -69,6 +72,8 @@ describe("the Drawn effects", () => {
   // A draft is the full render made smaller (effects.test.ts says why): each of its pixels lies between the darkest
   // and lightest of the four it stands for.
   it.each([
+    ["contour", {}, 8],
+    ["contour", { colour: "image" }, 8],
     ["crosshatch", {}, 8],
     ["crosshatch", { pen: "hand" }, 4],
     ["lines", {}, 2],

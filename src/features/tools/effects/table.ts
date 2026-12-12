@@ -808,7 +808,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "contour",
     name: "Contour",
     category: "drawn",
-    unbuilt: true,
     description: "The tones traced as topographic lines.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 60, max: 400, step: 1, value: 140 },

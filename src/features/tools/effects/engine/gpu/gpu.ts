@@ -627,6 +627,9 @@ export class Gpu {
       gl.bindVertexArray(this.vao);
       const out = this.target(width, height, "r8");
       this.bind(out);
+      // Cleared first: on SwiftShader (ANGLE on Vulkan) a resolve into a target taken back from the spare ones, once
+      // read by a pass, came out empty or stale when another fill followed before it was used.
+      gl.clear(gl.COLOR_BUFFER_BIT);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fill.fb);
       gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);

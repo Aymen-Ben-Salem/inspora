@@ -43,6 +43,10 @@ async function gpuWithCard() {
 }
 
 /** A small picture of one grey, for drawings whose ink can be worked out: mipmapped like the card. */
+/** A pass that reads a surface (coverageRounds' stand-in for an effect using its coverage). */
+const COPY = `
+uniform sampler2D u_from;
+void main() { o_col = texelFetch(u_from, ivec2(gl_FragCoord.xy), 0); }`;
 const flats = new Map<number, Surface>();
 function flat(gpu: Gpu, grey: number): Surface {
   let surface = flats.get(grey);
@@ -156,6 +160,29 @@ const H = {
     const bytes = gpu.read(s) as Uint8Array;
     gpu.release(s);
     return toBase64(bytes);
+  },
+
+  /**
+   * gpu.coverage for each shape (a polygon in pixels, y down) in turn, twice: the pixels each covers, first on new
+   * surfaces, then on the same surfaces again (read by a pass and given back between the rounds, as an effect does).
+   */
+  async coverageRounds(width: number, height: number, shapes: readonly (readonly number[])[]): Promise<number[][]> {
+    const { gpu } = await gpuWithCard();
+    const covered = (s: Surface) => {
+      const bytes = gpu.read(s) as Uint8Array, per = bytes.length / (width * height);
+      let n = 0;
+      for (let i = 0; i < bytes.length; i += per) if (bytes[i] > 127) n++;
+      return n;
+    };
+    const rounds: number[][] = [];
+    for (let round = 0; round < 2; round++) {
+      const covs = shapes.map((shape) => gpu.coverage(width, height, [shape], 1));
+      rounds.push(covs.map(covered));
+      const used = gpu.target(width, height);
+      for (const c of covs) gpu.draw(COPY, used, { u_from: c });
+      gpu.release(used, ...covs);
+    }
+    return rounds;
   },
 
   /**

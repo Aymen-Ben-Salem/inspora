@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { EFFECTS } from "../table";
 import { bytesOf, cardPng, type Harness, openHarness } from "./testing/browser";
 import { CARD, cardPixels } from "./testing/card";
 import { difference, type Rgba, stored } from "./testing/compare";
@@ -90,8 +91,9 @@ describe("the engine", () => {
 
   it("leaves out hidden layers, layers at no opacity and effects not built yet, and says which", async () => {
     const [plain] = await render([{ layers: [{ effect: "focus" }], pixels: true }]);
-    const [mixed] = await render([{ layers: [{ effect: "focus" }, { effect: "lines" }, { effect: "halftone", hidden: true }, { effect: "dither", opacity: 0 }], pixels: true }]);
-    expect(mixed).toMatchObject({ status: "done", skipped: ["lines"], effects: [] }); // focus came from the cache
+    const unbuilt = EFFECTS.find((e) => e.unbuilt)!.id; // whichever is still to come, as the tickets build them
+    const [mixed] = await render([{ layers: [{ effect: "focus" }, { effect: unbuilt }, { effect: "halftone", hidden: true }, { effect: "dither", opacity: 0 }], pixels: true }]);
+    expect(mixed).toMatchObject({ status: "done", skipped: [unbuilt], effects: [] }); // focus came from the cache
     expect(difference(pixelsOf(mixed), pixelsOf(plain)).mean).toBe(0);
   });
 

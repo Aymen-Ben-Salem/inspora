@@ -33,14 +33,14 @@ function dog(G1: Float32Array, G2: Float32Array, eps: number, phi: number, skip?
   return C;
 }
 
+/** The marks (C > t) as kept pieces: a mask (1 a kept mark's cell), each piece's cells in `members`, and its start, end, extent and centre in `pieces`. */
+type Pieces = { M: Float32Array; members: Int32Array; pieces: number[] };
+
 /**
- * Marks (C > t) as 8-connected pieces, cleaned in place. A piece shorter than `base` cells (its bounding box's longer
- * side) is a speck and goes; with `need`, so does a piece holding no cell where need > 0.5 (hysteresis). Where the
- * marks crowd (ink covering much of a wide window) the pieces under `long` are thinned, a fixed share by a hash of where
- * they sit, as a pen draws a field with a few strokes; long lines all stay. The soft fringe of a removed piece goes with
- * it. Returns the crowding, 0..1.
+ * Marks (C > t) as 8-connected pieces, cleaned in place: a piece shorter than `base` cells (its bounding box's longer
+ * side) is a speck and goes; with `need`, so does a piece holding no cell where need > 0.5 (hysteresis).
  */
-function clean(C: Float32Array, cols: number, rows: number, t: number, base: number, long: number, need?: Float32Array): Float32Array {
+function despeck(C: Float32Array, cols: number, rows: number, t: number, base: number, need?: Float32Array): Pieces {
   const n = cols * rows, seen = new Uint8Array(n), stack = new Int32Array(n), members = new Int32Array(n), pieces: number[] = []; // each: start, end, extent, x, y
   let m = 0;
   for (let i0 = 0; i0 < n; i0++) {
@@ -80,7 +80,15 @@ function clean(C: Float32Array, cols: number, rows: number, t: number, base: num
   }
   const M = new Float32Array(n);
   for (let k = 0; k < n; k++) M[k] = C[k] > t ? 1 : 0;
-  const r = Math.max(3, Math.round(rows * 0.025)), cov = blur(blur(M, cols, rows, r), cols, rows, r), crowd = new Float32Array(n);
+  return { M, members, pieces };
+}
+
+/**
+ * Where the marks crowd (ink covering much of a wide window) the pieces under `long` thin, a fixed share by a hash of
+ * where they sit, as a pen draws a field with a few strokes; long lines all stay. In place; returns the crowding, 0..1.
+ */
+function thinCrowded(C: Float32Array, { M, members, pieces }: Pieces, cols: number, rows: number, long: number): Float32Array {
+  const n = cols * rows, r = Math.max(3, Math.round(rows * 0.025)), cov = blur(blur(M, cols, rows, r), cols, rows, r), crowd = new Float32Array(n);
   for (let k = 0; k < n; k++) crowd[k] = smooth(0.1, 0.26, cov[k]);
   for (let p = 0; p < pieces.length; p += 5) {
     if (pieces[p + 2] >= long) continue;
@@ -90,8 +98,31 @@ function clean(C: Float32Array, cols: number, rows: number, t: number, base: num
         M[members[j]] = 0;
       }
   }
-  const near = blur(M, cols, rows, 2);
-  for (let k = 0; k < n; k++) if (!(near[k] > 0)) C[k] = 0; // the soft fringe only beside a kept mark
+  return crowd;
+}
+
+/** The soft fringe (C > 0 off the mask) kept only within two cells of a kept mark: a removed piece's goes with it. In place. */
+function trimFringe(C: Float32Array, { M }: Pieces, cols: number, rows: number) {
+  for (let y = 0, k = 0; y < rows; y++)
+    for (let x = 0; x < cols; x++, k++) {
+      if (!(C[k] > 0) || M[k]) continue;
+      let near = false;
+      for (let j = Math.max(0, y - 2), j1 = Math.min(rows - 1, y + 2); j <= j1 && !near; j++)
+        for (let i = Math.max(0, x - 2), i1 = Math.min(cols - 1, x + 2); i <= i1; i++)
+          if (M[j * cols + i]) {
+            near = true;
+            break;
+          }
+      if (!near) C[k] = 0;
+    }
+}
+
+/** despeck, then thinCrowded (when `long` is given), then trimFringe: returns the crowding, or null without `long`. */
+function clean(C: Float32Array, cols: number, rows: number, t: number, base: number, long: number, need?: Float32Array): Float32Array;
+function clean(C: Float32Array, cols: number, rows: number, t: number, base: number, long: null, need?: Float32Array): null;
+function clean(C: Float32Array, cols: number, rows: number, t: number, base: number, long: number | null, need?: Float32Array): Float32Array | null {
+  const kept = despeck(C, cols, rows, t, base, need), crowd = long === null ? null : thinCrowded(C, kept, cols, rows, long);
+  trimFringe(C, kept, cols, rows);
   return crowd;
 }
 
@@ -111,7 +142,7 @@ async function inkEdges(grid: Uint8Array, cols: number, rows: number, look: Edge
   await step(0.4);
   // hysteresis: a more sensitive pass on the same field, kept where it runs into a firm line (it fills and joins the outlines)
   const Ch = dog(G1, G2, eps * 0.45, phi * 1.6, busy);
-  clean(Ch, cols, rows, 0.3, Math.max(6, Math.round(rows * 0.035)), 0, C);
+  clean(Ch, cols, rows, 0.3, Math.max(6, Math.round(rows * 0.035)), null, C);
   for (let k = 0; k < n; k++) if (Ch[k] * 0.9 > C[k]) C[k] = Ch[k] * 0.9;
   await step(0.55);
   // a second, finer and more sensitive pass for the long quiet lines the smoothing loses (dark hair on a dark backdrop, a
@@ -120,7 +151,7 @@ async function inkEdges(grid: Uint8Array, cols: number, rows: number, look: Edge
   await step(0.75);
   const Cw = dog(blur3(L0, cols, rows, r1), blur3(L0, cols, rows, r2), eps * 0.45, phi * 1.6), Mw = new Float32Array(n);
   for (let k = 0; k < n; k++) Mw[k] = Cw[k] > 0.3 ? 1 : 0;
-  clean(Cw, cols, rows, 0.3, Math.max(8, Math.round(rows * 0.05)), 0);
+  clean(Cw, cols, rows, 0.3, Math.max(8, Math.round(rows * 0.05)), null);
   for (let k = 0; k < n; k++) if (Cw[k] > 0.3) Mw[k] = 0; // what crowds is the short marks it dropped, not the long lines it kept
   const rw = Math.max(3, Math.round(rows * 0.025)), cw = blur(blur(Mw, cols, rows, rw), cols, rows, rw);
   for (let k = 0; k < n; k++) {

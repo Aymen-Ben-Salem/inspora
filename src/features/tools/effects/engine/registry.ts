@@ -40,6 +40,7 @@ const MODULES: Readonly<Record<string, () => Promise<{ default: Effect }>>> = {
   rain: () => import("../effects/rain"),
   ascii: () => import("../effects/ascii"),
   // Drawn (ticket 09)
+  crosshatch: () => import("../effects/crosshatch"),
   lines: () => import("../effects/lines"),
   paint: () => import("../effects/paint"),
   // Glass and lens (ticket 10)

@@ -12,6 +12,9 @@ const W = 160, H = 100;
 // scale: the card drawn this many times larger, for marks too fine to read on the card itself
 type Case = { name: string; id: string; values?: Record<string, number | string>; tone?: Record<string, number | boolean>; palette?: string; scale?: number };
 const CASES: Case[] = [
+  { name: "crosshatch", id: "crosshatch", scale: 2 },
+  { name: "crosshatch-hand-two-layers", id: "crosshatch", values: { pen: "hand", levels: 2, angle: 30, size: 1.2 }, scale: 2 },
+  { name: "crosshatch-coarse-inverted", id: "crosshatch", values: { detail: 40, levels: 3 }, tone: { invert: true }, scale: 2 },
   { name: "lines", id: "lines", scale: 2 },
   { name: "lines-wave-tilted", id: "lines", values: { style: "wave", angle: 30, detail: 60 }, scale: 2 },
   { name: "lines-hatch", id: "lines", values: { style: "hatch", detail: 80 }, scale: 2 },
@@ -66,6 +69,8 @@ describe("the Drawn effects", () => {
   // A draft is the full render made smaller (effects.test.ts says why): each of its pixels lies between the darkest
   // and lightest of the four it stands for.
   it.each([
+    ["crosshatch", {}, 8],
+    ["crosshatch", { pen: "hand" }, 4],
     ["lines", {}, 2],
     ["lines", { style: "wave", angle: 30 }, 4], // on the card times 2 its slanted lines are under two draft pixels apart, too fine to stay between their four
     ["lines", { style: "angles", detail: 90 }, 4],

@@ -735,7 +735,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "crosshatch",
     name: "Crosshatch",
     category: "drawn",
-    unbuilt: true,
     description: "Pen hatching that adds a direction as the tone darkens.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 24, max: 200, step: 1, value: 72 },

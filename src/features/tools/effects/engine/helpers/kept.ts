@@ -16,3 +16,12 @@ export function keptFor<T>(store: Kept<T>, grid: Uint8Array, key: string, make: 
   if (byKey.size > most) byKey.delete(byKey.keys().next().value!);
   return value;
 }
+
+/**
+ * keptFor for work made between checkpoints: the kept value at once, else `make`'s, kept once it is done. A layout
+ * stopped at a checkpoint (a newer request, or Cancel) rejects and keeps nothing.
+ */
+export async function keptLaidOut<T>(store: Kept<T>, grid: Uint8Array, key: string, make: () => Promise<T>, most = 4): Promise<T> {
+  const value = store.get(grid)?.get(key) ?? (await make());
+  return keptFor(store, grid, key, () => value, most);
+}

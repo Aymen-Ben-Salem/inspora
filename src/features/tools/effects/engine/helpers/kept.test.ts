@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Kept, keptFor } from "./kept";
+import { type Kept, keptFor, keptLaidOut } from "./kept";
 
 describe("keptFor", () => {
   it("makes a value once a grid and key, and keeps the last used", () => {
@@ -19,5 +19,19 @@ describe("keptFor", () => {
     keptFor(store, one, "k", () => 1);
     expect(keptFor(store, two, "k", () => 2)).toBe(2);
     expect(keptFor(store, one, "k", () => 3)).toBe(1);
+  });
+});
+
+describe("keptLaidOut", () => {
+  it("lays out once a grid and key, and keeps nothing from a layout that stopped", async () => {
+    const store: Kept<string> = new WeakMap(), grid = new Uint8Array(4);
+    let made = 0;
+    const stopped = keptLaidOut(store, grid, "a", async () => {
+      throw new Error("stopped at a checkpoint");
+    });
+    await expect(stopped).rejects.toThrow("stopped");
+    expect(await keptLaidOut(store, grid, "a", async () => `laid ${++made}`)).toBe("laid 1");
+    expect(await keptLaidOut(store, grid, "a", async () => `laid ${++made}`)).toBe("laid 1");
+    expect(made).toBe(1);
   });
 });

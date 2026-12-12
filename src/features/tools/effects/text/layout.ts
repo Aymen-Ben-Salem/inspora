@@ -67,7 +67,8 @@ export function layoutText(block: TextBlock, frame: FrameSize, measure: Measure)
   const fontPx = block.size * frame.height;
   const linePx = fontPx * block.line;
   const width = block.width * frame.width;
-  const texts = block.text.split("\n").flatMap((paragraph) => wrap(paragraph, width, measure));
+  const words = block.upper ? block.text.toUpperCase() : block.text;
+  const texts = words.split("\n").flatMap((paragraph) => wrap(paragraph, width, measure));
   const lines = texts.map((text, i): TextLine => {
     const w = text ? measure(text) : 0;
     const x = block.align === "left" ? -width / 2 : block.align === "right" ? width / 2 - w : -w / 2;

@@ -6,6 +6,7 @@ import { fitFraming, panFraming, splitSeams, spotRadius, stillTransform, zoomFra
 import type { TextBox } from "@/features/tools/effects/engine";
 import { fontById } from "@/features/tools/effects/text/fonts";
 import { estimateBox, snapText, turnedShare } from "@/features/tools/effects/text/layout";
+import { lookCss } from "@/features/tools/effects/text/look";
 import styles from "../tools.module.css";
 import { fontStack } from "./fonts";
 import { useStageFrames } from "./stage-engine";
@@ -325,6 +326,7 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
               // the engine sets the letters; the box is laid out as it laid them out. Where the engine can't run,
               // the page sets them itself, over the picture as it is
               const box = boxOf(text);
+              const look = unsupported ? lookCss(text, text.size * size.h) : null;
               return (
                 <div
                   key={text.id}
@@ -352,6 +354,7 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
                           textAlign: text.align,
                           color: text.colour,
                           opacity: text.opacity,
+                          ...look?.box,
                         }
                       : {}),
                   }}
@@ -363,7 +366,7 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
                   onFocus={() => onSelectText(text.id)}
                   onKeyDown={(e) => nudgeText(e, text)}
                 >
-                  {unsupported ? <span className={fx.textWords}>{text.text || " "}</span> : null}
+                  {look ? <span className={fx.textWords} style={look.words}>{text.text || " "}</span> : null}
                   {selected ? (
                     <>
                       <span className={fx.handle} data-at="w" onPointerDown={(e) => startText(e, text, "width")} onPointerMove={moveText} onPointerUp={endText} aria-hidden="true" />

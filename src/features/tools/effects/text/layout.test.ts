@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { TextBlock } from "../design";
 import { estimateBox, layoutText, type Measure, placeAt, POSITIONS, snapText, turnedHalf, turnedShare } from "./layout";
+import { LOOK_DEFAULTS } from "./look";
 
 // Text layout, measured with a stand-in for the canvas: every character is half the type's size wide, a space too,
 // so widths can be worked out by hand.
 
 const block = (patch: Partial<TextBlock> = {}): TextBlock => ({
   id: "t1",
+  ...LOOK_DEFAULTS,
   text: "Hello",
   font: "inter",
   weight: 400,
@@ -28,6 +30,12 @@ const FRAME = { width: 1000, height: 500 };
 const half: (px: number) => Measure = (px) => (text) => [...text].length * px * 0.5;
 
 describe("layoutText", () => {
+  it("lays a block set in capitals out in capitals, so its box fits what is drawn", () => {
+    const measure: Measure = (text) => [...text].reduce((w, c) => w + (c === c.toUpperCase() ? 10 : 5), 0);
+    const layout = layoutText(block({ text: "abc\nde", upper: true }), FRAME, measure);
+    expect(layout.lines.map((l) => [l.text, l.width])).toEqual([["ABC", 30], ["DE", 20]]);
+  });
+
   it("sets the type at its share of the frame's height and lays its lines out at the line height", () => {
     const layout = layoutText(block(), FRAME, half(50));
     expect(layout.fontPx).toBe(50);

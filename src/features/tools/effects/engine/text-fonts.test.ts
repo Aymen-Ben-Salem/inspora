@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TextBlock } from "../design";
 import { createTextFonts, familyOf } from "./text-fonts";
 import { fontById } from "../text/fonts";
+import { LOOK_DEFAULTS } from "../text/look";
 
 // The worker's text fonts, against stand-ins for the browser's FontFace and the worker's font set.
 
@@ -31,6 +32,7 @@ function stubFonts(settle: Settle) {
 
 const block = (font: string, weight = 400, text = "Hi"): TextBlock => ({
   id: "t",
+  ...LOOK_DEFAULTS,
   text,
   font,
   weight,

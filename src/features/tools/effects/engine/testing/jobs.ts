@@ -2,6 +2,7 @@ import { type Blend, CENTRED, DEFAULT_MASK, type Mask, newLayer, type TextBlock 
 import type { RenderJob } from "../protocol";
 import type { Quality } from "../schedule";
 import { CARD } from "./card";
+import { LOOK_DEFAULTS } from "../../text/look";
 
 // Designs for the engine's tests, written short: a layer is its effect and what differs from its defaults. Shared by
 // the GPU tests' page and the Safari check's page, so both draw exactly the same jobs.
@@ -12,6 +13,7 @@ export type JobSpec = { layers: LayerSpec[]; width: number; height: number; qual
 /** A text block for a test: centred, in the text fonts' DM Mono, and what differs. */
 export const textOf = (text: Partial<TextBlock>, i: number): TextBlock => ({
   id: `t${i}`,
+  ...LOOK_DEFAULTS,
   text: "HH",
   font: "dmmono",
   weight: 400,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanWords, MAX_TEXT_LENGTH, MAX_TEXTS } from "../design";
+import { LOOK_DEFAULTS } from "./look";
 import { escapeMarkup, readTexts } from "./words";
 
 // Text blocks are user content: what a person types, and what a link, a saved design or this browser's storage
@@ -40,7 +41,7 @@ describe("readTexts", () => {
   const valid = { id: "t1", text: "Hi", font: "anton", weight: 400, size: 0.1, spacing: 0, line: 1.1, align: "left", rotate: 10, opacity: 0.5, colour: "#FF0000", x: 0.2, y: 0.3, width: 0.5, placement: "inside" };
 
   it("reads back a block as it was saved", () => {
-    expect(readTexts([valid])).toEqual([{ ...valid, colour: "#ff0000" }]);
+    expect(readTexts([valid])).toEqual([{ ...valid, colour: "#ff0000", ...LOOK_DEFAULTS }]);
   });
 
   it("reads at most four blocks, and nothing from what isn't a list of them", () => {
@@ -70,6 +71,7 @@ describe("readTexts", () => {
       y: 0.5,
       width: 0.08,
       placement: "over",
+      ...LOOK_DEFAULTS,
     });
   });
 

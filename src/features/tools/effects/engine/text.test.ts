@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { TextBlock } from "../design";
+import { LOOK_DEFAULTS } from "../text/look";
 import { bytesOf, type Harness, openHarness } from "./testing/browser";
 import type { Rgba } from "./testing/compare";
 
@@ -104,6 +105,50 @@ describe("text blocks in the engine", () => {
     const missing = await render([], [{ font: "anton" }]);
     expect(missing.missingFonts).toEqual(["anton"]);
     expect(split(missing.texts[0]).inside.some(([x, y]) => same(at(missing.rgba, x, y), [255, 0, 0], 2))).toBe(true);
+  });
+
+  it("draws a block's shadow, glow, outline and background round its letters", async () => {
+    const plain = await render([], [{ size: 0.2 }]);
+    const box = plain.texts[0];
+    const { outside, inside } = split(box);
+    const top = H / 2 - (box.height * H) / 2 - 2, bottom = H / 2 + (box.height * H) / 2 + 2;
+    const count = (image: Rgba, pixels: [number, number][], colour: number[], tolerance = 40) => pixels.filter(([x, y]) => same(at(image, x, y), colour, tolerance)).length;
+    const below = outside.filter(([, y]) => y > bottom), above = outside.filter(([, y]) => y < top);
+    // a hard blue shadow, half the type's size down
+    const shadow = await render([], [{ size: 0.2, shadow: { ...LOOK_DEFAULTS.shadow, on: true, x: 0, y: 0.5, blur: 0, colour: "#0000ff", opacity: 1 } }]);
+    expect(count(plain.rgba, below, [0, 0, 255])).toBe(0);
+    expect(count(shadow.rgba, below, [0, 0, 255])).toBeGreaterThan(20);
+    expect(count(shadow.rgba, above, [0, 0, 255])).toBe(0);
+    // a green glow round the letters, where the plain block has only grey
+    const glow = await render([], [{ size: 0.2, glow: { ...LOOK_DEFAULTS.glow, on: true, size: 0.5, strength: 1, colour: "#00ff00" } }]);
+    const green = (image: Rgba, pixels: [number, number][]) => pixels.filter(([x, y]) => { const [r, g, b] = at(image, x, y); return g > GREY + 12 && r < g && b < g; }).length;
+    expect(green(plain.rgba, inside)).toBe(0);
+    expect(green(glow.rgba, inside)).toBeGreaterThan(100);
+    // a blue outline round red letters
+    const outline = await render([], [{ size: 0.2, outline: { ...LOOK_DEFAULTS.outline, on: true, width: 0.1, colour: "#0000ff" } }]);
+    expect(count(outline.rgba, inside, [0, 0, 255])).toBeGreaterThan(50);
+    expect(count(outline.rgba, inside, [255, 0, 0], 2)).toBeGreaterThan(30);
+    // a green background round the line, wider and taller than its letters
+    const backed = await render([], [{ size: 0.2, background: { ...LOOK_DEFAULTS.background, on: true, padding: 0.3, colour: "#00ff00" } }]);
+    expect(count(backed.rgba, [...inside, ...outside], [0, 255, 0], 2)).toBeGreaterThan(600);
+    expect(count(backed.rgba, above.filter(([, y]) => y > top - 4), [0, 255, 0], 2)).toBeGreaterThan(20);
+  });
+
+  it("sets a block with effects at its opacity as one, its lines' backgrounds never darker where they meet", async () => {
+    // two lines whose backgrounds overlap round the middle row; left of the letters, only background
+    const faded = await render([], [{ size: 0.2, text: "HH\nHH", opacity: 0.5, background: { ...LOOK_DEFAULTS.background, on: true, padding: 0.3, colour: "#00ff00" } }]);
+    const x = Math.round(W / 2 - 0.6 * 0.2 * H - 2.5);
+    for (const y of [H / 2 - 16, H / 2, H / 2 + 16]) expect(same(at(faded.rgba, x, y), [64, 192, 64], 3)).toBe(true);
+  });
+
+  it("gives an Inside block's letters no effects, and sets a block in capitals when asked", async () => {
+    const effects = { shadow: { ...LOOK_DEFAULTS.shadow, on: true }, glow: { ...LOOK_DEFAULTS.glow, on: true }, outline: { ...LOOK_DEFAULTS.outline, on: true }, background: { ...LOOK_DEFAULTS.background, on: true } };
+    const bare = await render(DUOTONE, [{ placement: "inside" }]);
+    const styled = await render(DUOTONE, [{ placement: "inside", ...effects }]);
+    expect(Buffer.compare(Buffer.from(styled.rgba.data), Buffer.from(bare.rgba.data))).toBe(0);
+    const capitals = await render([], [{ text: "hh", upper: true }]);
+    const typed = await render([], [{ text: "HH" }]);
+    expect(Buffer.compare(Buffer.from(capitals.rgba.data), Buffer.from(typed.rgba.data))).toBe(0);
   });
 
   it("sets Arabic, Cyrillic and Chinese in the device's fonts on one line where they fit", async () => {

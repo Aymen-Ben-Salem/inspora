@@ -1086,6 +1086,55 @@
 /* The shape menu drops over the panel (never the stage) and scrolls inside itself. */
 .popShapes { top: calc(100% - 2px); left: 12px; right: 12px; max-height: min(640px, calc(100dvh - 236px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .popShapes .optionGroup h3 { margin: 0; padding: 6px 8px 8px; font-weight: 400; }
+/* Inspora's dropdown look, as the site navbar's "…" menu has it: a flat light panel with small corners, plain rows,
+   and a grey row that slides to the one pointed at (menu-highlight.tsx). Over the tools' cards it takes a hairline
+   and a soft shadow, as the admin's filter menus do. */
+.popMenu {
+  padding: var(--archive-menu-padding, 4px);
+  font-size: var(--archive-menu-size, 14px);
+  letter-spacing: 0.2px;
+  background: #fafafa;
+  border: 1px solid var(--hairline);
+  border-radius: var(--archive-menu-radius, 3px);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.05);
+  animation-duration: 150ms;
+}
+.menuHighlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  background: #f0f0f0;
+  border-radius: var(--archive-menu-radius, 3px);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1), height 150ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 150ms ease;
+}
+@media (prefers-reduced-motion: reduce) { .menuHighlight { transition: none; } }
+/* The rows, in the menu on a computer and in its sheet on a phone. */
+.menuList { position: relative; }
+.menuList .optionGroup { position: relative; z-index: 1; }
+.menuList .optionGroup + .optionGroup { margin-top: 2px; }
+.menuList .optionGroup h3 { margin: 0; }
+.menuList .optionGroup h3 button { width: 100%; height: 34px; padding: 0 var(--archive-menu-item-x, 16px) 0 10px; font-size: 12px; border-radius: var(--archive-menu-radius, 3px); }
+.menuList .optionGroup h3 button:hover:not(:disabled) { background: transparent; color: var(--ink); }
+.menuList .optionGrid[data-columns="list"] .option {
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--archive-menu-item-height, 41px);
+  padding: 0 var(--archive-menu-item-x, 16px);
+  color: rgb(38 38 38 / 0.8);
+  background: transparent;
+  border-radius: var(--archive-menu-radius, 3px);
+  transition: color 150ms ease;
+}
+.menuList .optionGrid[data-columns="list"] .option:hover, .menuList .optionGrid[data-columns="list"] .option:focus-visible { color: #262626; background: transparent; }
+.menuList .optionGrid[data-columns="list"] .option[aria-selected="true"] { color: #262626; background: transparent; }
+.menuList .optionGrid[data-columns="list"] .option[aria-selected="true"] .listName::before { content: none; }
+.menuList .optionGrid[data-columns="list"] .option .listName { flex: 1 1 auto; min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.menuList .optionGrid[data-columns="list"] .option::after { content: "✓"; flex: none; width: 10px; visibility: hidden; }
+.menuList .optionGrid[data-columns="list"] .option[aria-selected="true"]::after { visibility: visible; }
+
 .optionGrid[data-columns="menu"] { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .optionGrid[data-columns="menu"] .option {
   display: grid;
@@ -1417,6 +1466,7 @@
   .optionGrid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
   .optionGrid[data-columns="names"] { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
   .optionGrid[data-columns="names"] .option, .optionGrid[data-columns="list"] .option { min-height: 44px; justify-content: center; }
+  .menuList .optionGrid[data-columns="list"] .option { min-height: 48px; padding: 0 12px; justify-content: space-between; }
   .tileName { font-size: 13px; }
   .tileMeta { font-size: 12px; }
   .optionGrid[data-columns="small"] .tileName { font-size: 12px; }

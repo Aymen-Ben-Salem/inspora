@@ -1,6 +1,7 @@
 import { clampText, MAX_TEXTS, type TextBlock } from "../design";
 import { ID, isObject, num, type Unknown } from "../read";
 import { fontById } from "./fonts";
+import { readLook } from "./look";
 
 // Text blocks are user content. Their words are cleaned and bounded wherever a design is read (this browser's
 // storage, saved designs, links, the engine's worker), not only where they are typed; they are drawn as text only;
@@ -28,6 +29,7 @@ function readText(value: Unknown, id: string): TextBlock | null {
     y: num(value.y, 0, 1, 0.5),
     width: num(value.width, 0.08, 1, 0.8),
     placement: value.placement === "in" || value.placement === "inside" ? value.placement : "over",
+    ...readLook(value),
   });
 }
 

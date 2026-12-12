@@ -3,6 +3,7 @@ import { paletteValue } from "./engine/colour";
 import { OPENING_IMAGE, libraryImage } from "./library";
 import { type EffectPreset, type LayerValues, type PresetId, presetById } from "./presets";
 import { FONTS, fontById, snapWeight } from "./text/fonts";
+import { LOOK_DEFAULTS, readLook, type TextLook } from "./text/look";
 
 // The Image Effects tool design: the picture, how it is framed, up to four effect layers and up to four text blocks.
 // Everything here is plain data and pure functions; the editor keeps the design in its undo history.
@@ -130,8 +131,11 @@ export const TEXT_PLACEMENTS: { id: TextPlacement; label: string; about: string 
 ];
 export type TextAlign = "left" | "center" | "right";
 
-/** A text block: sizes and places are fractions of the frame, so a preview, a 4K export and a split all match. */
-export type TextBlock = {
+/**
+ * A text block: sizes and places are fractions of the frame, so a preview, a 4K export and a split all match. Its
+ * look (capitals, and the effects round its letters) is in text/look.ts.
+ */
+export type TextBlock = TextLook & {
   id: string;
   text: string;
   font: string;
@@ -399,6 +403,7 @@ const TEXT_DEFAULTS: Omit<TextBlock, "id" | "y"> = {
   x: 0.5,
   width: 0.8,
   placement: "over",
+  ...LOOK_DEFAULTS,
 };
 
 /** A new text block, placed under the ones already there. */
@@ -444,6 +449,7 @@ export function clampText(text: TextBlock): TextBlock {
   const font = fontById(text.font) ?? FONTS[0];
   return {
     ...text,
+    ...readLook(text),
     text: cleanWords(text.text),
     font: font.id,
     weight: snapWeight(font, text.weight),

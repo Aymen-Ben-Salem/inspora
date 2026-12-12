@@ -455,6 +455,20 @@ export class Gpu {
     return s;
   }
 
+  /**
+   * A surface from a 2D canvas, its alpha not premultiplied. Uploading the canvas itself matters: the unpack settings
+   * apply to a canvas, while an ImageBitmap keeps its own, and a canvas's bitmap comes premultiplied, which made
+   * anything partly see-through (soft edges, a faded block, a shadow) come out too dark.
+   */
+  uploadCanvas(canvas: OffscreenCanvas): Surface {
+    const s = this.target(canvas.width, canvas.height, "rgba8"), gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, s.tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    return s;
+  }
+
   /** Builds a surface's mip levels, so a much smaller grid can be sampled from it (gpu/passes.ts sample). */
   mipmaps(s: Surface) {
     if (s.mipped) return;

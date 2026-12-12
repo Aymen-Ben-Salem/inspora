@@ -4,7 +4,7 @@ import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { bilinear, blur, clamp01, smooth, steadyTone, toned } from "../engine/grid";
 import { bluePoints, TILE } from "../engine/helpers/blue-points";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
-import { type Kept, keptLaidOut } from "../engine/helpers/kept";
+import { type Kept, keptFor, keptLaidOut } from "../engine/helpers/kept";
 import { PAPER } from "../engine/helpers/paper";
 import { fieldOf, readGrid } from "../engine/helpers/read";
 import { Strokes } from "../engine/helpers/strokes";
@@ -136,7 +136,10 @@ function quad(out: number[], x0: number, y0: number, cx: number, cy: number, x1:
 
 const mixRgb = (a: Rgb, b: Rgb, t: number): Rgb => [0, 1, 2].map((c) => Math.round(a[c] + (b[c] - a[c]) * t)) as unknown as Rgb;
 
-/** A haze pass: slivers on a canvas q times smaller than the frame (in its pixels), in six buckets of opacity, laid over the picture enlarged soft at `alpha`. */
+/**
+ * A haze pass: slivers on a canvas q times smaller than the frame (in its pixels), in six buckets of opacity, laid over
+ * the picture enlarged soft at `alpha` at Depth ½, scaled with Depth up to 1 (drawn, so a drag of Depth only redraws).
+ */
 type Haze = { q: number; alpha: number; buckets: Float32Array[][] };
 /** Iron filings' layout over the full render: the haze passes, the field's eight buckets, the pole field, the pile's sheen and the bristles, in the full render's pixels. */
 type Layout = {
@@ -149,12 +152,18 @@ type Layout = {
   glintWidth: number;
 };
 
-type Look = { amount: number; length: number; bristles: number; haze: number; contrast: number; light: number; invert: boolean; seed: number; W: number; H: number };
+/** What the fields hang on: the tone, and the seed for the slow sweep where the picture is calm. */
+type FieldLook = { contrast: number; light: number; invert: boolean; seed: number };
+/** What the slivers hang on besides the fields. Not Depth, which only sets the haze's opacity. */
+type Look = FieldLook & { amount: number; length: number; bristles: number; W: number; H: number };
+/** The fields on the grid the slivers are laid out by: the darkness, blurred a little (Db) and wide (Fw), and the slivers' direction (UX, UY) and how sure it is (CO). */
+type Fields = { D: Float32Array; Db: Float32Array; Fw: Float32Array; UX: Float32Array; UY: Float32Array; CO: Float32Array };
 
 const ROWS = 360;
 
-async function layOut(raw: Uint8Array, cols: number, look: Look, step: (progress: number) => Promise<void>): Promise<Layout> {
-  const { W, H } = look, rows = ROWS, n = cols * rows, gs = H / rows, T = toned(fieldOf(raw, cols, rows), look.contrast, look.light), D = darkness(raw, T, cols, rows, look);
+/** The fields for a grid cols × ROWS of the picture: kept apart from the slivers, so a drag of Amount, Length or Bristles lays out the slivers alone. */
+function fieldsOf(raw: Uint8Array, cols: number, look: FieldLook): Fields {
+  const rows = ROWS, n = cols * rows, T = toned(fieldOf(raw, cols, rows), look.contrast, look.light), D = darkness(raw, T, cols, rows, look);
   const Ds = blur(D, cols, rows, 1), Db = blur(blur(D, cols, rows, 2), cols, rows, 2), Fw = blur(blur(blur(D, cols, rows, 18), cols, rows, 18), cols, rows, 18);
   // the structure tensor at two scales: the near one follows the forms, the wide one gives the open field a gentle sweep
   const A = new Float32Array(n), B = new Float32Array(n), C = new Float32Array(n);
@@ -179,6 +188,11 @@ async function layOut(raw: Uint8Array, cols: number, look: Look, step: (progress
     UY[k] = Math.cos(th);
     CO[k] = Math.sqrt((a - c) ** 2 + 4 * b * b) / (a + c + 1e-9);
   }
+  return { D, Db, Fw, UX, UY, CO };
+}
+
+async function layOut({ D, Db, Fw, UX, UY, CO }: Fields, cols: number, look: Look, step: (progress: number) => Promise<void>): Promise<Layout> {
+  const { W, H } = look, rows = ROWS, n = cols * rows, gs = H / rows;
   await step(0.25);
   const at = (G: Float32Array, px: number, py: number) => bilinear(G, cols, rows, px / gs, py / gs);
   const dirAt = (px: number, py: number, ox: number, oy: number): [number, number] => { // the field there, turned to agree with the way the chain came
@@ -266,10 +280,9 @@ async function layOut(raw: Uint8Array, cols: number, look: Look, step: (progress
   };
   const buckets = (count: number) => Array.from({ length: count }, () => [] as Float32Array[]);
   await step(0.4);
-  // 1. the haze: filings deeper in the oil, out of focus, drawn small and enlarged soft
+  // 1. the haze: filings deeper in the oil, out of focus, drawn small and enlarged soft; laid out at any Depth
   const haze: Haze[] = [];
-  if (look.haze > 0)
-    for (const [q, hsp, hl, ha, oo] of [[6, 0.028, 0.032, 0.34, 37], [2.5, 0.024, 0.017, 0.16, 91]]) {
+  for (const [q, hsp, hl, ha, oo] of [[6, 0.028, 0.032, 0.34, 37], [2.5, 0.024, 0.017, 0.16, 91]]) {
       const hb = buckets(6);
       scatter(H * hsp, oo, oo * 1.7, (px, py, rank) => {
         const f = at(Fw, px, py), d = at(D, px, py);
@@ -277,8 +290,8 @@ async function layOut(raw: Uint8Array, cols: number, look: Look, step: (progress
         const ang = Math.atan2(at(UY, px, py), at(UX, px, py)) + (r() - 0.5) * 1.1, l = H * hl * Lm * (0.5 + 0.9 * r());
         hb[Math.min(5, (r() * 6) | 0)].push(spindle(px, py, Math.cos(ang), Math.sin(ang), l, H * 0.0045, 1 / q));
       });
-      haze.push({ q, alpha: Math.min(1, ha * look.haze * 2), buckets: hb });
-    }
+      haze.push({ q, alpha: ha, buckets: hb });
+  }
   await step(0.55);
   // 2. the field: chains of slivers along the contours, crowding with the dark and round the dark masses
   const NB = 8, field = buckets(NB), sp = H * (0.027 - 0.015 * look.amount);
@@ -334,13 +347,18 @@ async function layOut(raw: Uint8Array, cols: number, look: Look, step: (progress
   return { haze, field, poles: anyPole ? { cols, rows, field: Pm } : null, sheen, bristles, glints, glintWidth: Math.max(0.5, H * 0.0011) };
 }
 
+const fieldsKept: Kept<Fields> = new WeakMap();
 const kept: Kept<Layout> = new WeakMap();
 
-/** Iron filings' layout for a layer, over the full render's frame, kept while the picture and settings stay; worked out between checkpoints. */
+/**
+ * Iron filings' layout for a layer, over the full render's frame, kept while the picture and settings stay; worked out
+ * between checkpoints. Its fields are kept apart, by the tone and the seed.
+ */
 export async function filingsLayout(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | "tone" | "values" | "seed" | "checkpoint">): Promise<Layout> {
   const { width: W, height: H } = input.full, { values } = input, tone = steadyTone(input.tone), cols = Math.max(8, Math.round((ROWS * W) / H)), raw = readGrid(gpu, input.source, cols, ROWS);
-  const look: Look = { amount: num(values, "amount"), length: num(values, "length"), bristles: num(values, "bristles"), haze: num(values, "haze"), contrast: tone.contrast, light: tone.light, invert: tone.invert, seed: input.seed, W, H };
-  return keptLaidOut(kept, raw, JSON.stringify(look), () => layOut(raw, cols, look, input.checkpoint ?? (async () => {})));
+  const fieldLook: FieldLook = { contrast: tone.contrast, light: tone.light, invert: tone.invert, seed: input.seed };
+  const look: Look = { ...fieldLook, amount: num(values, "amount"), length: num(values, "length"), bristles: num(values, "bristles"), W, H };
+  return keptLaidOut(kept, raw, JSON.stringify(look), () => layOut(keptFor(fieldsKept, raw, JSON.stringify(fieldLook), () => fieldsOf(raw, cols, fieldLook)), cols, look, input.checkpoint ?? (async () => {})));
 }
 
 // Up to four buckets laid over in turn, each its coverage in one colour at its opacity, as his canvas filled them.
@@ -419,10 +437,10 @@ function layBuckets(gpu: Gpu, under: Surface, buckets: readonly Float32Array[][]
 const filings: Effect = {
   shaders: [PAPER, BUCKETS, HAZE_ADD, OVER],
   async render(gpu, input) {
-    const { size, full, colours } = input, plan = await filingsLayout(gpu, input), kx = size.width / full.width, ky = size.height / full.height, ink = colours.ink;
+    const { size, full, colours } = input, plan = await filingsLayout(gpu, input), kx = size.width / full.width, ky = size.height / full.height, ink = colours.ink, depth = num(input.values, "haze");
     let out = gpu.target(size.width, size.height);
     gpu.draw(PAPER, out, { u_paper: colours.paper.map((v) => v / 255) });
-    for (const pass of plan.haze) { // the haze canvas at its own size, the same for a draft and the full render
+    for (const pass of depth > 0 ? plan.haze : []) { // the haze canvas at its own size, the same for a draft and the full render
       const hw = Math.ceil(full.width / pass.q), hh = Math.ceil(full.height / pass.q);
       let opacity = gpu.target(hw, hh);
       gpu.draw(PAPER, opacity, { u_paper: [0, 0, 0] });
@@ -434,7 +452,7 @@ const filings: Effect = {
         opacity = next;
       });
       const next = gpu.target(size.width, size.height);
-      gpu.draw(OVER, next, { u_under: out, u_field: opacity, u_full: [full.width, full.height], u_span: [hw * pass.q, hh * pass.q], u_cut: false, u_alpha: pass.alpha, u_colour: ink.map((v) => v / 255) });
+      gpu.draw(OVER, next, { u_under: out, u_field: opacity, u_full: [full.width, full.height], u_span: [hw * pass.q, hh * pass.q], u_cut: false, u_alpha: Math.min(1, pass.alpha * depth * 2), u_colour: ink.map((v) => v / 255) });
       gpu.release(out, opacity);
       out = next;
     }

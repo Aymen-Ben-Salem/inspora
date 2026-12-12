@@ -142,6 +142,8 @@ describe("the Drawn effects", () => {
   it.each([
     ["crosshatch", { size: 1.4 }],
     ["crosshatch", { size: 0.3 }],
+    ["filings", { haze: 0.9 }],
+    ["filings", { haze: 0 }],
     ["lineart", { weight: 0.9, wash: 0.8 }],
     ["stringart", { weight: 2, crisp: 0.2 }],
   ] as const)("%s keeps its layout when %j changes", async (id, then) => {

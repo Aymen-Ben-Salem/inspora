@@ -85,9 +85,17 @@ void main() {
   int kind = int(a_kind + 0.5);
   vec2 lo, hi;
   if (kind == 2) {
-    float r = a_line.x * 0.5 + 1.0;
-    lo = floor(min(a_shape.xy, a_shape.zw) - r);
-    hi = ceil(max(a_shape.xy, a_shape.zw) + r);
+    // a quad along the stroke, r past its line and its ends: every pixel it can touch has its centre inside (a box
+    // round a long diagonal stroke would run the fragment shader over the whole box)
+    float r = a_line.x * 0.5 + 1.0, l = length(a_shape.zw - a_shape.xy);
+    vec2 t = l > 1e-6 ? (a_shape.zw - a_shape.xy) / l : vec2(1.0, 0.0), n = vec2(-t.y, t.x);
+    vec2 p = mix(a_shape.xy - t * r, a_shape.zw + t * r, a_corner.x) + n * r * (a_corner.y * 2.0 - 1.0);
+    v_shape = a_shape;
+    v_line = a_line;
+    v_rgb = a_rgb;
+    v_kind = kind;
+    gl_Position = vec4(p / u_size * 2.0 - 1.0, 0.0, 1.0);
+    return;
   } else {
     lo = floor(a_shape.xy - a_shape.zw * 0.5);
     hi = ceil(a_shape.xy + a_shape.zw * 0.5);

@@ -772,7 +772,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "stipple",
     name: "Stipple",
     category: "drawn",
-    unbuilt: true,
     description: "Evenly spaced dots, denser in the shadows.",
     settings: [
       { type: "number", key: "detail", label: "Detail", min: 60, max: 520, step: 1, value: 170 },

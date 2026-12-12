@@ -52,15 +52,23 @@ export function guided(I: ArrayLike<number>, P: ArrayLike<number>, cols: number,
   return guidedEach(I, [P], cols, rows, r, eps)[0];
 }
 
-/** `guided` for several fields under one guide, its own means worked out once: the same results, two blurs fewer a field. */
+/**
+ * `guided` for several fields under one guide, its own means worked out once: the same results, two blurs fewer a
+ * field, and two more for a field that is the guide itself.
+ */
 export function guidedEach(I: ArrayLike<number>, Ps: readonly ArrayLike<number>[], cols: number, rows: number, r: number, eps: number): Float32Array[] {
   const n = cols * rows, II = new Float32Array(n);
   for (let i = 0; i < n; i++) II[i] = I[i] * I[i];
   const mI = blur(I, cols, rows, r), mII = blur(II, cols, rows, r);
   return Ps.map((P) => {
-    const IP = new Float32Array(n);
-    for (let i = 0; i < n; i++) IP[i] = I[i] * P[i];
-    const mP = blur(P, cols, rows, r), mIP = blur(IP, cols, rows, r), A = new Float32Array(n), B = new Float32Array(n);
+    let mP = mI, mIP = mII;
+    if (P !== I) {
+      const IP = new Float32Array(n);
+      for (let i = 0; i < n; i++) IP[i] = I[i] * P[i];
+      mP = blur(P, cols, rows, r);
+      mIP = blur(IP, cols, rows, r);
+    }
+    const A = new Float32Array(n), B = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const a = (mIP[i] - mI[i] * mP[i]) / (mII[i] - mI[i] * mI[i] + eps);
       A[i] = a;

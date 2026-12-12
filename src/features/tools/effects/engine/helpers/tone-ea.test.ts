@@ -108,4 +108,8 @@ describe("the guided filter", () => {
     expect(Math.abs(out[COLS * 20 + COLS / 2 - 1] - 0.2)).toBeLessThan(0.05);
     expect(Math.abs(out[COLS * 20 + COLS / 2] - 0.8)).toBeLessThan(0.05);
   });
+
+  it("gives a field guided by itself exactly what a copy of it gives", () => {
+    expect(guided(noisy, noisy, COLS, ROWS, 3, 0.01)).toEqual(guided(noisy, Float32Array.from(noisy), COLS, ROWS, 3, 0.01));
+  });
 });

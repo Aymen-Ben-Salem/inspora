@@ -7,9 +7,9 @@ import { blur, clamp01, smooth } from "../grid";
 // Linocut read it here (aloneOnGround); Gooey halftone reads the ring's ground on each colour (ringGround).
 
 /** The four sides of a field's edge ring, each averaged over the `ring` cells across it, and its corners. */
-type RingSides = { top: Float32Array; bot: Float32Array; lef: Float32Array; rig: Float32Array; c00: number; c10: number; c01: number; c11: number };
+export type RingSides = { top: Float32Array; bot: Float32Array; lef: Float32Array; rig: Float32Array; c00: number; c10: number; c01: number; c11: number };
 
-function ringSides(B: ArrayLike<number>, cols: number, rows: number, ring: number): RingSides {
+export function ringSides(B: ArrayLike<number>, cols: number, rows: number, ring: number): RingSides {
   const top = new Float32Array(cols), bot = new Float32Array(cols), lef = new Float32Array(rows), rig = new Float32Array(rows);
   for (let x = 0; x < cols; x++) {
     let a = 0, c = 0;
@@ -33,7 +33,7 @@ function ringSides(B: ArrayLike<number>, cols: number, rows: number, ring: numbe
 }
 
 /** The Coons patch of a ring's sides at cell (x, y), u and v its place across the frame, 0..1, in doubles. */
-const coons = (s: RingSides, x: number, y: number, u: number, v: number) =>
+export const coons = (s: RingSides, x: number, y: number, u: number, v: number) =>
   (1 - v) * s.top[x] + v * s.bot[x] + (1 - u) * s.lef[y] + u * s.rig[y] - ((1 - u) * (1 - v) * s.c00 + u * (1 - v) * s.c10 + (1 - u) * v * s.c01 + u * v * s.c11);
 
 /**

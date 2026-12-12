@@ -5,6 +5,7 @@ import { groundModel } from "../engine/helpers/ground";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { readGrid } from "../engine/helpers/read";
 import { bilinear, blur, clamp01, smooth, steadyTone, tunedColours } from "../engine/grid";
+import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { boxBlur, resize } from "../engine/gpu/passes";
 import { ghash, mulberry32 } from "../engine/random";
 
@@ -16,6 +17,11 @@ import { ghash, mulberry32 } from "../engine/random";
 // paper, tint, heads. Ported from his `drawRain` with its Nov 29 fix (effects.js at dd71277). The katakana are drawn
 // from his strokes, so no font on the device has to hold them; digits and letters are set in DM Mono. The CPU plays his
 // seeded sequences out into the glyphs, the specks and the sparkles; the GPU lays them on as sprites and grades.
+//
+// For speed, what a step of a drag does not change is kept: the glyph atlases and the round lights stay on the GPU,
+// the specks and sparkles (which hang on the light and the seed, not on the glyphs) stay on the CPU. A draft
+// reads its glyphs from an atlas of the next size up a ladder, so a drag of Glyph size draws an atlas a few times,
+// not three on every step.
 
 /** Katakana as strokes on a 10 × 10 box, y down: polylines of [x, y] points. */
 const KANA: readonly (readonly (readonly [number, number])[])[][] = [
@@ -100,7 +106,13 @@ type Settings = { size: number; density: number; tail: number; depth: number };
  * the light at a point (0..1). His sequences, played out in his order, so a seed gives his rain.
  */
 export function rainOf(seed: number, s: Settings, count: number, W: number, H: number, lightAt: (x: number, y: number) => number): Rain {
-  const dep = s.depth, dens = s.density, layers: RainLayer[] = [], dots: number[] = [], halos: number[] = [];
+  const glyphs = rainGlyphs(seed, s, count, W, H, lightAt), lights = lightsAt(allLights(seed, Math.max(1, s.density), W, H, lightAt), s.density, W, H);
+  return { layers: glyphs.layers, dots: lights.dots, halos: glyphs.halos.concat(lights.halos) };
+}
+
+/** The falling glyphs, layer by layer, and the halos of their heads. */
+function rainGlyphs(seed: number, s: Settings, count: number, W: number, H: number, lightAt: (x: number, y: number) => number): Pick<Rain, "layers" | "halos"> {
+  const dep = s.depth, dens = s.density, layers: RainLayer[] = [], halos: number[] = [];
   const LAYERS = [
     { k: 0.3, on: dep, a: 0.75, id: 1 }, // far dots
     { k: 0.55, on: 0.95 * dep, a: 0.85, id: 2 },
@@ -129,9 +141,13 @@ export function rainOf(seed: number, s: Settings, count: number, W: number, H: n
       for (let q = 0; q < R; q++) {
         const py = y0 + q * rp;
         if (py < -rp || py > H + rp) continue;
-        const l = lightAt(cx0, py), b = B[q], dark = far && b > 0.3 ? 0.3 : 0; // the far columns keep a sparse, dim streak in the dark
+        // a glyph falls where its draw is under the light's share of the column's own: the share is 1 at most, so
+        // most of the glyphs that don't fall are known before the light is read
+        const b = B[q], most = Math.min(1, dens * (0.55 + 3 * b)), draw = ghash(i * 7 + Ly.id, q, seed);
+        if (draw >= most) continue;
+        const l = lightAt(cx0, py), dark = far && b > 0.3 ? 0.3 : 0; // the far columns keep a sparse, dim streak in the dark
         const pres = Math.max(smooth(0.06, 0.55, l), dark);
-        if (ghash(i * 7 + Ly.id, q, seed) >= pres * Math.min(1, dens * (0.55 + 3 * b))) continue;
+        if (draw >= pres * most) continue;
         const lit = far ? Math.max(dark, 0.22 + 0.78 * smooth(0.04, 0.6, l)) : 0.06 + 0.94 * smooth(0.06, 0.9, l) ** 1.5; // far dots stay bright points on dim surfaces
         const a = Math.min(1, head[q] ? 0.2 + 1.1 * lit : (0.3 + 0.7 * b) * lit * Ly.a);
         if (a < 0.02) continue;
@@ -141,28 +157,60 @@ export function rainOf(seed: number, s: Settings, count: number, W: number, H: n
     }
     layers.push({ gpx, glyphs });
   }
+  return { layers, halos };
+}
+
+/**
+ * The specks and the sparkles at a Density, the most a draw asks for, each with the turn of its sequence it came on.
+ * A lower Density plays the same sequences for fewer turns, so its lights are the first of these.
+ */
+type Lights = { specks: number[]; speckTurn: number[]; sparkles: number[]; halos: number[]; sparkleTurn: number[] };
+
+/** How many specks and sparkles his sequences run to at a Density. */
+const speckTurns = (dens: number, W: number, H: number) => Math.round((W / H) * 14000 * (0.3 + dens));
+const sparkleTurns = (dens: number, W: number, H: number) => Math.round((W / H) * 60 * (0.3 + dens));
+
+function allLights(seed: number, dens: number, W: number, H: number, lightAt: (x: number, y: number) => number): Lights {
+  const specks: number[] = [], speckTurn: number[] = [], sparkles: number[] = [], halos: number[] = [], sparkleTurn: number[] = [];
   {
     // specks: the points of light that did not become glyphs, more of them where the picture is lit
-    const random = mulberry32(seed * 59 + 3), m = Math.round((W / H) * 14000 * (0.3 + dens)), sp = Math.max(0.3, H * 0.0016);
+    const random = mulberry32(seed * 59 + 3), m = speckTurns(dens, W, H), sp = Math.max(0.3, H * 0.0016);
     for (let q = 0; q < m; q++) {
       const px = random() * W, py = random() * H, l = lightAt(px, py), t = random();
       if (random() > 0.03 + l ** 1.5) continue;
       const z = sp * (0.6 + 1.4 * t * t), a = Math.min(1, (0.3 + 0.9 * random() ** 4) * (0.3 + 0.7 * l));
-      dots.push(px, py, z * 1.7, a);
+      specks.push(px, py, z * 1.7, a);
+      speckTurn.push(q);
     }
   }
   {
     // sparkles: a few big bright points, only on the lit parts
-    const random = mulberry32(seed * 83 + 11), m = Math.round((W / H) * 60 * (0.3 + dens));
+    const random = mulberry32(seed * 83 + 11), m = sparkleTurns(dens, W, H);
     for (let q = 0; q < m; q++) {
       const px = random() * W, py = random() * H, l = lightAt(px, py), t = random();
       if (random() > smooth(0.25, 0.8, l)) continue;
       const z = H * (0.004 + 0.008 * t * t);
-      dots.push(px, py, z, 0.6 + 0.4 * l);
+      sparkles.push(px, py, z, 0.6 + 0.4 * l);
       halos.push(px, py, z * 3, 0.35);
+      sparkleTurn.push(q);
     }
   }
-  return { layers, dots, halos };
+  return { specks, speckTurn, sparkles, halos, sparkleTurn };
+}
+
+/** The lights of a draw at a Density no higher than `all` was played to: the dots (specks, then sparkles) and the sparkles' halos. */
+function lightsAt(all: Lights, dens: number, W: number, H: number): Pick<Rain, "dots" | "halos"> {
+  const before = (turns: number[], m: number) => {
+    let a = 0, b = turns.length;
+    while (a < b) {
+      const mid = (a + b) >> 1;
+      if (turns[mid] < m) a = mid + 1;
+      else b = mid;
+    }
+    return a * 4;
+  };
+  const specks = before(all.speckTurn, speckTurns(dens, W, H)), sparkles = before(all.sparkleTurn, sparkleTurns(dens, W, H));
+  return { dots: all.specks.slice(0, specks).concat(all.sparkles.slice(0, sparkles)), halos: all.halos.slice(0, sparkles) };
 }
 
 /**
@@ -190,21 +238,34 @@ export function rainLight(grid: ArrayLike<number>, cols: number, rows: number, t
   return L;
 }
 
-/** The atlases made last, by glyph set, size and family: a drag of anything but Size or Glyphs draws the same ones. */
-const atlases = new Map<string, ReturnType<typeof drawAtlas>>();
-function glyphAtlas(set: string, gpx: number, family: string) {
-  const key = `${set}|${gpx}|${family}`;
-  let atlas = atlases.get(key);
-  if (atlas) atlases.delete(key);
-  else atlas = drawAtlas(glyphsOf(set), gpx, family);
-  atlases.set(key, atlas);
-  if (atlases.size > 6) atlases.delete(atlases.keys().next().value!);
-  return atlas;
+/** A glyph atlas on the GPU: its cells' size and count to a row, and the glyph size it was drawn at. */
+type Atlas = { surface: Surface; cw: number; ch: number; per: number; gpx: number };
+
+/** An atlas cell's size at `gpx` pixels, and the cells to a row. */
+const atlasCells = (gpx: number) => ({ cw: Math.ceil(gpx * 0.78) + 4, ch: Math.ceil(gpx * 1.05) + 4, per: 16 });
+
+/** What the kept atlases hang on (gpu.kept): nothing but their set, size and family. */
+const ATLASES = {};
+
+/** The glyph sizes a draft's atlases are drawn at: half an octave apart. */
+const ladder = (gpx: number) => 2 ** (Math.ceil(Math.log2(gpx) * 2) / 2);
+
+/**
+ * The atlas of a glyph set at `gpx` pixels, on the GPU with its mip levels, kept between draws by set, size and
+ * family while it is spare (gpu.kept): a drag of anything but Glyph size or Glyphs reads the same ones.
+ */
+function glyphAtlas(gpu: Gpu, set: string, gpx: number, family: string): Atlas {
+  const surface = gpu.kept(ATLASES, `${set}|${gpx}|${family}`, () => {
+    const drawn = drawAtlas(glyphsOf(set), gpx, family);
+    return gpu.upload(drawn.width, drawn.height, "rgba8", drawn.data);
+  });
+  gpu.mipmaps(surface); // a draft reads it averaged down
+  return { surface, ...atlasCells(gpx), gpx };
 }
 
 /** Every glyph once at `gpx` pixels, white on clear, in cells 16 to a row: bytes with white in every texel, coverage in alpha. */
 function drawAtlas(glyphs: readonly Glyph[], gpx: number, family: string) {
-  const cw = Math.ceil(gpx * 0.78) + 4, ch = Math.ceil(gpx * 1.05) + 4, per = 16, width = cw * per, height = ch * Math.ceil(glyphs.length / per);
+  const { cw, ch, per } = atlasCells(gpx), width = cw * per, height = ch * Math.ceil(glyphs.length / per);
   const canvas = new OffscreenCanvas(width, height), g = canvas.getContext("2d", { willReadFrequently: true });
   if (!g) throw new Error("No 2D canvas to draw the glyphs on.");
   g.fillStyle = "#fff";
@@ -234,7 +295,7 @@ function drawAtlas(glyphs: readonly Glyph[], gpx: number, family: string) {
   });
   const data = g.getImageData(0, 0, width, height).data;
   for (let i = 0; i < data.length; i += 4) data[i] = data[i + 1] = data[i + 2] = 255;
-  return { data, width, height, cw, ch, per };
+  return { data, width, height };
 }
 
 /** Two round lights, 128 texels across, in one atlas: the dot (a solid core, a soft edge), then the halo. */
@@ -274,7 +335,17 @@ function mark(marks: Float32Array, i: number, x: number, y: number, w: number, h
   marks[o + 6] = marks[o + 7] = marks[o + 8] = 255;
 }
 
-const lightsOf: Kept<{ G: Float32Array; LG: Float32Array }> = new WeakMap();
+/** The round lights' atlas on the GPU, with its mip levels: a light 128 texels across is often drawn a few pixels across. */
+function lightsSurface(gpu: Gpu): Surface {
+  const surface = gpu.uploadKept(256, 128, "rgba8", lightsAtlas());
+  gpu.mipmaps(surface);
+  return surface;
+}
+
+/** v ** 0.8 for v in 0..1, read between 4096 steps: a draw lifts the light tens of thousands of times. */
+const LIFT = Float64Array.from({ length: 4098 }, (_, i) => (i / 4096) ** 0.8);
+
+const lightsOf: Kept<{ G: Float32Array; LG: Float32Array }> = new WeakMap(), dotsOf: Kept<Lights> = new WeakMap();
 
 const BLACK = `
 void main() { o_col = vec4(0.0, 0.0, 0.0, 1.0); }`;
@@ -325,29 +396,36 @@ const rainEffect: Effect = {
     const { width: W, height: H } = input.full, { values, colours } = input, w = input.size.width, h = input.size.height, kx = w / W, ky = h / H;
     // the light, on a grid about 420 rows tall
     const gq = Math.max(1, H / 420), gw = Math.max(2, Math.round(W / gq)), gh = Math.max(2, Math.round(H / gq));
-    const lightGrid = readGrid(gpu, input.source, gw, gh), tone = steadyTone(input.tone); // a redraw a hair apart keeps the light
-    const { G, LG } = keptFor(lightsOf, lightGrid, `${tone.contrast}|${tone.light}|${tone.invert}`, () => {
+    const lightGrid = readGrid(gpu, input.source, gw, gh), tone = steadyTone(input.tone), toned = `${tone.contrast}|${tone.light}|${tone.invert}`; // a redraw a hair apart keeps the light
+    const { G, LG } = keptFor(lightsOf, lightGrid, toned, () => {
       const G = rainLight(lightGrid, gw, gh, tone);
       return { G, LG: blur(G, gw, gh, 1) };
     });
-    const lightAt = (x: number, y: number) => Math.max(0, bilinear(LG, gw, gh, x / gq, y / gq)) ** 0.8; // a little lift: a face in mid tone still rains
-    const set = choice(values, "glyphs"), glyphs = glyphsOf(set);
-    const rain = rainOf(input.seed, { size: num(values, "size"), density: num(values, "density"), tail: num(values, "tail"), depth: num(values, "depth") }, glyphs.length, W, H, lightAt);
+    // a little lift, v ** 0.8: a face in mid tone still rains
+    const lightAt = (x: number, y: number) => {
+      const f = Math.min(1, Math.max(0, bilinear(LG, gw, gh, x / gq, y / gq))) * 4096, i = f | 0;
+      return LIFT[i] + (LIFT[i + 1] - LIFT[i]) * (f - i);
+    };
+    const set = choice(values, "glyphs"), settings = { size: num(values, "size"), density: num(values, "density"), tail: num(values, "tail"), depth: num(values, "depth") };
+    const rain = rainGlyphs(input.seed, settings, glyphsOf(set).length, W, H, lightAt);
+    // the specks and sparkles of the highest Density, kept: a lower one's are the first of them
+    const most = Math.max(1, settings.density), all = keptFor(dotsOf, lightGrid, `${toned}|${input.seed}|${W}x${H}|${most}`, () => allLights(input.seed, most, W, H, lightAt), 2);
+    const points = lightsAt(all, settings.density, W, H);
 
     // the glyphs' light: white sprites added on black
     const light = gpu.target(w, h);
     gpu.draw(BLACK, light, {});
-    const family = await monoFamily();
+    const family = await monoFamily(), draft = kx < 1 || ky < 1;
     for (const layer of rain.layers) {
       if (!layer.glyphs.length) continue;
-      // set at the full size; a draft reads the atlas averaged down (its mipmaps), so its glyphs are the full ones made smaller
-      const atlas = glyphAtlas(set, layer.gpx, family), cells = gpu.upload(atlas.width, atlas.height, "rgba8", atlas.data), n = layer.glyphs.length / 4, marks = new Float32Array(n * 9);
-      if (kx < 1 || ky < 1) gpu.mipmaps(cells);
-      for (let i = 0; i < n; i++) mark(marks, i, layer.glyphs[i * 4] * kx, layer.glyphs[i * 4 + 1] * ky, atlas.cw * kx, atlas.ch * ky, layer.glyphs[i * 4 + 2], layer.glyphs[i * 4 + 3]);
-      gpu.marks(light, "sprites", marks, "add", { surface: cells, cell: [atlas.cw, atlas.ch], per: atlas.per });
-      gpu.release(cells);
+      // set at the full size, and read averaged down by a draft (the atlas's mip levels), so a draft's glyphs are the
+      // full ones made smaller; a draft's are set a little larger still, on the ladder
+      const atlas = glyphAtlas(gpu, set, draft ? ladder(layer.gpx) : layer.gpx, family), k = layer.gpx / atlas.gpx, n = layer.glyphs.length / 4, marks = new Float32Array(n * 9);
+      for (let i = 0; i < n; i++) mark(marks, i, layer.glyphs[i * 4] * kx, layer.glyphs[i * 4 + 1] * ky, atlas.cw * k * kx, atlas.ch * k * ky, layer.glyphs[i * 4 + 2], layer.glyphs[i * 4 + 3]);
+      gpu.marks(light, "sprites", marks, "add", { surface: atlas.surface, cell: [atlas.cw, atlas.ch], per: atlas.per });
+      gpu.release(atlas.surface);
     }
-    const lights = gpu.upload(256, 128, "rgba8", lightsAtlas()), round = (list: number[], cell: number) => {
+    const lights = lightsSurface(gpu), round = (list: number[], cell: number) => {
       const n = list.length / 4, marks = new Float32Array(n * 9);
       for (let i = 0; i < n; i++) {
         const r = list[i * 4 + 2];
@@ -355,9 +433,9 @@ const rainEffect: Effect = {
       }
       gpu.marks(light, "sprites", marks, "add", { surface: lights, cell: [128, 128], per: 2 });
     };
-    gpu.mipmaps(lights); // a light 128 texels across is often drawn a few pixels across
-    round(rain.dots, 0);
+    round(points.dots, 0);
     round(rain.halos, 1);
+    round(points.halos, 1);
     gpu.release(lights);
 
     // their own soft light, from half the full size (a draft's own size), so they read lit, not printed

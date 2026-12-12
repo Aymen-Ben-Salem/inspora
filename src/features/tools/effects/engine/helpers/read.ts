@@ -1,4 +1,4 @@
-import type { Gpu } from "../gpu/gpu";
+import type { Gpu, Surface } from "../gpu/gpu";
 import { type Source, sample } from "../gpu/passes";
 import { lightField } from "../grid";
 
@@ -31,6 +31,15 @@ export function readGrid(gpu: Gpu, source: Source, cols: number, rows: number): 
   kept.set(key, grid);
   if (kept.size > KEPT) kept.delete(kept.keys().next().value!);
   return grid;
+}
+
+/**
+ * The grid readGrid reads, on the GPU (the same bytes), for an effect whose shader draws from the grid its CPU work
+ * read. Sampling it again costs a draft 3 to 7 ms at the stage's size, so it is lent again while it is still spare
+ * (gpu.kept). Never draw into it.
+ */
+export function gridSurface(gpu: Gpu, source: Source, cols: number, rows: number): Surface {
+  return gpu.kept(source.surface, `grid|${source.key}|${cols}x${rows}`, () => sample(gpu, source, cols, rows));
 }
 
 /** A grid's light field (grid.ts lightField), worked out once per grid. Read-only. */

@@ -1,7 +1,9 @@
 import { choice, type Effect, num } from "../engine/effect";
+import { LUT8, lutUniform } from "../engine/gpu/glsl";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
+import { steadyTone } from "../engine/grid";
 import { monoFamily } from "../engine/helpers/fonts";
-import { TONED_SHADERS, tonedPicture } from "../engine/helpers/toned";
+import { gridSurface } from "../engine/helpers/read";
 import { ghash, mulberry32, valueNoise } from "../engine/random";
 
 // VHS: the picture played back from a worn tape. Light (Y) goes a little soft and rings at its edges; colour (I, Q) is
@@ -11,6 +13,13 @@ import { ghash, mulberry32, valueNoise } from "../engine/random";
 // the per-pixel work run on the GPU at the full render's size; the CPU plays his random sequence out first, in his
 // order, into a table of what each row does. His per-pixel noise came from one serial stream; ours is a seeded hash
 // of the pixel, so it is noise of the same strength, not his grains.
+//
+// Light and colour are blurred apart, and both stay on the GPU between draws with the screen text. The light is blurred
+// at the full size: its blurs are short. The colour's are long (a smear 50 px wide, twice, at 1536 px), so it is
+// averaged first onto a grid a ninth of the smear to a texel, blurred there and read back between texels: the same
+// smear for a fifth of the reading. Only the picture and its tone change the light, and those and Colour bleed the
+// colour, so a drag of anything else shades them again and no more; the picture at the full render's size is kept
+// too, so a drag of its tone doesn't sample it again.
 
 /** The rows a field is laid out by: about 480, as tape is, so the smear and the slips keep their size at any export. */
 const TAPE_ROWS = 480;
@@ -65,33 +74,49 @@ export function stampOf(seed: number): { time: string; date: string } {
 const BYTE_CODE: [number, number] = [1 / 420, 160 / 420];
 const FLOAT_CODE: [number, number] = [1, 0];
 
-// The picture as Y, I, Q and Y again, in byte units
+// The picture, with Contrast, Light and Invert applied to its bytes, as Y, I, Q and Y again, in byte units
 const YIQ = `
+${LUT8}
 uniform sampler2D u_pic;
 uniform vec2 u_code;
 void main() {
-  vec3 c = texelFetch(u_pic, ivec2(gl_FragCoord.xy), 0).rgb * 255.0;
+  vec3 c = lut8(floor(texelFetch(u_pic, ivec2(gl_FragCoord.xy), 0).rgb * 255.0 + 0.5));
   vec3 yiq = vec3(dot(c, vec3(0.299, 0.587, 0.114)), dot(c, vec3(0.596, -0.274, -0.322)), dot(c, vec3(0.211, -0.523, 0.312)));
   o_col = vec4(yiq, yiq.x) * u_code.x + u_code.y; // light again in alpha, to be blurred a second time
 }`;
 
-// A box blur along the rows, each channel at its own radius (0 keeps it), edges clamped: his blurX
+// A box blur along the rows, each channel's box its own number of texels across (1 keeps it), edges clamped: his
+// blurX. A box that isn't a whole number of texels takes its share of the texel at each end.
 const ALONG = `
 uniform sampler2D u_src;
-uniform vec4 u_r;
+uniform vec4 u_box;
 uniform int u_reach;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   int w = textureSize(u_src, 0).x;
   vec4 acc = vec4(0.0);
-  for (int t = -u_reach; t <= u_reach; t++) acc += texelFetch(u_src, ivec2(clamp(p.x + t, 0, w - 1), p.y), 0) * step(abs(float(t)), u_r);
-  o_col = acc / (2.0 * u_r + 1.0);
+  for (int t = -u_reach; t <= u_reach; t++) acc += texelFetch(u_src, ivec2(clamp(p.x + t, 0, w - 1), p.y), 0) * clamp((u_box + 1.0) * 0.5 - abs(float(t)), 0.0, 1.0);
+  o_col = acc / u_box;
+}`;
+
+// Every u_q pixels of a row averaged into one texel
+const SHRINK = `
+uniform sampler2D u_src;
+uniform int u_q;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  int w = textureSize(u_src, 0).x;
+  vec4 acc = vec4(0.0);
+  for (int t = 0; t < u_q; t++) acc += texelFetch(u_src, ivec2(min(p.x * u_q + t, w - 1), p.y), 0);
+  o_col = acc / float(u_q);
 }`;
 
 // One pixel of the full render: its row's slip read between two pixels for light, the colour from further left, the
 // light's ringing, then the noise: snow, the crease, the band's hiss and a dropout's dash; then the scanline.
 const SHADE = `
-uniform sampler2D u_field; // the soft light, the smeared I and Q, and the light blurred again
+uniform sampler2D u_field;  // the soft light in x, and the light blurred again in w
+uniform sampler2D u_colour; // the smeared I and Q in y and z, a texel u_q pixels of a row
+uniform int u_q;
 uniform sampler2D u_rows;
 uniform vec2 u_code;
 uniform vec2 u_full;
@@ -101,17 +126,24 @@ uniform vec2 u_scan;       // scanlines: the period in rows, and the rows of it 
 uniform int u_shift;
 uniform int u_seed;
 vec4 field(int x, int y) { return (texelFetch(u_field, ivec2(x, y), 0) - u_code.y) / u_code.x; }
+vec2 colour(int x, int y) {
+  float u = (float(x) + 0.5) / float(u_q) - 0.5, i = floor(u);
+  int w = textureSize(u_colour, 0).x;
+  vec4 c = mix(texelFetch(u_colour, ivec2(clamp(int(i), 0, w - 1), y), 0), texelFetch(u_colour, ivec2(clamp(int(i) + 1, 0, w - 1), y), 0), u - i);
+  return (c.yz - u_code.y) / u_code.x;
+}
 vec3 shade(vec2 at) {
   ivec2 P = clamp(ivec2(floor(at + 0.5)), ivec2(0), ivec2(u_full) - 1);
   int W = int(u_full.x), x = P.x, y = P.y;
   vec4 row = texelFetch(u_rows, ivec2(y % ${ROW_WRAP}, y / ${ROW_WRAP}), 0);
   float fl = floor(row.x), fr = row.x - fl;
   int a = clamp(x - int(fl), 0, W - 1), b = clamp(x - int(fl) - 1, 0, W - 1), c = clamp(a - u_shift, 0, W - 1);
-  vec4 fa = field(a, y), fc = field(c, y);
+  vec4 fa = field(a, y);
+  vec2 fc = colour(c, y);
   float yy = mix(fa.x, field(b, y).x, fr), fy = float(y);
   float inb = exp(-pow((fy - u_band.x) / u_band.y, 2.0)) * u_amount.x;
   float cr = u_band.w > 0.0 ? exp(-pow((fy - u_band.z) / u_band.w, 2.0)) : 0.0;
-  float ring = yy + (yy - fa.w) * 0.9 + inb * 18.0, ii = fc.y * 1.15, qq = fc.z * 1.15;
+  float ring = yy + (yy - fa.w) * 0.9 + inb * 18.0, ii = fc.x * 1.15, qq = fc.y * 1.15;
   int k = u_seed * 3 + 1;
   float nz = (ghash(x, y, k * 4) - 0.5) * 90.0 * u_amount.y * (fy / u_full.y > 0.955 ? 2.2 : 1.0)
     + (cr > 0.3 ? (ghash(x, y, k * 4 + 1) - 0.3) * 255.0 * cr : 0.0)
@@ -142,14 +174,24 @@ void main() {
 
 const WHITE = "#f1f1ee", RED = "#e8392b";
 
+type Size = { width: number; height: number };
+
+/** What the kept screen texts hang on (gpu.kept): nothing but their words and sizes. */
+const TEXTS = {};
+
+/** The screen text's size in the full render, and the heights of its top and bottom bands at the drawn size. */
+function textBands(full: Size, size: Size) {
+  const k = size.height / full.height, fs = Math.round(full.height * 0.045);
+  return { k, fs, top: Math.ceil(fs * 2.2 * k), bottom: Math.ceil(fs * 2.4 * k) };
+}
+
 /**
  * The deck's screen text at the drawn size, white with a faint shadow, on a canvas holding the top band and the bottom
  * band under it: the mode at top left (PLAY with a drawn arrow, or a red dot and REC), SP at top right, the time and
  * the date along the bottom. The arrow and the dot are drawn, not typed: a mono font may lack them.
  */
-function screenText(mode: "play" | "rec", seed: number, full: { width: number; height: number }, size: { width: number; height: number }, family: string) {
-  const k = size.height / full.height, fs = Math.round(full.height * 0.045), W = full.width, H = full.height;
-  const top = Math.ceil(fs * 2.2 * k), bottom = Math.ceil(fs * 2.4 * k);
+function screenText(mode: "play" | "rec", seed: number, full: Size, size: Size, family: string): ImageBitmap {
+  const { k, fs, top, bottom } = textBands(full, size), W = full.width, H = full.height;
   const canvas = new OffscreenCanvas(size.width, top + bottom), g = canvas.getContext("2d");
   if (!g) throw new Error("No 2D canvas to draw the screen text on.");
   g.font = `${fs}px ${family}`;
@@ -182,7 +224,7 @@ function screenText(mode: "play" | "rec", seed: number, full: { width: number; h
   g.setTransform(k, 0, 0, k, 0, top - (size.height - bottom));
   put(time, fs * 1.1, H - fs * 2.1);
   put(date, W - fs * 1.1 - g.measureText(date).width, H - fs * 2.1);
-  return { bitmap: canvas.transferToImageBitmap(), top, bottom };
+  return canvas.transferToImageBitmap();
 }
 
 /**
@@ -191,41 +233,64 @@ function screenText(mode: "play" | "rec", seed: number, full: { width: number; h
  */
 const STRIP_READS = 6e8;
 
-/** Blurs `src` along its rows, a radius a channel: a new surface the caller releases. Drawn in strips of rows when heavy. */
-function along(gpu: Gpu, src: Surface, r: [number, number, number, number]): Surface {
-  const out = gpu.target(src.width, src.height, src.format), reach = Math.max(...r), strip = Math.max(1, Math.floor(STRIP_READS / (src.width * (2 * reach + 1))));
+/** Blurs `src` along its rows, a box's width a channel: a new surface the caller releases. Drawn in strips of rows when heavy. */
+function along(gpu: Gpu, src: Surface, box: [number, number, number, number]): Surface {
+  const out = gpu.target(src.width, src.height, src.format), reach = Math.ceil((Math.max(...box) - 1) / 2), strip = Math.max(1, Math.floor(STRIP_READS / (src.width * (2 * reach + 1))));
   for (let y = 0; y < src.height; y += strip) {
-    gpu.draw(ALONG, out, { u_src: src, u_r: r, u_reach: reach }, undefined, [y, Math.min(src.height, y + strip)]);
+    gpu.draw(ALONG, out, { u_src: src, u_box: box, u_reach: reach }, undefined, [y, Math.min(src.height, y + strip)]);
     if (strip < src.height) gpu.flush();
   }
   return out;
 }
 
 const vhsEffect: Effect = {
-  shaders: [YIQ, ALONG, SHADE, ...TONED_SHADERS],
+  shaders: [YIQ, ALONG, SHRINK, SHADE],
   async render(gpu, input) {
-    const { width: W, height: H } = input.full, { values } = input;
+    const { width: W, height: H } = input.full, { values } = input, tone = steadyTone(input.tone); // a redraw a hair apart keeps its light and colour
     const track = num(values, "track"), bleed = num(values, "bleed"), noise = num(values, "noise"), osd = choice(values, "osd");
-    const sc = H / TAPE_ROWS, code = gpu.float === "rgba8" ? BYTE_CODE : FLOAT_CODE, fmt = gpu.float;
-    const pic = tonedPicture(gpu, input, W, H), yiq = gpu.target(W, H, fmt);
-    gpu.draw(YIQ, yiq, { u_pic: pic, u_code: code });
-    gpu.release(pic);
+    const sc = H / TAPE_ROWS, code = gpu.float === "rgba8" ? BYTE_CODE : FLOAT_CODE, fmt = gpu.float === "rgba32f" ? "rgba16f" : gpu.float; // 16 bits hold a byte's light to an eighth of a level
     // tape keeps about 250 lines of light, so it goes soft along the row; colour much more so, twice over
     const soft = Math.max(1, Math.round(sc * 0.8)), smear = Math.max(1, Math.round(sc * (2 + bleed * 12))), again = Math.max(1, Math.round(sc * 2.5));
-    const once = along(gpu, yiq, [soft, smear, smear, soft]);
-    gpu.release(yiq);
-    const field = along(gpu, once, [0, smear, smear, again]);
-    gpu.release(once);
+    const anchor = input.source.surface, picture = `vhs|${input.source.key}|${W}x${H}|${fmt}|${tone.contrast}|${tone.light}|${tone.invert}`;
+    let yiq: Surface | null = null; // made once a draw, when the light or the colour is made again
+    const yiqOf = () => {
+      if (yiq) return yiq;
+      const pic = gridSurface(gpu, input.source, W, H);
+      gpu.draw(YIQ, (yiq = gpu.target(W, H, fmt)), { u_pic: pic, u_code: code, u_lut: lutUniform(tone) });
+      gpu.release(pic);
+      return yiq;
+    };
+    const twice = (from: Surface, first: [number, number, number, number], second: [number, number, number, number]) => {
+      const once = along(gpu, from, first), out = along(gpu, once, second);
+      gpu.release(once);
+      return out;
+    };
+    const field = gpu.kept(anchor, `${picture}|light|${soft}|${again}`, () => twice(yiqOf(), [2 * soft + 1, 1, 1, 2 * soft + 1], [1, 1, 1, 2 * again + 1]));
+    // nine texels or more across the smear: blurred twice, it reads back between them as it would from every pixel
+    const q = Math.max(1, Math.floor((2 * smear + 1) / 9)), box = (2 * smear + 1) / q;
+    const colour = gpu.kept(anchor, `${picture}|colour|${smear}`, () => {
+      const from = yiqOf(), coarse = q > 1 ? gpu.target(Math.ceil(W / q), H, fmt) : null;
+      if (coarse) gpu.draw(SHRINK, coarse, { u_src: from, u_q: q });
+      const smeared = twice(coarse ?? from, [1, box, box, 1], [1, box, box, 1]);
+      if (coarse) gpu.release(coarse);
+      return smeared;
+    });
+    if (yiq) gpu.release(yiq);
     const tape = tapeOf(input.seed, { track, noise, crease: num(values, "crease") }, W, H);
     const wrapped = new Float32Array(ROW_WRAP * Math.ceil(H / ROW_WRAP) * 4);
     wrapped.set(tape.rows);
     const rows = gpu.upload(ROW_WRAP, wrapped.length / 4 / ROW_WRAP, "rgba32f", wrapped);
-    const text = osd === "off" ? null : screenText(osd === "rec" ? "rec" : "play", input.seed, input.full, input.size, await monoFamily());
-    const osdTexture = text ? gpu.uploadImage(text.bitmap) : gpu.upload(1, 1, "rgba8", new Uint8Array(4));
-    text?.bitmap.close();
+    const text = osd === "off" ? null : textBands(input.full, input.size), family = text ? await monoFamily() : "";
+    const osdTexture = !text ? null : gpu.kept(TEXTS, `${osd}|${input.seed}|${W}x${H}|${input.size.width}x${input.size.height}|${family}`, () => {
+      const bitmap = screenText(osd === "rec" ? "rec" : "play", input.seed, input.full, input.size, family), surface = gpu.uploadImage(bitmap);
+      bitmap.close();
+      return surface;
+    });
     const out = gpu.target(input.size.width, input.size.height);
     gpu.draw(SHADE, out, {
       u_field: field,
+      u_colour: colour,
+      u_q: q,
       u_rows: rows,
       u_code: code,
       u_full: [W, H],
@@ -234,11 +299,12 @@ const vhsEffect: Effect = {
       u_scan: [Math.max(2, Math.round(sc * 2)), Math.max(1, Math.round(sc))],
       u_shift: Math.round(sc * (3 + bleed * 9)),
       u_seed: input.seed,
-      u_osd: osdTexture,
+      u_osd: osdTexture ?? field, // never read without the text
       u_bands: [text?.top ?? 0, text?.bottom ?? 0],
       u_text: text !== null,
     });
-    gpu.release(field, rows, osdTexture);
+    gpu.release(rows);
+    gpu.release(field, colour, osdTexture);
     return out;
   },
 };

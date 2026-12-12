@@ -1,7 +1,7 @@
 import { type Effect, num } from "../engine/effect";
 import type { Surface } from "../engine/gpu/gpu";
 import { boxBlur } from "../engine/gpu/passes";
-import { blur, toned } from "../engine/grid";
+import { blur, steadyTone, toned } from "../engine/grid";
 import { groundModel } from "../engine/helpers/ground";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { fieldOf, readGrid } from "../engine/helpers/read";
@@ -12,6 +12,9 @@ import { fieldOf, readGrid } from "../engine/helpers/read";
 // so a light subject on a light ground keeps a fine toner outline. Ported from his `drawCopy` with its Nov 29 fix
 // (effects.js at dd71277), on a grid of at most 900 rows, so the toner keeps its grain at any size. The copies and the
 // marks run on the GPU; his specks came from one serial random stream, ours from a seeded hash of each cell.
+//
+// A copy is five passes over the grid, and each is made from the last, so the copies stay on the GPU between draws: a
+// drag of Copies makes each copy once, and a drag of anything after the copies (Streaks, Edges, a colour) makes none.
 
 /** The grid's rows at most: a copier's grain, the same at any export. */
 const COPY_ROWS = 900;
@@ -98,20 +101,29 @@ const grounds: Kept<Float32Array | null> = new WeakMap();
 const photocopyEffect: Effect = {
   shaders: [COPY, TONER, PAPER],
   render(gpu, input) {
-    const { width: W, height: H } = input.full, { values, colours, tone } = input;
+    const { width: W, height: H } = input.full, { values, colours } = input, tone = steadyTone(input.tone); // a redraw a hair apart keeps its copies
     const rows = Math.min(H, COPY_ROWS), cols = Math.max(4, Math.round((W * rows) / H)), sh = Math.max(1, Math.round(rows / 300));
     const toner = num(values, "toner"), copies = num(values, "gens"), edges = num(values, "edges");
     const grid = readGrid(gpu, input.source, cols, rows), T0 = fieldOf(grid, cols, rows), fmt = gpu.floatOne;
     const ground = keptFor(grounds, grid, "ground", () => groundOf(T0, cols, rows, sh));
-    let L: Surface = gpu.upload(cols, rows, "r32f", toned(T0, tone.contrast, tone.light));
-    for (let g = 0; g < copies; g++) {
-      const B = boxBlur(gpu, L, sh * 2, 1, fmt), copy = gpu.target(cols, rows, fmt);
-      gpu.draw(COPY, copy, { u_l: L, u_b: B, u_noise: gpu.noise, u_grid: [cols, rows], u_copy: g, u_toner: toner });
-      gpu.release(L, B);
-      L = boxBlur(gpu, copy, 1, 1, fmt);
-      gpu.release(copy);
-    }
-    const groundSurface = ground ? gpu.upload(cols, rows, "r32f", ground) : null, cover = gpu.target(cols, rows, fmt);
+    // the toned light, then each copy made from the one before; each stays on the GPU while it is spare (gpu.kept),
+    // so a drag of Copies, or of anything after the copies, makes only the ones it hasn't
+    const light = `${tone.contrast}|${tone.light}`;
+    const copyOf = (from: Surface, g: number) => {
+      const B = boxBlur(gpu, from, sh * 2, 1, fmt), copy = gpu.target(cols, rows, fmt);
+      gpu.draw(COPY, copy, { u_l: from, u_b: B, u_noise: gpu.noise, u_grid: [cols, rows], u_copy: g, u_toner: toner });
+      const soft = boxBlur(gpu, copy, 1, 1, fmt);
+      gpu.release(B, copy);
+      return soft;
+    };
+    const copy = (g: number): Surface =>
+      gpu.kept(grid, g ? `${light}|${toner}|${g}` : light, () => {
+        if (!g) return gpu.upload(cols, rows, "r32f", toned(T0, tone.contrast, tone.light));
+        const from = copy(g - 1), made = copyOf(from, g - 1);
+        gpu.release(from);
+        return made;
+      });
+    const L = copy(Math.ceil(copies)), groundSurface = ground ? gpu.uploadKept(cols, rows, "r32f", ground) : null, cover = gpu.target(cols, rows, fmt);
     gpu.draw(TONER, cover, {
       u_l: L,
       u_ground: groundSurface ?? L,

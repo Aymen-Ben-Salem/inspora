@@ -1,6 +1,6 @@
 import { rgbOf } from "../engine/colour";
 import { choice, type Effect, num } from "../engine/effect";
-import type { Surface } from "../engine/gpu/gpu";
+import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { boxBlur } from "../engine/gpu/passes";
 import { bilinear, blur, blur3, clamp01, kthSmallest, smooth, steadyTone } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
@@ -22,6 +22,8 @@ import { mulberry32, valueNoise } from "../engine/random";
 // `drawDepthScan`, `depthOf` and `scanPaint` as his Nov 29 fix left them (effects.js at dd71277); the depth estimate is
 // his own code. The colours are ours. The depth is kept per picture, the front's line per Position; the scan, the lens,
 // the wash and the bloom are drawn per pixel of the full render on the GPU, so a draft is the full render made smaller.
+// Ours reads the depth from the picture as it is, where his read the toned frame: Light and Contrast change what the
+// scan lights, not where the picture is near, and a drag of either costs no new depth.
 
 /** The rim from its core out to either side, and the wash's cycle behind the front: ours, a warm sodium-and-ember scan. */
 export const RIM = ["#fffdf6", "#fff1c9", "#ffe08a", "#ffc35c", "#ff9f45", "#f6763d", "#e2533f", "#c23a4a", "#962f57", "#6a2a5c", "#45264f"];
@@ -73,52 +75,32 @@ function envelope(f: Float64Array, d: Float64Array, v: Int32Array, z: Float64Arr
   }
 }
 
-/**
- * The squared distance down each column from every cell to the nearest cell where M is `to` (INF when its column has
- * none): two scans, which is exactly what the envelope gives a column of 0s and INFs. Also each row's count of such cells.
- */
-function columnsTo(M: Uint8Array, to: number, cols: number, rows: number): { G: Float64Array; count: Int32Array } {
-  const n = cols * rows, G = new Float64Array(n), last = new Int32Array(cols).fill(-1), count = new Int32Array(rows), far = 1 << 30;
+/** Exact Euclidean distance, in cells, from each cell with m > 0.5 to the nearest cell without (Felzenszwalb and Huttenlocher). */
+export function edt(m: ArrayLike<number>, cols: number, rows: number): Float32Array {
+  const n = cols * rows, G = new Float64Array(n), out = new Float32Array(n), last = new Int32Array(cols).fill(-1), far = 1 << 30;
+  // down each column to the nearest empty cell, squared (INF when the column has none): two scans, which is exactly
+  // what the envelope gives a column of 0s and INFs
   const dist = new Int32Array(n);
   for (let j = 0, k = 0; j < rows; j++) {
-    let c = 0;
     for (let i = 0; i < cols; i++, k++) {
-      if (M[k] === to) {
-        last[i] = j;
-        c++;
-      }
+      if (!(m[k] > 0.5)) last[i] = j;
       dist[k] = last[i] < 0 ? far : j - last[i];
     }
-    count[j] = c;
   }
   last.fill(-1);
   for (let j = rows - 1, k = n - 1; j >= 0; j--) {
     for (let i = cols - 1; i >= 0; i--, k--) {
-      if (M[k] === to) last[i] = j;
+      if (!(m[k] > 0.5)) last[i] = j;
       const e = last[i] < 0 ? far : last[i] - j, g = e < dist[k] ? e : dist[k];
       G[k] = g === far ? INF : g * g;
     }
   }
-  return { G, count };
-}
-
-/** Exact Euclidean distance, in cells, from each cell with m > 0.5 to the nearest cell without (Felzenszwalb and Huttenlocher). */
-export function edt(m: ArrayLike<number>, cols: number, rows: number): Float32Array {
-  const M = new Uint8Array(cols * rows);
-  for (let k = 0; k < M.length; k++) M[k] = m[k] > 0.5 ? 1 : 0;
-  return distanceTo(M, 0, cols, rows, new Float32Array(cols * rows));
-}
-
-/** The distance from each cell to the nearest cell where M is `to`, exact, written into `out`; with `only`, just at the cells where M is `only`. */
-function distanceTo(M: Uint8Array, to: number, cols: number, rows: number, out: Float32Array, only = -1): Float32Array {
   const len = Math.max(cols, rows) + 2, f = new Float64Array(len), d = new Float64Array(len), v = new Int32Array(len), z = new Float64Array(len + 1);
-  const { G, count } = columnsTo(M, to, cols, rows);
   for (let j = 0; j < rows; j++) {
     const row = j * cols;
-    if (only >= 0 && count[j] === cols) continue; // every cell of the row is one of `to`: none to measure
     for (let i = 0; i < cols; i++) f[i] = G[row + i];
     envelope(f, d, v, z, cols);
-    for (let i = 0; i < cols; i++) if (only < 0 || M[row + i] === only) out[row + i] = Math.sqrt(Math.min(d[i], 1e10));
+    for (let i = 0; i < cols; i++) out[row + i] = Math.sqrt(Math.min(d[i], 1e10));
   }
   return out;
 }
@@ -457,22 +439,90 @@ export function frontGrid(Dg: Float32Array, cols: number, rows: number, W: numbe
   return { D2, c2, r2 };
 }
 
-/** The front at depth f: the signed distance to it in pixels (+ behind it), on the front's grid. */
+/** The front at depth f: the signed distance to it in pixels (+ behind it), on the front's grid (see frontAt). */
 export function frontOf(Dg: Float32Array, cols: number, rows: number, f: number, W: number, H: number) {
   return frontAt(frontGrid(Dg, cols, rows, W, H), f, H);
 }
 
+/** The scan's band in picture heights, THIN to THIN + SPAN by Width, and how far ahead of the front its widest still reads the distance. */
+const THIN = 0.008, SPAN = 0.026, REACH = 3.2 * (THIN + SPAN);
+
+/**
+ * The signed distance from each cell to the nearest cell of the other kind, less half a cell and times `scale`: + where
+ * M is 1, − where it is 0, exact up to `most` cells and level at `most` past that. Down each column first, then along
+ * each row a run at a time: the cells at a run's two ends are of the other kind, so nothing past them can be nearer, and
+ * the lower envelope (Felzenszwalb and Huttenlocher) is taken over the run alone, from the columns whose own nearest
+ * cell lies within `most`. Where two parabolas of the envelope cross is kept as a fraction, so no cell costs a division.
+ */
+export function signedTo(M: Uint8Array, cols: number, rows: number, most: number, scale: number): Float32Array {
+  const n = cols * rows, far = most + 1, G = new Uint16Array(n).fill(far, 0, cols), up = new Uint16Array(cols).fill(far);
+  for (let k = cols; k < n; k++) G[k] = M[k] !== M[k - cols] ? 1 : G[k - cols] < far ? G[k - cols] + 1 : far;
+  for (let j = rows - 2; j >= 0; j--) {
+    for (let i = 0, k = j * cols; i < cols; i++, k++) {
+      const d = (up[i] = M[k] !== M[k + cols] ? 1 : up[i] < far ? up[i] + 1 : far);
+      if (d < G[k]) G[k] = d;
+    }
+  }
+  // each whole squared distance as it is written, behind the front and ahead of it, and how far along a row a column
+  // whose nearest cell is g away still reaches within `most`
+  const most2 = most * most, behind = new Float32Array(most2 + 1), ahead = new Float32Array(most2 + 1), wide = new Int32Array(far);
+  for (let d = 0; d <= most2; d++) ahead[d] = -(behind[d] = (Math.fround(Math.sqrt(d)) - 0.5) * scale);
+  for (let g = 0; g <= most; g++) wide[g] = Math.floor(Math.sqrt(most2 - g * g));
+  const out = new Float32Array(n), level = behind[most2];
+  // the envelope's parabolas: where each stands, its column's g, and where it takes over from the one before (num / den)
+  const at = new Int32Array(cols + 2), near = new Int32Array(cols + 2), num = new Float64Array(cols + 2), den = new Float64Array(cols + 2);
+  let top = -1;
+  const add = (i: number, g: number) => {
+    let sn = 0, sd = 1;
+    for (const f = i * i + g * g; top >= 0; top--) { // the parabolas this one covers go
+      const p = at[top];
+      sn = f - p * p - near[top] * near[top];
+      sd = 2 * (i - p);
+      if (top === 0 || sn * den[top] > num[top] * sd) break;
+    }
+    top++;
+    at[top] = i;
+    near[top] = g;
+    num[top] = sn;
+    den[top] = sd;
+  };
+  for (let j = 0; j < rows; j++) {
+    const row = j * cols;
+    for (let a = 0; a < cols; ) {
+      const kind = M[row + a];
+      let b = a + 1;
+      while (b < cols && M[row + b] === kind) b++;
+      top = -1;
+      if (a > 0) add(a - 1, 0);
+      for (let i = a; i < b; i++) if (G[row + i] <= most) add(i, G[row + i]);
+      if (b < cols) add(b, 0);
+      out.fill(kind ? level : -level, row + a, row + b);
+      const table = kind ? behind : ahead;
+      for (let q = 0, from = a; q <= top && from < b; q++) { // each parabola's own stretch of the run, where it is within `most`
+        const to = q < top ? Math.min(b - 1, Math.floor(num[q + 1] / den[q + 1])) : b - 1, p = at[q], g = near[q], h = g * g;
+        for (let i = Math.max(from, p - wide[g]), last = Math.min(to, p + wide[g]); i <= last; i++) out[row + i] = table[(i - p) * (i - p) + h];
+        if (to >= from) from = to + 1;
+      }
+      a = b;
+    }
+  }
+  return out;
+}
+
+/**
+ * The front at depth f on the front's grid: the signed distance to it in pixels (+ behind it), not yet softened, exact
+ * as far as the widest scan reads it and level past that.
+ */
 export function frontAt({ D2, c2, r2 }: ReturnType<typeof frontGrid>, f: number, H: number) {
-  const n2 = c2 * r2, M = new Uint8Array(n2), px2 = H / r2;
+  const n2 = c2 * r2, M = new Uint8Array(n2);
   for (let k = 0; k < n2; k++) M[k] = D2[k] < f ? 1 : 0;
   // pieces smaller than ~0.05 H on either side fold into their surround: no stray loops round a speck
   const minA = (0.05 * r2) ** 2 * 0.8;
   foldSmall(M, 1, c2, r2, minA);
   foldSmall(M, 0, c2, r2, minA);
-  // behind the front, the distance to the nearest cell ahead of it; ahead, to the nearest behind
-  const E = distanceTo(M, 1, c2, r2, distanceTo(M, 0, c2, r2, new Float32Array(n2), 1), 0), SD0 = new Float32Array(n2);
-  for (let k = 0; k < n2; k++) SD0[k] = (M[k] ? E[k] - 0.5 : 0.5 - E[k]) * px2;
-  return { SD: blur3(SD0, c2, r2, 1), c2, r2 };
+  // behind the front, the distance to the nearest cell ahead of it; ahead, to the nearest behind. The softening after
+  // it (softened) and the scan's own sampling reach 5 cells, so the distance is level only where no scan reads it.
+  return { SD: signedTo(M, c2, r2, Math.ceil(REACH * r2) + 6, H / r2), c2, r2 };
 }
 
 const PICK = `
@@ -572,21 +622,9 @@ ${averagedMain("scan")}`;
 /** The cube root of each byte's linear light. */
 const CBRT = Float64Array.from(LINEAR, (v) => Math.cbrt(v));
 
-/** The work grid from the picture read at twice its size: toned as his framePx, shrunk as softly as his canvas, in L, A and B, softened. */
-function labGrid(g2: Uint8Array, cols: number, rows: number, tone: { readonly contrast: number; readonly light: number; readonly invert: boolean }) {
-  const { contrast, light, invert } = tone, lut = new Uint8Array(256);
-  for (let i = 0; i < 256; i++) {
-    const v = Math.round(Math.max(0, Math.min(255, (i - 128) * contrast + 128 + light * 255)));
-    lut[i] = invert ? 255 - v : v;
-  }
-  const toned = new Uint8Array(g2.length);
-  for (let i = 0; i < g2.length; i += 4) {
-    toned[i] = lut[g2[i]];
-    toned[i + 1] = lut[g2[i + 1]];
-    toned[i + 2] = lut[g2[i + 2]];
-    toned[i + 3] = 255;
-  }
-  const g = shrunk(toned, cols * 2, rows * 2, cols, rows), n = cols * rows, Lc = new Float32Array(n), Ac = new Float32Array(n), Bc = new Float32Array(n);
+/** The work grid from the picture read at twice its size: shrunk as softly as his canvas, in L, A and B, softened. */
+function labGrid(g2: Uint8Array, cols: number, rows: number) {
+  const g = shrunk(g2, cols * 2, rows * 2, cols, rows), n = cols * rows, Lc = new Float32Array(n), Ac = new Float32Array(n), Bc = new Float32Array(n);
   for (let k = 0; k < n; k++) {
     const r = g[k * 4], gg = g[k * 4 + 1], b = g[k * 4 + 2];
     Lc[k] = Math.cbrt(0.2126 * LINEAR[r] + 0.7152 * LINEAR[gg] + 0.0722 * LINEAR[b]);
@@ -596,11 +634,34 @@ function labGrid(g2: Uint8Array, cols: number, rows: number, tone: { readonly co
   return { L: blur(Lc, cols, rows, 1), A: blur(Ac, cols, rows, 1), B: blur(Bc, cols, rows, 1) };
 }
 
-/** Per picture and tone: the work grid (depth, its slopes, the wash) and the depth on the front's grid. */
-type Fields = { F: Float32Array; G2: ReturnType<typeof frontGrid> };
-const depths: Kept<Fields> = new WeakMap();
+/**
+ * Per picture: the work grid without the picture's light (depth, its slopes per pixel, nothing), the wash's slow
+ * wobble, and the depth on the front's grid. The depth is the picture's own whatever the tone, so a drag of Light or
+ * Contrast keeps it and the front holds its line.
+ */
+type Depths = { base: Float32Array; wobble: Float64Array; G2: ReturnType<typeof frontGrid> };
+const depths: Kept<Depths> = new WeakMap();
+/** Per tone: the work grid as the scan reads it, the wash carrying the toned picture's light. */
+const fields: Kept<Float32Array> = new WeakMap();
 const fronts: Kept<ReturnType<typeof frontAt>> = new WeakMap();
 const RIM_LUT = ramp(RIM, 256), WASH_LUT = ramp(WASH, 512);
+
+/**
+ * The front's distance softened by three box blurs, so its line has no kinks: on the GPU where it draws into 32-bit
+ * floats, kept with the front, so only a new Position draws it.
+ */
+function softened(gpu: Gpu, { SD, c2, r2 }: ReturnType<typeof frontAt>): Surface {
+  return gpu.kept(SD, "soft", () => {
+    if (gpu.floatOne !== "r32f") return gpu.upload(c2, r2, "r32f", blur3(SD, c2, r2, 1));
+    let soft = gpu.upload(c2, r2, "r32f", SD);
+    for (let i = 0; i < 3; i++) {
+      const next = boxBlur(gpu, soft, 1, 1);
+      gpu.release(soft);
+      soft = next;
+    }
+    return soft;
+  });
+}
 
 const depthscan: Effect = {
   shaders: [PICK, EMIT, SCAN, ...TONED_SHADERS],
@@ -608,12 +669,14 @@ const depthscan: Effect = {
     const { width: W, height: H } = input.full, { values, seed } = input, tone = steadyTone(input.tone), mode = choice(values, "depth") as Depth;
     const rows = Math.min(H, 360), cols = Math.max(4, Math.round((W * rows) / H)), n = cols * rows;
     const pic = tonedPicture(gpu, input, W, H);
-    const key = `${W}x${H}|${mode}|${tone.contrast}|${tone.light}|${tone.invert}|${seed}`, anchor = readGrid(gpu, input.source, cols * 2, rows * 2);
-    const { F, G2 } = keptFor(depths, anchor, key, () => {
-      const { L, A, B } = labGrid(anchor, cols, rows, tone), Dp = depthOf(L, A, B, cols, rows, mode);
+    // inverted, the picture's light is the dark of the picture the depth is read from
+    const from: Depth = tone.invert && mode === "light" ? "dark" : tone.invert && mode === "dark" ? "light" : mode;
+    const key = `${W}x${H}|${from}|${seed}`, anchor = readGrid(gpu, input.source, cols * 2, rows * 2);
+    const { base, wobble, G2 } = keptFor(depths, anchor, key, () => {
+      const { L, A, B } = labGrid(anchor, cols, rows), Dp = depthOf(L, A, B, cols, rows, from);
       // the subject is the nearest thing (Auto or Subject): its depth lifted to 0.6..1, softened at its outline
       let D = Dp.D;
-      const su = mode === "auto" || mode === "subject" ? subjectOf(gpu, input.source, input.full) : null;
+      const su = from === "auto" || from === "subject" ? subjectOf(gpu, input.source, input.full) : null;
       if (su && su.conf > 0) {
         const Mb = blur(su.mask, su.cols, su.rows, 1);
         D = new Float32Array(Dp.D);
@@ -624,28 +687,34 @@ const depthscan: Effect = {
           }
         }
       }
-      // the depth's slope per pixel, and the wash's slow wobble plus the picture's own light, so forms show through as colour
-      const sc = cols / W, picked = gpu.target(cols, rows);
+      // the depth's slope per pixel, and the wash's slow wobble
+      const sc = cols / W, r0 = mulberry32(seed * 53 + 11), ox = r0() * 100, oy = r0() * 100, q = 2.2 / rows;
+      const out = new Float32Array(n * 4), wob = new Float64Array(n);
+      for (let j = 0, k = 0; j < rows; j++) {
+        for (let i = 0; i < cols; i++, k++) {
+          const gx = (D[i < cols - 1 ? k + 1 : k] - D[i > 0 ? k - 1 : k]) * (i > 0 && i < cols - 1 ? 0.5 : 1) * sc;
+          const gy = (D[j < rows - 1 ? k + cols : k] - D[j > 0 ? k - cols : k]) * (j > 0 && j < rows - 1 ? 0.5 : 1) * sc;
+          wob[k] = (valueNoise(i * q + ox, j * q + oy) * 0.65 + valueNoise(i * q * 2.7 + oy, j * q * 2.7 + ox) * 0.35 - 0.5) * 1.3;
+          out.set([D[k], gx, gy, 0], k * 4);
+        }
+      }
+      return { base: out, wobble: wob, G2: frontGrid(D, cols, rows, W, H) };
+    });
+    const F = keptFor(fields, anchor, `${key}|${tone.contrast}|${tone.light}|${tone.invert}`, () => {
+      // the wash also carries the toned picture's own light, so forms show through as colour
+      const picked = gpu.target(cols, rows);
       gpu.draw(PICK, picked, { u_pic: pic, u_full: [W, H] });
       const px = gpu.read(picked) as Uint8Array;
       gpu.release(picked);
       const Lg = new Float32Array(n);
       for (let k = 0; k < n; k++) Lg[k] = (0.2126 * px[k * 4] + 0.7152 * px[k * 4 + 1] + 0.0722 * px[k * 4 + 2]) / 255;
-      const Lgb = blur3(Lg, cols, rows, Math.max(1, Math.round(rows * 0.01))), r0 = mulberry32(seed * 53 + 11), ox = r0() * 100, oy = r0() * 100, q = 2.2 / rows;
-      const out = new Float32Array(n * 4);
-      for (let j = 0, k = 0; j < rows; j++) {
-        for (let i = 0; i < cols; i++, k++) {
-          const gx = (D[i < cols - 1 ? k + 1 : k] - D[i > 0 ? k - 1 : k]) * (i > 0 && i < cols - 1 ? 0.5 : 1) * sc;
-          const gy = (D[j < rows - 1 ? k + cols : k] - D[j > 0 ? k - cols : k]) * (j > 0 && j < rows - 1 ? 0.5 : 1) * sc;
-          const nz = (valueNoise(i * q + ox, j * q + oy) * 0.65 + valueNoise(i * q * 2.7 + oy, j * q * 2.7 + ox) * 0.35 - 0.5) * 1.3 + (Lgb[k] - 0.15) * 0.6;
-          out.set([D[k], gx, gy, nz], k * 4);
-        }
-      }
-      return { F: out, G2: frontGrid(D, cols, rows, W, H) };
+      const Lgb = blur3(Lg, cols, rows, Math.max(1, Math.round(rows * 0.01))), out = new Float32Array(base);
+      for (let k = 0; k < n; k++) out[k * 4 + 3] = wobble[k] + (Lgb[k] - 0.15) * 0.6;
+      return out;
     });
     const at = 0.01 + 0.98 * num(values, "at"), front = keptFor(fronts, anchor, `${key}|${at}`, () => frontAt(G2, at, H));
-    const f = gpu.uploadKept(cols, rows, "rgba32f", F), sd = gpu.uploadKept(front.c2, front.r2, "r32f", front.SD);
-    const rim = gpu.uploadKept(256, 1, "rgba32f", RIM_LUT), wash = gpu.uploadKept(512, 1, "rgba32f", WASH_LUT), wp = H * (0.008 + 0.026 * num(values, "width"));
+    const f = gpu.uploadKept(cols, rows, "rgba32f", F), sd = softened(gpu, front);
+    const rim = gpu.uploadKept(256, 1, "rgba32f", RIM_LUT), wash = gpu.uploadKept(512, 1, "rgba32f", WASH_LUT), wp = H * (THIN + SPAN * num(values, "width"));
     const ew = Math.ceil(W / 4), eh = Math.ceil(H / 4), emit = gpu.target(ew, eh, gpu.float);
     const line = { u_f: f, u_sd: sd, u_rim: rim, u_full: [W, H], u_wp: wp };
     gpu.draw(EMIT, emit, line);

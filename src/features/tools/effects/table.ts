@@ -825,7 +825,6 @@ export const EFFECTS: readonly EffectEntry[] = [
     id: "ridges",
     name: "Ridges",
     category: "drawn",
-    unbuilt: true,
     description: "Stacked lines lifted by the picture, like a relief plot.",
     settings: [
       { type: "number", key: "detail", label: "Lines", min: 20, max: 200, step: 1, value: 70 },

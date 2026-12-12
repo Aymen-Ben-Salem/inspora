@@ -21,6 +21,9 @@ const CASES: Case[] = [
   { name: "oneline", id: "oneline", scale: 2 },
   { name: "oneline-rings-off-centre", id: "oneline", values: { kind: "rings", detail: 40, cx: 0.7, cy: 0.3 }, scale: 2 },
   { name: "oneline-squiggle-inverted", id: "oneline", values: { kind: "squiggle", detail: 60, wave: 1, size: 0.6 }, tone: { invert: true }, scale: 2 },
+  { name: "ridges", id: "ridges", scale: 2 },
+  { name: "ridges-tall-pulsing-fine", id: "ridges", values: { detail: 120, height: 1, pulse: 1, size: 0.6 }, scale: 2 },
+  { name: "ridges-flat-heavy-light", id: "ridges", values: { detail: 30, height: 0.2, size: 3, ink: "#1d1d1f", paper: "#efece4" }, tone: { contrast: 1.4 }, scale: 2 },
   { name: "lines", id: "lines", scale: 2 },
   { name: "lines-wave-tilted", id: "lines", values: { style: "wave", angle: 30, detail: 60 }, scale: 2 },
   { name: "lines-hatch", id: "lines", values: { style: "hatch", detail: 80 }, scale: 2 },
@@ -81,6 +84,8 @@ describe("the Drawn effects", () => {
     ["crosshatch", { pen: "hand" }, 4],
     ["oneline", {}, 4],
     ["oneline", { kind: "squiggle" }, 4],
+    ["ridges", {}, 4],
+    ["ridges", { detail: 120, height: 1, pulse: 1 }, 4],
     ["lines", {}, 2],
     ["lines", { style: "wave", angle: 30 }, 4], // on the card times 2 its slanted lines are under two draft pixels apart, too fine to stay between their four
     ["lines", { style: "angles", detail: 90 }, 4],

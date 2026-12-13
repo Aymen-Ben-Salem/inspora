@@ -18,9 +18,12 @@ const byPart = (by: string | null) => {
   return handle ? `by-${handle}` : "";
 };
 
-/** A picture's or a clip's name: what it is, `-by-<handle>`, then its size, a clip's frame rate or a pair's side. */
-export function mediaFileName({ what, by, width, height, ext, fps, side }: NamedAfter & { width: number; height: number; ext: string; fps?: number; side?: "left" | "right" }): string {
-  return ["inspora", slug(what), byPart(by), `${width}x${height}`, fps ? `${fps}fps` : "", side ?? ""]
+/**
+ * A picture's or a clip's name: what it is, `-by-<handle>`, then its size, a clip's frame rate, a pair's side and a
+ * tag of the tool's own (inspora-riso-1080x1350-before-after.png, inspora-riso-1200x2400-2-of-3.png).
+ */
+export function mediaFileName({ what, by, width, height, ext, fps, side, tag }: NamedAfter & { width: number; height: number; ext: string; fps?: number; side?: "left" | "right"; tag?: string }): string {
+  return ["inspora", slug(what), byPart(by), `${width}x${height}`, fps ? `${fps}fps` : "", side ?? "", tag ? slug(tag) : ""]
     .filter(Boolean)
     .join("-")
     .concat(`.${ext}`);

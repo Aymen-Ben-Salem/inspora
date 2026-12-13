@@ -432,15 +432,16 @@ function readLayer(r: Reader, index: number): Layer {
   const effect = effectById(EFFECT_CODES[r.byte(EFFECT_CODES.length - 1)]);
   if (!effect) throw new Unreadable();
   const flags = r.byte(31);
-  const presetCode = flags & 4 ? r.byte() : -1;
-  const paletteCode = flags & 8 ? r.u16() : -1;
+  const presetCode = flags & 4 ? r.byte(PRESET_CODES.length - 1) : -1;
+  const paletteCode = flags & 8 ? r.u16(PALETTE_CODES.length - 1) : -1;
   const blend: Blend = BLEND_CODES[r.byte(BLEND_CODES.length - 1)];
   const opacity = r.num(UNIT);
   const tone = { ...effect.tone, invert: Boolean(flags & 2) };
   for (const key of TONE_KEYS) tone[key] = r.num(TONE_RANGES[key]);
   const values = readValueSet(r, effect);
   const mask = readMask(r, Boolean(flags & 16));
-  // a credit this version can't name, or a preset made with another effect, is dropped
+  // a code past the tables is no design; a preset made with another effect, or a palette gone from the pool, loses
+  // only its credit
   const post = PRESET_CODES[presetCode] ?? null;
   const preset = presetById(post);
   const palette = PALETTE_CODES[paletteCode] ?? null;

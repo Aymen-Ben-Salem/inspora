@@ -11,7 +11,8 @@ import styles from "../tools.module.css";
 import { Choice, Fold, Slider, Toggle, WordField } from "./controls";
 import type { EditorApi } from "./editor-api";
 import { Tile } from "./tiles";
-import { effectName, layerName } from "./presets-panel";
+import { layerName } from "@/features/tools/effects/presets";
+import { effectName } from "./presets-panel";
 import fx from "./effects.module.css";
 
 // The Adjust tab: your layers (up to four, top first; an effect or preset picked in the sidebar comes in on top, a

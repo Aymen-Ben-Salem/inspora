@@ -3,15 +3,13 @@
 import { decodeDesign, encodeDesign } from "@/features/tools/backgrounds/code/link";
 import { type Design, fromLink } from "@/features/tools/backgrounds/editor-state";
 import type { ToolsAccount } from "../tools-account";
-import { type AccountDesign, type AccountDesigns, type BrowserSaves, type DesignCodec, type SaveFailure as Failure, type SavedStatus as Status, useAccountDesigns } from "../use-account-designs";
+import { type AccountDesign, type AccountDesigns, type BrowserSaves, type DesignCodec, useAccountDesigns } from "../use-account-designs";
 import { type BrowserSave, keepBrowserSaves, readBrowserSaves } from "./editor-storage";
 
 // The Saved view's designs, kept in the account (the tools' shared saved designs, ../use-account-designs.ts): a
 // design travels as its long-link code and its colour locks.
 
 export type SavedPreset = AccountDesign<Design>;
-export type SavedStatus = Status;
-export type SaveFailure = Failure;
 export type SavedDesigns = AccountDesigns<Design>;
 
 const CODEC: DesignCodec<Design> = {

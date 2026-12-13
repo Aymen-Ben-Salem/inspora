@@ -6,7 +6,7 @@ import { isLookId } from "../looks";
 import type { LookId } from "../looks/types";
 import { presetById } from "../presets";
 import { poolPalette } from "../../color/palette-pool";
-import { codeFromHash, fromBase64Url, toBase64Url } from "../../code/base64url";
+import { fromBase64Url, toBase64Url } from "../../code/base64url";
 import { CUSTOM_FRAME_CODE, EFFECT_CODES, FRAME_CODES, LOOK_CODES, PALETTE_CODES, PRESET_CODES } from "./tables";
 
 // The long link: a design as a short binary code in the address's hash (/tools/backgrounds#<code>), so a link
@@ -233,4 +233,3 @@ export function decodeDesign(code: string): LinkDesign | null {
   }
 }
 
-export { codeFromHash };

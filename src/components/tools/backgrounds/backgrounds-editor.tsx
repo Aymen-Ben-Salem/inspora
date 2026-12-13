@@ -50,7 +50,8 @@ import { ARCHIVE_PALETTES, type ArchivePalette } from "@/features/tools/color/ar
 import { publicPalettes } from "@/features/tools/color/palette-pool";
 import { ImagePaletteError, paletteFromImage } from "@/features/tools/color/image-palette";
 import { MAX_COLOURS, MIN_COLOURS, type Swatches as SwatchSet, addColour, hexList, locksFor, removeColour, reverseColours, sameColourSet, setColour, toggleLock } from "@/features/tools/color/palette";
-import { codeFromHash, decodeDesign, encodeDesign } from "@/features/tools/backgrounds/code/link";
+import { decodeDesign, encodeDesign } from "@/features/tools/backgrounds/code/link";
+import { codeFromHash } from "@/features/tools/code/base64url";
 import { type Credit, designCredits } from "@/features/tools/backgrounds/credits";
 import { creditLine as lineOf } from "@/features/tools/credits/credit";
 import {
@@ -76,8 +77,6 @@ import { sharePreview } from "@/features/tools/backgrounds/export/share-preview"
 import { imageSizes } from "@/features/tools/backgrounds/export/sizes";
 import { TAU, type BackgroundDesign, type StillView, lookDesign, queueStill } from "@/features/tools/backgrounds/renderer";
 import { fold, searchWords } from "@/features/tools/search";
-import { createShareLink } from "@/features/tools/shares/actions";
-import type { ShareFailure } from "@/features/tools/shares/service";
 import { chooseRadio, moveRadio, OWN_DISABLED_STATE, Group, Option, OptionGroup, Picker, Switcher, usePhone, useWide } from "../picker";
 import { useToolsAccount } from "../tools-account";
 import { useTouchSlider } from "../touch-slider";
@@ -97,7 +96,8 @@ import { cssStill } from "./live-canvas";
 import { Stage, type StageHandle } from "./stage";
 import { useCodeExport } from "./use-code-export";
 import { useExport } from "./use-export";
-import { type SaveFailure, type SavedPreset, useSavedDesigns } from "./use-saved-designs";
+import { type SavedPreset, useSavedDesigns } from "./use-saved-designs";
+import { copyLink, linkCopiedText, savedFailureText } from "../copy-link";
 import styles from "../tools.module.css";
 
 type Section = "presets" | "shape" | "colours" | "effects" | "export";
@@ -211,21 +211,6 @@ function focusSaved(key: string | undefined, fallback: () => HTMLElement | null)
     const tile = key ? document.querySelector<HTMLElement>(`[data-saved-tile="${key}"]`) : null;
     (tile?.offsetParent ? tile : fallback())?.focus();
   });
-}
-
-/** Why a change to the saved presets didn't go through. */
-function savedFailureText(failure: SaveFailure, doing: string): string {
-  if (failure === "full") return "Your account holds as many saved designs as it can. Remove some to save more.";
-  if (failure === "signed-out") return "Sign in again to keep saving designs.";
-  return `Couldn’t ${doing} just now. Try again.`;
-}
-
-/** Why Copy link gave the long link instead of a short one. */
-function shortLinkFailureText(failure: ShareFailure): string {
-  if (failure === "limited") return "Short links are paused on this account for a while, so the long link is copied.";
-  if (failure === "taken-down") return "This design can’t have a short link, so the long link is copied.";
-  if (failure === "signed-out") return "Sign in again for a short link. The long link is copied.";
-  return "Couldn’t make a short link just now, so the long link is copied.";
 }
 
 /** A name as typed for a saved preset: one line, at most 60 characters (the server cleans it again). */
@@ -558,7 +543,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
       text: `Removed “${item.name}”`,
       undo: () => {
         const fromToast = toastRef.current?.contains(document.activeElement) ?? false;
-        void keepSaved(item.name, item.design, { preset: item, at }).then((failure) => failure && say(savedFailureText(failure, `restore “${item.name}”`)));
+        void keepSaved(item.name, item.design, { item, at }).then((failure) => failure && say(savedFailureText(failure, `restore “${item.name}”`)));
         showToast({ text: `Restored “${item.name}”` });
         // Undo goes with the toast, so its focus moves to the restored preset (or back to the bookmark).
         if (fromToast) focusSaved(item.key, () => saveButton.current);
@@ -577,45 +562,24 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   // server from a picture drawn here; while it's made the clipboard waits (Safari copies only straight from the
   // click), and if it can't be made the long link goes in its place. Signed out: the long link (#<code>), which
   // opens this design for anyone. Where the clipboard is refused, the link goes in the address bar to copy from there.
-  const copyLink = useCallback(async () => {
+  const copyLinkNow = useCallback(async () => {
     if (linkBusy) return;
     const code = encodeDesign(design);
-    const longPath = `${TOOL_PATH}#${code}`;
-    const known = shortLinks.get(code);
-    const making: Promise<{ path: string; failure: ShareFailure | null }> =
-      !account.userId || known
-        ? Promise.resolve({ path: known ?? longPath, failure: null })
-        : Promise.race([(async () => {
-            try {
-              const form = new FormData();
-              form.set("tool", "backgrounds");
-              form.set("code", code);
-              form.set("image", await sharePreview(design), "preview.jpg");
-              const made = await createShareLink(form);
-              if (!made.ok) return { path: longPath, failure: made.reason };
-              shortLinks.set(code, made.path);
-              return { path: made.path, failure: null };
-            } catch {
-              return { path: longPath, failure: "unavailable" as const };
-            }
-          })(),
-          // a slow server: the long link now (a short one made meanwhile is there for the next copy)
-          new Promise<{ path: string; failure: ShareFailure }>((done) => setTimeout(() => done({ path: longPath, failure: "unavailable" }), SHORT_LINK_WAIT_MS)),
-        ]);
     const short = Boolean(account.userId);
+    const known = shortLinks.get(code);
     if (short && !known) setLinkBusy(true);
-    let copied = false;
-    try {
-      const text = making.then(({ path }) => new Blob([window.location.origin + path], { type: "text/plain" }));
-      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
-      else await navigator.clipboard.writeText(await text.then((blob) => blob.text()));
-      copied = true;
-    } catch {
-      copied = false;
-    }
-    const { path, failure } = await making;
+    const { copied, path, failure } = await copyLink({
+      tool: "backgrounds",
+      code,
+      toolPath: TOOL_PATH,
+      short,
+      known,
+      preview: () => sharePreview(design),
+      waitMs: SHORT_LINK_WAIT_MS,
+      onMade: (made) => shortLinks.set(code, made),
+    });
     setLinkBusy(false);
-    if (copied) return say(failure ? shortLinkFailureText(failure) : short ? "Link copied. Its preview shows this design." : "Link copied. It opens this design for anyone.");
+    if (copied) return say(linkCopiedText(failure, short));
     // The address holds the link until the design changes.
     window.history.replaceState(window.history.state, "", path);
     linkCode.current = path.includes("#") ? code : null;
@@ -1316,7 +1280,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
       <>
         <ExportOptions design={design} credits={creditLine} choice={exportChoice} onChange={setExportChoice} exporter={exporter} code={codeExporter} stageRatio={stageRatio} />
         {/* Phones pin only the main action, so the short panel keeps room for the choices; the rest follow them. */}
-        {phone ? <ExportMore choice={exportChoice} exporter={exporter} code={codeExporter} onCopyLink={copyLink} copyingLink={linkBusy} /> : null}
+        {phone ? <ExportMore choice={exportChoice} exporter={exporter} code={codeExporter} onCopyLink={copyLinkNow} copyingLink={linkBusy} /> : null}
       </>
     ),
   };
@@ -1511,7 +1475,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
         top={panelTop}
         scrollRef={panelScroll}
         exportKind={exportChoice.kind}
-        foot={section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} code={codeExporter} onCopyLink={copyLink} copyingLink={linkBusy} more={!phone} /> : null}
+        foot={section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} code={codeExporter} onCopyLink={copyLinkNow} copyingLink={linkBusy} more={!phone} /> : null}
       >
         {body[section]()}
       </Panel>

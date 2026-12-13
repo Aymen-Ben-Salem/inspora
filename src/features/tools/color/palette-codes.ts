@@ -1,8 +1,8 @@
-// The numbers links give the palettes from works in the shared pool (palette-pool.ts), in both tools: code 1, 2, 3…
-// is the palette at that place here (0 is none). Backgrounds' 23 palettes come first, as its links have always
-// named them. The list only ever grows: never reorder or remove an entry, or old links change meaning; a palette
-// gone from the pool keeps its place, and a link naming it loses only that credit. A test checks that every
-// palette in the pool has a place.
+// The numbers links give the palettes from works in the shared pool (palette-pool.ts), in both tools: each tool's
+// code numbers them by their place here (Backgrounds from 1, with 0 for none; Image Effects from 0, behind a flag).
+// Backgrounds' 23 palettes come first, as its links have always named them. The list only ever grows: never reorder
+// or remove an entry, or old links change meaning; a palette gone from the pool keeps its place, and a link naming it
+// loses only that credit. A test checks that every palette in the pool has a place.
 
 /** Palettes from works, by their post. */
 export const PALETTE_CODES = [

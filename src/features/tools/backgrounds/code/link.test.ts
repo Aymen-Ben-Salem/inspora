@@ -7,7 +7,8 @@ import type { EffectSetting } from "../effects/types";
 import { PLACEMENTS, RATIO_FRAMES, type Frame } from "../frames";
 import { LOOK_IDS } from "../looks/types";
 import { PRESETS, presetById, presetDesign } from "../presets";
-import { LINK_VERSION, MAX_CODE_LENGTH, codeFromHash, decodeDesign, encodeDesign, type LinkDesign } from "./link";
+import { codeFromHash } from "../../code/base64url";
+import { LINK_VERSION, MAX_CODE_LENGTH, decodeDesign, encodeDesign, type LinkDesign } from "./link";
 import { CUSTOM_FRAME_CODE, EFFECT_CODES, FRAME_CODES, LOOK_CODES, PALETTE_CODES, PRESET_CODES } from "./tables";
 
 // The tables as version 1 shipped them. Links store these numbers, so the tables may only grow: each must still

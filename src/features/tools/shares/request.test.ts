@@ -5,7 +5,7 @@ import { HOUSE_PRESETS, presetDesign } from "../backgrounds/presets";
 import { encodeDesign as encodeEffects } from "../effects/code/link";
 import { DEFAULT_MASK, initialDesign, newText } from "../effects/design";
 import { EFFECTS_FORMAT } from "../effects/format";
-import { INLINE_CODE, NO_SHARE, shareHeader } from "./header";
+import { MAX_INLINE_CODE_LENGTH, NO_SHARE, shareHeader } from "./header";
 import type { OpenShare } from "./open";
 import { shareFromHeader, shareFromRequest } from "./request";
 
@@ -25,17 +25,17 @@ const big = encodeEffects({ ...base, layers: [{ ...base.layers[0], mask: { ...DE
 
 describe("a short link's request header", () => {
   it("carries a short code to the page, as Backgrounds' always are", () => {
-    expect(folio.length).toBeLessThan(INLINE_CODE);
+    expect(folio.length).toBeLessThan(MAX_INLINE_CODE_LENGTH);
     expect(shareFromHeader(shareHeader({ kind: "live", share: live("backgrounds", folio) }), "backgrounds", BACKGROUNDS_FORMAT)).toEqual(live("backgrounds", folio));
     expect(shareFromHeader(shareHeader({ kind: "live", share: live("effects", small) }), "effects", EFFECTS_FORMAT)).toEqual(live("effects", small));
   });
 
   it("stays under 4 KB with the longest title, and names a long code's link without it", async () => {
     const longest = { ...live("effects", big), title: "ÿ".repeat(300) };
-    expect(big.length).toBeGreaterThan(INLINE_CODE);
+    expect(big.length).toBeGreaterThan(MAX_INLINE_CODE_LENGTH);
     const header = shareHeader({ kind: "live", share: longest });
     expect(header.length).toBeLessThan(4096);
-    expect(shareHeader({ kind: "live", share: { ...longest, code: "A".repeat(INLINE_CODE) } }).length).toBeLessThan(4096);
+    expect(shareHeader({ kind: "live", share: { ...longest, code: "A".repeat(MAX_INLINE_CODE_LENGTH) } }).length).toBeLessThan(4096);
     expect(shareFromHeader(header, "effects", EFFECTS_FORMAT)).toBeNull();
     const lookUp = vi.fn(async () => ({ kind: "live" as const, share: longest }));
     expect(await shareFromRequest(header, "effects", EFFECTS_FORMAT, lookUp)).toEqual(longest);

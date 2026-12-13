@@ -1,7 +1,8 @@
 "use client";
 
 import { type CodeDesign, decodeDesign, encodeDesign } from "@/features/tools/effects/code/link";
-import { CENTRED, type Design, type Framing, clampFraming } from "@/features/tools/effects/design";
+import { CENTRED, type Design, type Framing, MAX_ZOOM, clampFraming } from "@/features/tools/effects/design";
+import { hash } from "@/features/tools/effects/engine/layers";
 import { OPENING_IMAGE } from "@/features/tools/effects/library";
 import { layerName } from "@/features/tools/effects/presets";
 import { ID, isObject, num } from "@/features/tools/effects/read";
@@ -52,29 +53,15 @@ export function clearAddressDesign() {
 
 // ---------- the picture notes: which of your pictures a design was made on, kept in this browser only ----------
 
-/** A framing kept in this browser, read as strictly as a code's. */
+/** A framing kept in this browser, read as strictly as a code's (code/link.ts): offsets within half the picture. */
 function readFraming(value: unknown): Framing {
   const framing = isObject(value) ? value : {};
-  return clampFraming({ x: num(framing.x, -1, 1, 0), y: num(framing.y, -1, 1, 0), zoom: num(framing.zoom, 1, 4, 1) });
+  return clampFraming({ x: num(framing.x, -0.5, 0.5, 0), y: num(framing.y, -0.5, 0.5, 0), zoom: num(framing.zoom, 1, MAX_ZOOM, 1) });
 }
 
 const NOTES_KEY = "inspora.effects.picture-notes.v1";
 const MOST_NOTES = 300;
 type Note = { picture: string; framing: Framing };
-
-/** A short, fixed name for a code (cyrb53): the notes are found by it, without keeping whole codes. */
-function codeName(code: string): string {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
-  for (let i = 0; i < code.length; i++) {
-    const c = code.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 2654435761);
-    h2 = Math.imul(h2 ^ c, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
-}
 
 function readNotes(): [string, Note][] {
   try {
@@ -91,14 +78,14 @@ function readNotes(): [string, Note][] {
 
 /** Notes, in this browser, that a design (by its code) was made on one of your pictures, framed so. Newest first. */
 function notePicture(code: string, note: Note) {
-  const name = codeName(code);
+  const name = hash(code); // a short name for the code (cyrb53): notes don't keep whole codes
   const notes = [[name, note] as const, ...readNotes().filter(([n]) => n !== name)].slice(0, MOST_NOTES);
   keep(NOTES_KEY, JSON.stringify(notes.map(([n, { picture, framing }]) => [n, picture, framing])));
 }
 
 /** The picture of yours a design (by its code) was made on in this browser, if it noted one. */
 function notedPicture(code: string): Note | null {
-  const name = codeName(code);
+  const name = hash(code);
   return readNotes().find(([n]) => n === name)?.[1] ?? null;
 }
 

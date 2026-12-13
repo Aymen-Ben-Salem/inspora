@@ -17,7 +17,7 @@ export const EFFECT_CODES = [
   "mosaic", "cutout", "paper", "flow",
 ] as const;
 
-/** Presets after works, by their post, code 1, 2, 3… (0 is none). */
+/** Presets after works, by their post: a layer's preset code is its place here, from 0 (code/link.ts flags whether one follows). */
 export const PRESET_CODES = [
   "footer-section", "fitness-and-healthcare-brand", "minimalist-quantum", "storage-scanne", "day-night-toggle",
   "hero-section1", "heart-rate-tracker", "grassland-special", "shark-on-vacation", "crumpled-piece-of-paper",

@@ -12,12 +12,12 @@ export const NO_SHARE = "missing";
  * Effects code can be far longer (painted masks, text), so the header names that link without it, and the page reads
  * its code from the database (request.ts).
  */
-export const INLINE_CODE = 1536;
+export const MAX_INLINE_CODE_LENGTH = 1536;
 
 /** The header's value for what the proxy found (a live link or nothing). */
 export function shareHeader(lookup: Exclude<ShareLookup, { kind: "not-found" }>): string {
   if (lookup.kind === "missing") return NO_SHARE;
   const { id, code, title, previewKey } = lookup.share;
-  const fields = code.length <= INLINE_CODE ? { id, code, title, previewKey } : { id, title, previewKey };
+  const fields = code.length <= MAX_INLINE_CODE_LENGTH ? { id, code, title, previewKey } : { id, title, previewKey };
   return Buffer.from(JSON.stringify(fields), "utf8").toString("base64url");
 }

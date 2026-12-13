@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { PALETTE_CODES } from "../../color/palette-codes";
 import { PALETTE_POOL } from "../../color/palette-pool";
@@ -241,6 +242,27 @@ describe("a code that isn't a design", () => {
     expect(decodeDesign(toBase64Url([...plain.slice(0, 5), 0x80, 0x00, ...plain.slice(6)]))).toBeNull();
   });
 
+  it("is refused with a preset or a palette past its table", () => {
+    // the layer's effect, its flags, then the preset (a byte) and the palette (16 bits), each only with its flag
+    const presetAt = 13;
+    const preset = WORK_PRESETS[0];
+    const withPreset = fromBase64Url(encodeDesign({ ...initialDesign(), layers: [presetLayer(preset, "l0")], texts: [] }))!;
+    expect(withPreset[presetAt]).toBe((PRESET_CODES as readonly string[]).indexOf(preset.post));
+    const presetAs = (code: number) => decodeDesign(toBase64Url(withPreset.map((b, i) => (i === presetAt ? code : b))));
+    expect(presetAs(PRESET_CODES.length)).toBeNull();
+    expect(presetAs(255)).toBeNull();
+    // the last code in the table reads (a preset made with another effect loses only its credit)
+    expect(presetAs(PRESET_CODES.length - 1)).not.toBeNull();
+    const palette = PALETTE_POOL[3];
+    const layer = { ...newLayer("duotone", "l0"), palette: palette.post };
+    const withPalette = fromBase64Url(encodeDesign({ ...initialDesign(), layers: [layer], texts: [] }))!;
+    const paletteAs = (code: number) => decodeDesign(toBase64Url(withPalette.map((b, i) => (i === presetAt ? code >> 8 : i === presetAt + 1 ? code & 255 : b))));
+    expect(((withPalette[presetAt] << 8) | withPalette[presetAt + 1])).toBe((PALETTE_CODES as readonly string[]).indexOf(palette.post));
+    expect(paletteAs(PALETTE_CODES.length)).toBeNull();
+    expect(paletteAs(65535)).toBeNull();
+    expect(paletteAs(PALETTE_CODES.length - 1)).not.toBeNull();
+  });
+
   it("is refused with an effect, a font or a setting it can't name", () => {
     const one = { ...initialDesign(), layers: [newLayer("halftone", "l0")], texts: [] };
     const layerBytes = fromBase64Url(encodeDesign(one))!;
@@ -321,9 +343,26 @@ describe("the code's tables", () => {
     expect(PALETTE_CODES.length).toBeLessThanOrEqual(65536);
   });
 
-  it("start as they shipped", () => {
-    expect(EFFECT_CODES.slice(0, 3)).toEqual(["halftone", "barrier", "gooey"]);
-    expect(LIBRARY_CODES.length).toBeGreaterThanOrEqual(513);
+  it("keep every place they shipped with: a test of only ever adding to them", () => {
+    // Each table's first entries, as this version shipped them, by fingerprint. Adding entries at the end keeps these;
+    // reordering, renaming or removing any changes one, and would change what old links and saved designs mean.
+    const shipped: [readonly string[], number, string][] = [
+      [EFFECT_CODES, 80, "05cb6965241e2412"],
+      [PRESET_CODES, 74, "21346bb38c1b7612"],
+      [LIBRARY_CODES, 513, "67b4f19e2b522b46"],
+      [FONT_CODES, 82, "d9c4e7e70be84ec8"],
+      [PALETTE_CODES, 107, "2317918116372f55"],
+      [FRAME_CODES, 10, "e300cad2dd391440"],
+      [BLEND_CODES, 10, "288512ac28a811f6"],
+      [MASK_CODES, 5, "6808ebfb0a8c51b7"],
+      [BAND_CODES, 3, "637338144c472075"],
+      [ALIGN_CODES, 3, "75d226d3348b5708"],
+      [PLACEMENT_CODES, 3, "007e202a80731482"],
+    ];
+    for (const [table, length, fingerprint] of shipped) {
+      expect(table.length).toBeGreaterThanOrEqual(length);
+      expect(createHash("sha256").update(JSON.stringify(table.slice(0, length))).digest("hex").slice(0, 16), table.slice(0, 3).join(", ")).toBe(fingerprint);
+    }
     expect(LIBRARY_CODES).toContain(OPENING_IMAGE);
   });
 });

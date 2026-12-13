@@ -29,7 +29,7 @@ export type BrowserSaves<D, Item extends { name: string; design: D } = { name: s
 };
 
 type Change<D> =
-  | { kind: "save"; key: string; preset: AccountDesign<D>; at: number }
+  | { kind: "save"; key: string; item: AccountDesign<D>; at: number }
   | { kind: "remove"; id: string }
   | { kind: "rename"; id: string; name: string };
 
@@ -49,7 +49,7 @@ const insertAt = <T,>(items: T[], at: number, item: T) => [...items.slice(0, at)
 function shown<D>(server: AccountDesign<D>[], pending: Change<D>[]): AccountDesign<D>[] {
   let items = server;
   for (const change of pending) {
-    if (change.kind === "save") items = insertAt(items.filter((p) => p.key !== change.key), change.at, change.preset);
+    if (change.kind === "save") items = insertAt(items.filter((p) => p.key !== change.key), change.at, change.item);
     else if (change.kind === "remove") items = items.filter((p) => p.id !== change.id);
     else items = items.map((p) => (p.id === change.id ? { ...p, name: change.name } : p));
   }
@@ -84,7 +84,7 @@ export type AccountDesigns<D> = {
   status: SavedStatus;
   items: AccountDesign<D>[];
   /** Saves a design (or, with `back`, puts a removed one back where it was); null when kept, else why not. */
-  save: (name: string, design: D, back?: { preset: AccountDesign<D>; at: number }) => Promise<SaveFailure | null>;
+  save: (name: string, design: D, back?: { item: AccountDesign<D>; at: number }) => Promise<SaveFailure | null>;
   remove: (item: AccountDesign<D>) => Promise<SaveFailure | null>;
   rename: (item: AccountDesign<D>, name: string) => Promise<SaveFailure | null>;
   retry: () => void;
@@ -114,7 +114,7 @@ export function useAccountDesigns<D, Item extends { name: string; design: D }>(
     ownerNow.current = owner;
   });
 
-  const presetOf = useCallback((saved: SavedDesign, key = saved.id): AccountDesign<D> | null => {
+  const itemOf = useCallback((saved: SavedDesign, key = saved.id): AccountDesign<D> | null => {
     const design = codec.read(saved);
     return design && { key, id: saved.id, name: saved.name, design, savedAt: saved.savedAt };
   }, [codec]);
@@ -126,10 +126,10 @@ export function useAccountDesigns<D, Item extends { name: string; design: D }>(
       if (ownerNow.current !== who) return;
       if (!result?.ok) return dispatch({ type: "failed", owner: who });
       if (settled.current !== before) continue; // a change landed while this was read: read again
-      dispatch({ type: "loaded", owner: who, items: result.designs.flatMap((d) => presetOf(d) ?? []) });
+      dispatch({ type: "loaded", owner: who, items: result.designs.flatMap((d) => itemOf(d) ?? []) });
       return;
     }
-  }, [tool, presetOf]);
+  }, [tool, itemOf]);
 
   // Saves this browser made before they were kept in the account move into it, oldest first, once per visit.
   const moveBrowserSaves = useCallback(async (who: string) => {
@@ -171,22 +171,22 @@ export function useAccountDesigns<D, Item extends { name: string; design: D }>(
       dispatch({ type: "begin", owner: who, change: next });
       const result = await send().catch(() => ({ ok: false as const, reason: "unavailable" as const }));
       settled.current++;
-      const kept = result.ok && result.design ? presetOf(result.design, keyFor ?? result.design.id) : null;
+      const kept = result.ok && result.design ? itemOf(result.design, keyFor ?? result.design.id) : null;
       dispatch({ type: "settle", owner: who, change: next, kept, ok: result.ok });
       return result.ok ? null : result.reason;
     },
-    [presetOf],
+    [itemOf],
   );
 
   const save = useCallback<AccountDesigns<D>["save"]>(
     (name, design, back) => {
       if (!owner) return Promise.resolve("signed-out");
-      const key = back?.preset.key ?? `new-${++made}`;
-      const preset: AccountDesign<D> = back ? { ...back.preset, id: null } : { key, id: null, name, design, savedAt: new Date().toISOString() };
+      const key = back?.item.key ?? `new-${++made}`;
+      const item: AccountDesign<D> = back ? { ...back.item, id: null } : { key, id: null, name, design, savedAt: new Date().toISOString() };
       return change(
         owner,
-        { kind: "save", key, preset, at: back?.at ?? 0 },
-        () => saveMyDesign({ tool, name, ...codec.write(design), savedAt: back?.preset.savedAt }),
+        { kind: "save", key, item, at: back?.at ?? 0 },
+        () => saveMyDesign({ tool, name, ...codec.write(design), savedAt: back?.item.savedAt }),
         key,
       );
     },

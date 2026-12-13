@@ -8,7 +8,7 @@ import type { Works } from "@/features/tools/credits/works";
 import { workHref } from "@/features/tools/credits/works";
 import { offeredWorkPresets } from "@/features/tools/effects/built";
 import { type Layer, presetLayer } from "@/features/tools/effects/design";
-import { type PresetId, layerName, presetById, presetName } from "@/features/tools/effects/presets";
+import { type PresetId, presetById, presetName } from "@/features/tools/effects/presets";
 import { fold } from "@/features/tools/search";
 import { effectById } from "@/features/tools/effects/table";
 import styles from "../tools.module.css";
@@ -41,8 +41,6 @@ export type PresetItem = {
 
 /** A layer's effect's name: Adjust lists every layer by it, a preset's too (with the preset's name under it). */
 export const effectName = (layer: { effect: string }) => effectById(layer.effect)?.name ?? layer.effect;
-/** A layer as the messages and saved designs name it: its preset's name when it came from one, else its effect's. */
-export { layerName };
 
 // One layer per preset for its tiles, made once: a new layer id would draw the tile again.
 const presetTiles = new Map<string, Layer[]>();

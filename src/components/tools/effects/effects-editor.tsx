@@ -60,15 +60,13 @@ import { type Action, type Change, canRedo, canUndo, editorReducer, startEditor 
 import type { TextBox } from "@/features/tools/effects/engine";
 import { OPENING_IMAGE } from "@/features/tools/effects/library";
 import { scaledNote } from "@/features/tools/effects/pictures/intake";
-import { presetName } from "@/features/tools/effects/presets";
+import { layerName, presetName } from "@/features/tools/effects/presets";
 import { type Aim, defaultAim } from "@/features/tools/effects/export/zoom";
 import { fitFraming } from "@/features/tools/effects/stage";
 import { remix, variations } from "@/features/tools/effects/takes";
 import { effectById } from "@/features/tools/effects/table";
 import { codeFromHash } from "@/features/tools/code/base64url";
 import { encodeDesign } from "@/features/tools/effects/code/link";
-import { createShareLink } from "@/features/tools/shares/actions";
-import type { ShareFailure } from "@/features/tools/shares/service";
 import { moveRadio, Option, OptionGroup, Picker, usePhone, useWide } from "../picker";
 import { keptValue, useWriteBehind } from "../browser-storage";
 import { ExportKinds } from "../export-frame";
@@ -86,11 +84,11 @@ import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportMore, ExportOpt
 import { ImagePanel, LibrarySheet, ViewAllFoot } from "./image-panel";
 import { useOwnImages } from "./own-images";
 import { enginePicture, pictureColours, pictureSource } from "./pictures";
-import { PresetViewer, layerName, presetItems } from "./presets-panel";
+import { PresetViewer, presetItems } from "./presets-panel";
 import { type SavedDesign, TOOL_PATH, clearAddressDesign, designKey, holdSaveForSignIn, keepDraft, mockupSaveCount, openCode, readDraft, savedName, storeCode, takeHeldSave, useSavedDesigns } from "./design-storage";
 import { sharePreview } from "./share-preview";
 import { useToolsAccount } from "../tools-account";
-import type { SaveFailure } from "../use-account-designs";
+import { copyLink, linkCopiedText, savedFailureText } from "../copy-link";
 import { type SidebarView, useSidebar } from "./sidebar";
 import { Stage, type StageTool } from "./stage";
 import { TextPanel } from "./text-panel";
@@ -174,22 +172,10 @@ function keyRows(apple: boolean): { title: string; rows: [string, string][] }[] 
   ];
 }
 
-/** Why a change to the saved designs didn't go through. */
-function savedFailureText(failure: SaveFailure, doing: string): string {
-  if (failure === "full") return "Your account holds as many saved designs as it can. Remove some to save more.";
-  if (failure === "signed-out") return "Sign in again to keep saving designs.";
-  return `Couldn’t ${doing} just now. Try again.`;
-}
-
-/** Why Copy link gave the long link instead of a short one. */
-function shortLinkFailureText(failure: ShareFailure): string {
-  if (failure === "limited") return "Short links are paused on this account for a while, so the long link is copied.";
-  if (failure === "taken-down") return "This design can’t have a short link, so the long link is copied.";
-  if (failure === "signed-out") return "Sign in again for a short link. The long link is copied.";
-  return "Couldn’t make a short link just now, so the long link is copied.";
-}
-
-/** Copy link waits this long for a short link, then copies the long one. */
+/**
+ * Copy link waits this long for a short link, then copies the long one. Longer than Backgrounds' 5 s: the preview
+ * starts an engine of its own and loads the full-size picture before the server sees it.
+ */
 const SHORT_LINK_WAIT_MS = 8000;
 /** A link's design made on someone's own picture shows on the opening picture, and says so. */
 const ON_OUR_PICTURE = "This design was made on someone’s own picture, so it’s on an Inspora picture. Add yours to see it there.";
@@ -434,7 +420,7 @@ export function EffectsEditor({ works, media, share }: Props) {
     showToast({
       text: `Removed “${item.name}”`,
       undo: () => {
-        void saved.save(item.name, item.design, { preset: item, at }).then((failure) => failure && say(savedFailureText(failure, `restore “${item.name}”`)));
+        void saved.save(item.name, item.design, { item, at }).then((failure) => failure && say(savedFailureText(failure, `restore “${item.name}”`)));
         showToast({ text: `Restored “${item.name}”` });
       },
     });
@@ -747,45 +733,24 @@ export function EffectsEditor({ works, media, share }: Props) {
   const [linkBusy, setLinkBusy] = useState(false);
   // Short links made in this visit, by design code: copying the same design again gives the same link at once.
   const [shortLinks] = useState(() => new Map<string, string>(share && share !== "missing" ? [[share.code, `${TOOL_PATH}/s/${share.id}`]] : []));
-  const copyLink = useCallback(async () => {
+  const copyLinkNow = useCallback(async () => {
     if (linkBusy) return;
     const code = storeCode(latest.current);
-    const longPath = `${TOOL_PATH}#${code}`;
-    const known = shortLinks.get(code);
-    const making: Promise<{ path: string; failure: ShareFailure | null }> =
-      !account.userId || known
-        ? Promise.resolve({ path: known ?? longPath, failure: null })
-        : Promise.race([(async () => {
-            try {
-              const form = new FormData();
-              form.set("tool", "effects");
-              form.set("code", code);
-              form.set("image", await sharePreview(code, media), "preview.jpg");
-              const made = await createShareLink(form);
-              if (!made.ok) return { path: longPath, failure: made.reason };
-              shortLinks.set(code, made.path);
-              return { path: made.path, failure: null };
-            } catch {
-              return { path: longPath, failure: "unavailable" as const };
-            }
-          })(),
-          // a slow server: the long link now (a short one made meanwhile is there for the next copy)
-          new Promise<{ path: string; failure: ShareFailure }>((done) => setTimeout(() => done({ path: longPath, failure: "unavailable" }), SHORT_LINK_WAIT_MS)),
-        ]);
     const short = Boolean(account.userId);
+    const known = shortLinks.get(code);
     if (short && !known) setLinkBusy(true);
-    let copied = false;
-    try {
-      const text = making.then(({ path }) => new Blob([window.location.origin + path], { type: "text/plain" }));
-      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
-      else await navigator.clipboard.writeText(await text.then((blob) => blob.text()));
-      copied = true;
-    } catch {
-      copied = false;
-    }
-    const { path, failure } = await making;
+    const { copied, path, failure } = await copyLink({
+      tool: "effects",
+      code,
+      toolPath: TOOL_PATH,
+      short,
+      known,
+      preview: () => sharePreview(code, media),
+      waitMs: SHORT_LINK_WAIT_MS,
+      onMade: (made) => shortLinks.set(code, made),
+    });
     setLinkBusy(false);
-    if (copied) return say(failure ? shortLinkFailureText(failure) : short ? "Link copied. Its preview shows this design." : "Link copied. It opens this design for anyone.");
+    if (copied) return say(linkCopiedText(failure, short));
     // The address holds the link until the design changes.
     window.history.replaceState(window.history.state, "", path);
     linkCode.current = path.includes("#") ? code : null;
@@ -864,7 +829,7 @@ export function EffectsEditor({ works, media, share }: Props) {
           playing={stillPlaying}
           onPlay={() => setPlaying(!stillPlaying)}
         />
-        {phone ? <ExportMore choice={exportChoice} exporter={exporter} phone onMockup={comesLater} onCopyLink={copyLink} copyingLink={linkBusy} /> : null}
+        {phone ? <ExportMore choice={exportChoice} exporter={exporter} phone onMockup={comesLater} onCopyLink={copyLinkNow} copyingLink={linkBusy} /> : null}
       </>
     ),
   };
@@ -1094,7 +1059,7 @@ export function EffectsEditor({ works, media, share }: Props) {
         exportKind={exportChoice.kind}
         foot={
           <>
-            {section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} phone={phone} summary={summary} more={!phone} onMockup={comesLater} onCopyLink={copyLink} copyingLink={linkBusy} /> : null}
+            {section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} phone={phone} summary={summary} more={!phone} onMockup={comesLater} onCopyLink={copyLinkNow} copyingLink={linkBusy} /> : null}
             {section === "image" && !phone ? <ViewAllFoot onViewAll={() => setSheetOpen(true)} /> : null}
           </>
         }

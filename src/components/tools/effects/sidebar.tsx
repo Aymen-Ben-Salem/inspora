@@ -192,6 +192,8 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
   const [filter, setFilter] = useState<Filter>("all");
   const [searchFocused, setSearchFocused] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  // a rename ends once: Enter ends it by leaving the field, Escape drops it (and the field's leaving after)
+  const renameDropped = useRef(false);
   // Favourites and Recent hold still while the mouse is over the effects, so no tile moves under a click.
   const [held, setHeld] = useState<{ favourites: readonly string[]; recent: readonly string[] } | null>(null);
   // Below 1200px a pick moves to the Adjust tab, taking the effects away from under the mouse with no pointerleave:
@@ -440,18 +442,21 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
                         autoComplete="off"
                         spellCheck={false}
                         enterKeyHint="done"
-                        onFocus={(event) => event.currentTarget.select()}
+                        onFocus={(event) => {
+                          renameDropped.current = false;
+                          event.currentTarget.select();
+                        }}
                         onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            const name = event.currentTarget.value.replace(/\s+/g, " ").trim();
-                            if (name && name !== item.name) onRename(item, name);
-                            setRenaming(null);
-                          } else if (event.key === "Escape") {
+                          if (event.key === "Enter") event.currentTarget.blur();
+                          else if (event.key === "Escape") {
                             event.stopPropagation();
+                            renameDropped.current = true;
                             setRenaming(null);
                           }
                         }}
                         onBlur={(event) => {
+                          if (renameDropped.current) return;
+                          renameDropped.current = true;
                           const name = event.currentTarget.value.replace(/\s+/g, " ").trim();
                           if (name && name !== item.name) onRename(item, name);
                           setRenaming(null);

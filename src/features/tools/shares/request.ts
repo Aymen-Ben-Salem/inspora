@@ -39,6 +39,7 @@ export async function shareFromRequest(value: string | null, tool: ToolSlug, for
   if (inline) return inline;
   const fields = headerFields(value, tool);
   if (!fields || fields.code !== undefined) return null;
+  // the lookup reads the stored code with the same format, as strictly as the header's
   const found = await lookUp(tool, fields.id);
   return found.kind === "live" ? found.share : null;
 }

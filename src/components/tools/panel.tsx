@@ -115,7 +115,7 @@ export type Tab<S extends string> = { id: S; label: string; icon: LucideIcon };
  * The rail's tabs and the panel they show. The tab chosen shows, else `opening` (the one last open in this browser,
  * say), else the rail's first. While Export is open, the rail's chip stays on the part of the design last edited
  * (`firstEdited` before any is). On a computer the chosen tab, clicked again, hides the panel; a newly chosen tab
- * starts at its top. `onOpen` hears every tab opened; `onChoose` every click on one, first.
+ * starts at its top. `onOpen` hears every tab opened; `onChoose` every click on one, or arrow key to one, first.
  */
 export function useSections<S extends string>({ tabs, opening, firstEdited = null, phone, scrollRef, onOpen, onChoose }: {
   tabs: readonly Tab<S>[];
@@ -155,6 +155,8 @@ export function useSections<S extends string>({ tabs, opening, firstEdited = nul
     if (!offset) return;
     event.preventDefault();
     const next = tabs[Math.max(0, Math.min(tabs.length - 1, index + offset))].id;
+    // a tab chosen by key ends a hover's try as a click does (its tile may go with the old part)
+    onChoose?.();
     openSection(next);
     event.currentTarget.querySelector<HTMLElement>(`#tab-${next}`)?.focus();
   };

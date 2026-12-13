@@ -264,7 +264,7 @@ describe("a design kept in this browser", () => {
 
   it("gives a design from before round 4 its preset on the first layer of the preset's effect", () => {
     const preset = WORK_PRESETS[0];
-    const read = readDesign({ picture: { kind: "library", id: "owl" }, layers: [{ effect: "riso" }, { effect: preset.effect }, { effect: preset.effect }], texts: [], origin: { preset: preset.post, palette: null } })!;
+    const read = readDesign({ picture: { kind: "library", id: "owl" }, layers: [{ effect: "riso" }, { effect: preset.effect, values: preset.values, tone: preset.tone }, { effect: preset.effect }], texts: [], origin: { preset: preset.post, palette: null } })!;
     expect(read.layers.map((l) => l.preset)).toEqual([null, preset.post, null]);
   });
 
@@ -291,6 +291,17 @@ describe("a design kept in this browser", () => {
     expect(read.layers[0].values.ink).toBe(defaultValues(effectById("halftone")!).ink);
     expect(read.texts[0]).toMatchObject({ font: "grotesk", colour: "#ffffff" });
     expect(read.texts[0].text).toHaveLength(200);
-    expect(read.origin).toEqual({ palette: null });
+    expect(read.layers.map((l) => l.palette)).toEqual([null, null, null]);
+    expect(read).not.toHaveProperty("origin");
+  });
+
+  it("gives a design from before ticket 13 its palette on each layer whose colours are all the palette's", () => {
+    // "7-8", one of the pool's palettes
+    const ownColours = { colour: "ink", ink: "#0b252d", paper: "#fefefe" };
+    const read = readDesign({ picture: { kind: "library", id: "owl" }, layers: [{ effect: "halftone", values: ownColours }, { effect: "halftone" }], texts: [], origin: { palette: "7-8" } })!;
+    expect(read.layers.map((l) => l.palette)).toEqual(["7-8", null]);
+    // a layer names its own, kept only when the pool holds it
+    const own = readDesign({ picture: { kind: "library", id: "owl" }, layers: [{ effect: "halftone", values: ownColours, palette: "7-8" }, { effect: "halftone", values: ownColours, palette: "nope" }], texts: [] })!;
+    expect(own.layers.map((l) => l.palette)).toEqual(["7-8", null]);
   });
 });

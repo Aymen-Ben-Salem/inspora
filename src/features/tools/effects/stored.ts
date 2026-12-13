@@ -1,5 +1,7 @@
 import { BLENDS, type Design, type Frame, FRAMES, type Layer, MASK_GRID, MASK_KINDS, type Mask, MAX_LAYERS, SPLITS, type ToneBand, CENTRED, DEFAULT_MASK, clampFraming, readValues } from "./design";
 import { libraryImage } from "./library";
+import { poolPalette } from "../color/palette-pool";
+import { settleCredits } from "./credits";
 import { presetById } from "./presets";
 import { ID, isObject, num } from "./read";
 import { effectById } from "./table";
@@ -48,6 +50,8 @@ function readLayer(value: unknown, index: number): Layer | null {
     id: typeof value.id === "string" && /^[a-z0-9-]{1,40}$/.test(value.id) ? value.id : `l${index}`,
     effect: effect.id,
     preset: preset?.kind === "work" && preset.effect === effect.id ? preset.post : null,
+    // a palette of the pool its colours were taken from (settled against its colours in readDesign)
+    palette: typeof value.palette === "string" && poolPalette(value.palette) ? value.palette : null,
     values,
     tone,
     blend: BLENDS.some((b) => b.id === value.blend) ? (value.blend as Layer["blend"]) : "source-over",
@@ -79,12 +83,14 @@ export function readDesign(value: unknown, ownImages: readonly string[] = []): D
     const at = layers.findIndex((l) => l.effect === old.effect);
     if (at >= 0) layers[at] = { ...layers[at], preset: old.post };
   }
-  return {
+  // Before ticket 13 a design named one palette for all its layers: it goes to each layer whose colours are all its own.
+  const palette = typeof origin.palette === "string" ? poolPalette(origin.palette) : undefined;
+  if (palette && !layers.some((l) => l.palette !== null)) layers.forEach((layer, i) => (layers[i] = { ...layer, palette: palette.post }));
+  return settleCredits({
     picture: ref,
     frame: typeof value.frame === "string" && FRAME_IDS.includes(value.frame) ? (value.frame as Frame) : "fill",
     framing: clampFraming({ x: num(framing.x, -1, 1, 0), y: num(framing.y, -1, 1, 0), zoom: num(framing.zoom, 1, 4, CENTRED.zoom) }),
     layers,
     texts: readTexts(value.texts),
-    origin: { palette: typeof origin.palette === "string" && /^[a-z0-9-]{1,120}$/.test(origin.palette) ? origin.palette : null },
-  };
+  });
 }

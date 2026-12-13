@@ -1,14 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowLeftRight, Hash, ImageUp, RotateCcw, Shuffle } from "lucide-react";
-import { ARCHIVE_PALETTES } from "@/features/tools/color/archive-palettes";
+import { ArrowLeftRight, Hash, ImageUp, Plus, RotateCcw, Shuffle, X } from "lucide-react";
 import { hexList } from "@/features/tools/color/palette";
-import { shuffleColours } from "@/features/tools/color/shuffle";
+import { publicPalettes } from "@/features/tools/color/palette-pool";
 import { builtOptions } from "@/features/tools/effects/built";
+import { type ColourSource, fromHexList, layerColours, palColours, paletteIsMap, reversed, shuffled, swatchRoles, switchSource, withPalette } from "@/features/tools/effects/colours";
 import { type Layer, isShown, usesPictureColours } from "@/features/tools/effects/design";
+import { PALETTE_MAX } from "@/features/tools/effects/engine/colour";
 import { type Change, applyChange } from "@/features/tools/effects/editor-state";
-import { type ColourRole, type EffectEntry, effectById } from "@/features/tools/effects/table";
+import { type EffectEntry, effectById } from "@/features/tools/effects/table";
 import { ColourPicker } from "../colour-picker";
 import { Group, Option, OptionGroup, OWN_DISABLED_STATE, Switcher } from "../picker";
 import styles from "../tools.module.css";
@@ -16,50 +17,26 @@ import { Choice, RoleSwatch } from "./controls";
 import type { EditorApi } from "./editor-api";
 import fx from "./effects.module.css";
 
-const luminance = (hex: string) => {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-};
-const contrast = (a: string, b: string) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
+// The Colours panel: the picked layer's colours. Custom or Original, each with a paper of its own; the fixed palettes an
+// effect has (Dither's retro ones, Thermal's maps); for an effect that draws along a palette, the picture's colours or
+// a palette of its own; the swatches, Shuffle, Reverse, five colours from your picture and the hex codes; then the
+// palettes from works on Inspora, each credited to its work ("Colours from") while the layer keeps its colours.
 
-/** The roles that show now (a role can depend on a setting) and take a colour. */
-export const shownRoles = (effect: EffectEntry, layer: Layer) => effect.colours.roles.filter((r) => isShown(r.when, layer.values));
-
-/**
- * Colours given to an effect's roles, readable: the darkest as ink, the lightest as paper, the rest between. Ink and
- * paper keep at least 3:1 between them, or the roles take the palette's two most distant colours.
- */
-export function assignRoles(roles: readonly ColourRole[], colours: readonly string[]): Record<string, string> {
-  const sorted = [...colours].sort((a, b) => luminance(a) - luminance(b));
-  const out: Record<string, string> = {};
-  const paper = roles.find((r) => r.key === "paper");
-  const inks = roles.filter((r) => r.key !== "paper");
-  if (paper) out.paper = sorted[sorted.length - 1];
-  inks.forEach((role, i) => {
-    if (role.optional && !colours.length) return;
-    out[role.key] = sorted[Math.min(i, Math.max(0, sorted.length - (paper ? 2 : 1)))];
-  });
-  if (paper && out.ink && contrast(out.ink, out.paper) < 3) {
-    out.ink = sorted[0];
-    out.paper = sorted[sorted.length - 1];
-  }
-  return out;
-}
-
-/**
- * Colours on a layer: given to its effect's roles as assignRoles does, in the effect's own colours (Custom) where it
- * can keep the picture's, and where they came from (a palette's name; undefined leaves that as it is).
- */
+/** A palette on a layer, given to its roles as colours.ts does, and where it came from (a work's post, or none). */
 export function coloursChange(effect: EffectEntry, layer: Layer, colours: readonly string[], palette?: string | null): Change {
-  const values = { ...assignRoles(shownRoles(effect, layer), colours), ...(effect.colours.original ? { colour: effect.colours.original.custom.value } : {}) };
-  return { kind: "colours", layer: layer.id, values, palette };
+  return { kind: "colours", layer: layer.id, values: withPalette(effect, layer.values, colours), palette };
 }
 
-const paletteFor = (effect: EffectEntry, layer: Layer) => shownRoles(effect, layer).map((r) => String(layer.values[r.key] ?? "")).filter(Boolean);
+/** Shuffle on a layer: new colours that read, from no work. */
+export const shuffleChange = (effect: EffectEntry, layer: Layer): Change => ({ kind: "colours", layer: layer.id, values: shuffled(effect, layer.values), palette: null });
+
+/** Each layer's paper for Custom and for Original, kept while the page is open (a convenience, not part of the design). */
+const keptPapers = new Map<string, Partial<Record<ColourSource, string>>>(); // by layer and effect
+/** Each layer's own palette while it takes the picture's, so Fixed brings it back. */
+const keptPalettes = new Map<string, string>();
 
 type Props = { api: EditorApi; onFromImage: () => Promise<string[] | null> };
 
-/** The Colours panel: the picked layer's colour roles, Custom or Original, fixed palettes, palettes from works. */
 export function ColoursPanel({ api, onFromImage }: Props) {
   const { layer, works } = api;
   const [open, setOpen] = useState<string | null>(null);
@@ -69,24 +46,66 @@ export function ColoursPanel({ api, onFromImage }: Props) {
   const effect = layer ? effectById(layer.effect) : undefined;
   if (!layer || !effect) return <p className={styles.note}>Add an effect to choose its colours.</p>;
 
-  const roles = shownRoles(effect, layer);
-  const original = usesPictureColours(effect, layer.values);
+  const values = layer.values;
+  const original = usesPictureColours(effect, values);
+  const roles = swatchRoles(effect, values);
   const fixed = effect.colours.fixed;
-  const apply = (colours: readonly string[], palette: string | null, live = false) => api.change(coloursChange(effect, layer, colours, palette), live);
-  const tryPalette = (name: string, colours: readonly string[]) => api.tryOn(name, applyChange(api.design, coloursChange(effect, layer, colours)));
-  const setColours = (values: Record<string, string>, live?: boolean) => api.change({ kind: "colours", layer: layer.id, values }, live);
-  const fixedChoice = fixed ? <Choice label={fixed.label} value={String(layer.values[fixed.key])} options={builtOptions(fixed)} onChange={(v) => api.change({ kind: "value", layer: layer.id, key: fixed.key, value: v })} /> : null;
-  const palettes = ARCHIVE_PALETTES.filter((p) => works[p.post]);
-  const current = paletteFor(effect, layer);
+  const ownPalette = effect.colours.palette && !original;
+  const pal = palColours(values);
+  const current = layerColours(effect, values); // in the hex list's order: the swatches, then the palette's
+  const set = (next: Record<string, string>, live?: boolean) => api.change({ kind: "colours", layer: layer.id, values: next }, live);
+  const palettes = publicPalettes(works);
+  const fixedChoice = fixed && isShown(fixed.when, values) ? (
+    <Group title="Palette">
+      <Choice label={fixed.label} value={String(values[fixed.key])} options={builtOptions(fixed)} onChange={(v) => api.change({ kind: "value", layer: layer.id, key: fixed.key, value: v })} />
+    </Group>
+  ) : null;
 
-  if (effect.ownColours || !roles.length) {
-    return (
-      <>
-        <p className={styles.note}>{effect.name} uses your picture’s colours.</p>
-        {fixedChoice ? <Group title="Palette">{fixedChoice}</Group> : null}
-      </>
-    );
+  if (effect.ownColours || (!effect.colours.roles.length && !effect.colours.palette && !fixed)) {
+    return <p className={styles.note}>{effect.name} uses your picture’s colours.</p>;
   }
+
+  const switchTo = (to: ColourSource) => {
+    const { values: next, kept } = switchSource(effect, values, to, keptPapers.get(`${layer.id}:${layer.effect}`) ?? {});
+    keptPapers.set(`${layer.id}:${layer.effect}`, kept);
+    set(next);
+  };
+  const palSource = async (to: "picture" | "fixed") => {
+    if (to === "picture") {
+      if (pal.length) keptPalettes.set(`${layer.id}:${layer.effect}`, pal.join(","));
+      return set({ pal: "" });
+    }
+    const kept = keptPalettes.get(`${layer.id}:${layer.effect}`);
+    if (kept) return set({ pal: kept });
+    const colours = await onFromImage(); // none kept yet: your picture's colours, laid out as a palette is
+    if (colours) api.change(coloursChange(effect, layer, colours, null));
+  };
+  const setPal = (list: readonly string[], live?: boolean) => set({ pal: list.join(",") }, live);
+  const fromPicture = async () => {
+    const colours = await onFromImage();
+    if (!colours) return;
+    setFromImage(colours);
+    api.change(coloursChange(effect, layer, colours, null));
+  };
+  const reset = () => {
+    const back: Record<string, string> = Object.fromEntries(effect.colours.roles.map((r) => [r.key, r.value]));
+    if (effect.colours.original) back.colour = effect.colour === "original" ? "image" : effect.colours.original.custom.value;
+    if (effect.colours.palette) back.pal = "";
+    if (fixed && fixed.type === "choice") back[fixed.key] = String(fixed.value);
+    api.change({ kind: "colours", layer: layer.id, values: back, palette: null });
+  };
+  // the swatch whose picker is open: a role's key, or "pal:<n>" for a colour of the palette
+  const openColour = open?.startsWith("pal:") ? pal[Number(open.slice(4))] : open ? String(values[open] ?? "") : "";
+  const openRole = open && !open.startsWith("pal:") ? roles.find((r) => r.key === open) : undefined;
+  const setOpenColour = (hex: string, live?: boolean) => {
+    if (!open) return;
+    if (open.startsWith("pal:")) {
+      const list = [...pal];
+      list[Number(open.slice(4))] = hex;
+      setPal(list, live);
+    } else set({ [open]: hex }, live);
+  };
+  const pickerShown = open !== null && (openRole !== undefined || (open.startsWith("pal:") && Number(open.slice(4)) < pal.length));
 
   return (
     <>
@@ -95,108 +114,129 @@ export function ColoursPanel({ api, onFromImage }: Props) {
           id="colour-source"
           label="Colours"
           value={original ? "image" : "custom"}
-          onChange={(v) => setColours({ colour: v === "image" ? "image" : effect.colours.original!.custom.value })}
+          onChange={(v) => switchTo(v === "image" ? "image" : "custom")}
           options={[{ value: "custom", label: effect.colours.original.custom.label }, { value: "image", label: "Original" }]}
         />
       ) : null}
-      {fixedChoice && isShown(fixed?.when, layer.values) ? <Group title="Palette">{fixedChoice}</Group> : null}
+      {fixedChoice}
       <div className={fx.tabBody} id={`colour-source-${original ? "image" : "custom"}-panel`} role={effect.colours.original ? "tabpanel" : undefined} aria-labelledby={effect.colours.original ? `colour-source-${original ? "image" : "custom"}` : undefined}>
-      <Group
-        title={original ? "Your picture’s colours" : "Your colours"}
-        action={
-          <button type="button" className={styles.headAction} aria-label={`Reset ${effect.name}’s colours`} onClick={() => setColours(Object.fromEntries(effect.colours.roles.map((r) => [r.key, r.value])))}>
-            <RotateCcw size={13} aria-hidden="true" />Reset
-          </button>
-        }
-      >
-        <div className={fx.roles}>
-          {roles.filter((r) => !original || r.key === "paper").map((role) => (
-            <RoleSwatch key={role.key} label={role.label} colour={String(layer.values[role.key] ?? "")} open={open === role.key} onClick={() => setOpen(open === role.key ? null : role.key)} />
-          ))}
-        </div>
-        {open && roles.some((r) => r.key === open) ? (
-          <ColourPicker
-            key={open}
-            colour={String(layer.values[open] || "#808080")}
-            onLive={(hex) => setColours({ [open]: hex }, true)}
-            onCancel={() => { api.cancel(); setOpen(null); }}
-            onDone={() => { api.commit(); setOpen(null); }}
-          >
-            {roles.find((r) => r.key === open)?.optional ? (
-              <button type="button" className={styles.textButton} onClick={() => { setColours({ [open]: "" }); setOpen(null); }}>None</button>
-            ) : null}
-          </ColourPicker>
+        {ownPalette ? (
+          <Switcher
+            id="palette-source"
+            label="Palette"
+            value={pal.length ? "fixed" : "picture"}
+            onChange={(v) => void palSource(v)}
+            options={[{ value: "picture", label: paletteIsMap(effect) ? "Ink to paper" : "From the picture" }, { value: "fixed", label: "Fixed" }]}
+          />
         ) : null}
-        {!original ? (
-          <div className={styles.actionRow}>
-            <button type="button" className={styles.textButton} onClick={() => apply(shuffleColours({ colours: current.length >= 2 ? current : ["#1e1e1d", "#f4f1ea"], locks: current.map(() => false) }).colours, null)}><Shuffle size={14} aria-hidden="true" />Shuffle <kbd>R</kbd></button>
-            <button type="button" className={styles.textButton} onClick={() => apply([...current].reverse(), api.design.origin.palette)} {...OWN_DISABLED_STATE} disabled={current.length < 2}><ArrowLeftRight size={14} aria-hidden="true" />Reverse</button>
-            <button
-              type="button"
-              className={styles.textButton}
-              onClick={async () => {
-                const colours = await onFromImage();
-                if (colours) {
-                  setFromImage(colours);
-                  apply(colours, null);
-                }
-              }}
-            >
-              <ImageUp size={14} aria-hidden="true" />From your picture
+        <Group
+          title={original ? "Your picture’s colours" : "Your colours"}
+          action={
+            <button type="button" className={styles.headAction} aria-label={`Reset ${effect.name}’s colours`} onClick={reset}>
+              <RotateCcw size={13} aria-hidden="true" />Reset
             </button>
-            <button type="button" className={styles.textButton} aria-expanded={hexOpen} aria-controls="hex-list" onClick={() => setHexOpen(!hexOpen)}><Hash size={14} aria-hidden="true" />Hex codes</button>
+          }
+        >
+          {roles.length || (ownPalette && pal.length) ? (
+            <div className={fx.roles}>
+              {roles.map((role) => (
+                <RoleSwatch key={role.key} label={role.label} colour={String(values[role.key] ?? "")} open={open === role.key} onClick={() => setOpen(open === role.key ? null : role.key)} />
+              ))}
+              {ownPalette
+                ? pal.map((hex, i) => (
+                    <span key={`pal-${i}`} className={fx.palSwatch}>
+                      <RoleSwatch label={String(i + 1)} colour={hex} open={open === `pal:${i}`} onClick={() => setOpen(open === `pal:${i}` ? null : `pal:${i}`)} />
+                      {pal.length > (paletteIsMap(effect) ? 1 : 2) ? (
+                        <button type="button" className={fx.swatchRemove} aria-label={`Remove colour ${i + 1}`} onClick={() => { setOpen(null); setPal(pal.filter((_, k) => k !== i)); }}>
+                          <X size={10} aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </span>
+                  ))
+                : null}
+              {ownPalette && pal.length > 0 && pal.length < PALETTE_MAX ? (
+                <button type="button" className={fx.swatchAdd} aria-label="Add a colour" onClick={() => setPal([...pal, "#ffffff"])}>
+                  <Plus size={14} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <p className={styles.note}>{ownPalette ? (paletteIsMap(effect) ? "Ink to paper, with no palette between." : "The palette comes from your picture.") : "These settings draw in fixed colours."}</p>
+          )}
+          {pickerShown ? (
+            <ColourPicker
+              key={open}
+              colour={openColour || "#808080"}
+              onLive={(hex) => setOpenColour(hex, true)}
+              onCancel={() => { api.cancel(); setOpen(null); }}
+              onDone={() => { api.commit(); setOpen(null); }}
+            >
+              {openRole?.optional ? (
+                <button type="button" className={styles.textButton} onClick={() => { set({ [openRole.key]: "" }); setOpen(null); }}>None</button>
+              ) : null}
+            </ColourPicker>
+          ) : null}
+          {/* on Original, Shuffle and From your picture bring the layer's own colours (Custom), as R does */}
+          <div className={styles.actionRow}>
+            <button type="button" className={styles.textButton} onClick={() => api.change(shuffleChange(effect, layer))}><Shuffle size={14} aria-hidden="true" />Shuffle <kbd>R</kbd></button>
+            {!original ? <button type="button" className={styles.textButton} onClick={() => api.change({ kind: "colours", layer: layer.id, values: reversed(effect, values) })} {...OWN_DISABLED_STATE} disabled={current.length < 2}><ArrowLeftRight size={14} aria-hidden="true" />Reverse</button> : null}
+            <button type="button" className={styles.textButton} onClick={() => void fromPicture()}><ImageUp size={14} aria-hidden="true" />From your picture</button>
+            {!original ? <button type="button" className={styles.textButton} aria-expanded={hexOpen} aria-controls="hex-list" onClick={() => setHexOpen(!hexOpen)} {...OWN_DISABLED_STATE} disabled={!current.length}><Hash size={14} aria-hidden="true" />Hex codes</button> : null}
           </div>
-        ) : null}
-        {fromImage && !original ? (
-          <div className={fx.fromImage}>
-            <span className={styles.paletteStrip}>{fromImage.map((c, i) => <i key={i} style={{ background: c }} />)}</span>
-            <span className={styles.note}>5 colours from your picture</span>
-          </div>
-        ) : null}
-        {hexOpen && !original ? (
-          <label className={styles.hexList}>
-            <span className={styles.srOnly}>The colours as hex codes</span>
-            <textarea
-              id="hex-list"
-              className={styles.hexField}
-              rows={2}
-              spellCheck={false}
-              value={hexTyped ?? current.join(" ")}
-              aria-invalid={(hexTyped !== null && !hexList(hexTyped)) || undefined}
-              onFocus={() => setHexTyped(current.join(" "))}
-              onChange={(event) => {
-                setHexTyped(event.target.value);
-                const colours = hexList(event.target.value);
-                if (colours) apply(colours, api.design.origin.palette, true);
-              }}
-              onBlur={() => { setHexTyped(null); api.commit(); }}
-            />
-            <small>Darkest goes to the ink, lightest to the paper.</small>
-          </label>
-        ) : null}
-      </Group>
+          {fromImage && !original ? (
+            <div className={fx.fromImage}>
+              <span className={styles.paletteStrip}>{fromImage.map((c, i) => <i key={i} style={{ background: c }} />)}</span>
+              <span className={styles.note}>{fromImage.length} colours from your picture</span>
+            </div>
+          ) : null}
+          {hexOpen && !original && current.length ? (
+            <label className={styles.hexList}>
+              <span className={styles.srOnly}>The colours as hex codes</span>
+              <textarea
+                id="hex-list"
+                className={styles.hexField}
+                rows={2}
+                spellCheck={false}
+                value={hexTyped ?? current.join(" ")}
+                aria-invalid={(hexTyped !== null && !fromHexListOf(effect, layer, hexTyped)) || undefined}
+                onFocus={() => setHexTyped(current.join(" "))}
+                onChange={(event) => {
+                  setHexTyped(event.target.value);
+                  const next = fromHexListOf(effect, layer, event.target.value);
+                  if (next) set(next, true);
+                }}
+                onBlur={() => { setHexTyped(null); api.commit(); }}
+              />
+              <small>{roles.length > 1 ? `In order: ${roles.map((r) => r.label.toLowerCase()).join(", ")}${pal.length ? ", then the palette" : ""}.` : pal.length ? "In order, then the palette." : "One code a colour."}</small>
+            </label>
+          ) : null}
+        </Group>
       </div>
-      {!original ? (
-        <OptionGroup label="From works on Inspora" count={palettes.length} columns="palettes" hidden={!palettes.length} onPreviewEnd={api.leaveTrial}>
-          {palettes.map((p, i) => {
-            const work = works[p.post];
-            return (
-              <Option
-                key={p.post}
-                label={`${work.title}, colours by @${work.creator.username}`}
-                selected={api.design.origin.palette === p.post}
-                focusable={i === 0}
-                onPreview={() => tryPalette(`${work.title}’s colours`, p.colours)}
-                onSelect={() => { api.endTrial(); apply(p.colours, p.post); }}
-              >
-                <span className={styles.paletteStrip}>{p.colours.map((c, k) => <i key={k} style={{ background: c }} />)}</span>
-                <span className={styles.tileName}>{work.title}</span>
-                <span className={styles.tileMeta}>@{work.creator.username}</span>
-              </Option>
-            );
-          })}
-        </OptionGroup>
-      ) : null}
+      <OptionGroup label="From works on Inspora" count={palettes.length} columns="palettes" hidden={!palettes.length} onPreviewEnd={api.leaveTrial}>
+        {palettes.map((p, i) => {
+          const work = works[p.post];
+          return (
+            <Option
+              key={p.post}
+              label={`${work.title}, colours by @${work.creator.username}`}
+              selected={layer.palette === p.post}
+              focusable={i === 0}
+              onPreview={() => api.tryOn(`${work.title}’s colours`, applyChange(api.design, coloursChange(effect, layer, p.colours, p.post)))}
+              onSelect={() => { api.endTrial(); api.change(coloursChange(effect, layer, p.colours, p.post)); }}
+            >
+              <span className={styles.paletteStrip}>{p.colours.map((c, k) => <i key={k} style={{ background: c }} />)}</span>
+              <span className={styles.tileName}>{work.title}</span>
+              <span className={styles.tileMeta}>@{work.creator.username}</span>
+            </Option>
+          );
+        })}
+      </OptionGroup>
     </>
   );
+}
+
+/** The colours typed in the hex list, given to the layer in the list's order; null when they don't fit it. */
+function fromHexListOf(effect: EffectEntry, layer: Layer, text: string) {
+  const codes = hexList(text);
+  return codes ? fromHexList(effect, layer.values, codes) : null;
 }

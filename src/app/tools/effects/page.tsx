@@ -4,7 +4,7 @@ import { SiteNavbar } from "@/components/site-navbar";
 import { EffectsEditor } from "@/components/tools/effects/effects-editor";
 import { ToolsAccountProvider } from "@/components/tools/tools-account";
 import styles from "@/components/tools/tools.module.css";
-import { ARCHIVE_PALETTES } from "@/features/tools/color/archive-palettes";
+import { POOL_POSTS } from "@/features/tools/color/palette-pool";
 import { loadWorks } from "@/features/tools/credits/catalog";
 import { PRESET_POSTS } from "@/features/tools/effects/presets";
 
@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 // presets and palettes credit are read from the catalog here; one that isn't public hides what is made after it.
 // Library pictures come from the site's media storage, as the tool will serve them.
 export default async function EffectsPage() {
-  const works = await loadWorks([...new Set([...PRESET_POSTS, ...ARCHIVE_PALETTES.map((p) => p.post)])]);
+  const works = await loadWorks([...new Set([...PRESET_POSTS, ...POOL_POSTS])]);
   return (
     <div className={styles.page}>
       <SiteNavbar page="tools" />

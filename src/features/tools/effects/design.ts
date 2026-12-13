@@ -70,6 +70,8 @@ export type Layer = {
   effect: string;
   /** The preset after a work it was made from, for its credit and the sidebar; null for an effect's own layer. */
   preset: PresetId | null;
+  /** The pool palette its colours were taken from (its work's post), for the "Colours from" credit; null for none. */
+  palette: string | null;
   values: LayerValues;
   tone: Tone;
   blend: Blend;
@@ -165,8 +167,6 @@ export type Design = {
   framing: Framing;
   layers: readonly Layer[];
   texts: readonly TextBlock[];
-  /** Where its colours came from, for their credit: a palette taken from a work. Each layer names its own preset. */
-  origin: { palette: string | null };
 };
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -221,7 +221,8 @@ export function readValues(effect: EffectEntry, given: Readonly<Record<string, u
     if (typeof v === "string" && (HEX.test(v) || (role.optional && v === ""))) values[role.key] = v.toLowerCase();
   }
   if (effect.colours.palette && typeof given.pal === "string") {
-    // a list of colours, as the effects draw it, or a palette's name (ticket 13 decides what names stand for)
+    // a list of colours, as the effects draw it; anything else, "" included, is no palette: the effect takes the
+    // picture's colours (paletteOf)
     const pal = paletteValue(given.pal) ?? (/^[a-z0-9-]{0,40}$/.test(given.pal) ? given.pal : null);
     if (pal !== null) values.pal = pal;
   }
@@ -244,7 +245,7 @@ export const usesPictureColours = (effect: EffectEntry, values: LayerValues) => 
 /** A new layer of an effect, at its defaults, over everything. */
 export function newLayer(effectId: string, id = newId("l")): Layer {
   const effect = effectById(effectId) ?? EFFECTS[0];
-  return { id, effect: effect.id, preset: null, values: defaultValues(effect), tone: { ...effect.tone }, blend: "source-over", opacity: 1, mask: DEFAULT_MASK, hidden: false };
+  return { id, effect: effect.id, preset: null, palette: null, values: defaultValues(effect), tone: { ...effect.tone }, blend: "source-over", opacity: 1, mask: DEFAULT_MASK, hidden: false };
 }
 
 /**
@@ -264,10 +265,14 @@ export function setValue(layer: Layer, key: string, value: number | string): Lay
   return { ...layer, values };
 }
 
-/** The same layer on another effect: its blend, opacity, mask and visibility stay (a preset's credit stays with its effect). */
+/**
+ * The same layer on another effect, at its defaults: its blend, opacity, mask and visibility stay. A preset's or a
+ * palette's credit stays with its effect until the credit rules let it go (credits.ts).
+ */
 export function swapEffect(layer: Layer, effectId: string): Layer {
   const fresh = newLayer(effectId);
-  return { ...layer, effect: fresh.effect, preset: fresh.effect === layer.effect ? layer.preset : null, values: fresh.values, tone: fresh.tone };
+  const same = fresh.effect === layer.effect;
+  return { ...layer, effect: fresh.effect, preset: same ? layer.preset : null, palette: same ? layer.palette : null, values: fresh.values, tone: fresh.tone };
 }
 
 /** The layer's effect back at its defaults (its blend, opacity and mask stay). */
@@ -326,7 +331,7 @@ export function swapPreset(layer: Layer, id: PresetId): Layer {
   const preset = presetById(id);
   if (preset?.kind !== "work") return layer;
   const look = presetLayer(preset);
-  return { ...layer, effect: look.effect, preset: look.preset, values: look.values, tone: look.tone };
+  return { ...layer, effect: look.effect, preset: look.preset, palette: null, values: look.values, tone: look.tone };
 }
 
 /** Moves a layer up (toward the top, +1) or down the stack; the list is bottom first. */
@@ -486,7 +491,6 @@ export function initialDesign(): Design {
     // a fixed id: the server and the browser draw the same first page
     layers: [{ ...presetLayer({ effect: "halftone" }), id: "l-opening" }],
     texts: [],
-    origin: { palette: null },
   };
 }
 

@@ -28,6 +28,7 @@ import {
   toggleSource,
   updateText,
 } from "./design";
+import { settleCredits } from "./credits";
 import type { PresetId } from "./presets";
 import type { Tone } from "./table";
 
@@ -116,8 +117,16 @@ function onLayer(design: Design, id: string, change: (layer: Layer) => Layer): D
 
 const onText = (design: Design, id: string, change: (design: Design) => Design) => (design.texts.some((t) => t.id === id) ? change(design) : design);
 
-/** What a change makes of the design: the same object when it changes nothing, so it makes no step. */
+/**
+ * What a change makes of the design, its layers' credits settled (credits.ts): a credit goes once nothing of its
+ * work is left. The same object when it changes nothing, so it makes no step.
+ */
 export function applyChange(design: Design, change: Change): Design {
+  const next = changed(design, change);
+  return next === design ? design : settleCredits(next);
+}
+
+function changed(design: Design, change: Change): Design {
   switch (change.kind) {
     case "frame":
       return design.frame === change.frame ? design : { ...design, frame: change.frame };
@@ -151,11 +160,8 @@ export function applyChange(design: Design, change: Change): Design {
       return onLayer(design, change.layer, (layer) => ({ ...layer, blend: change.blend }));
     case "opacity":
       return onLayer(design, change.layer, (layer) => ({ ...layer, opacity: clamp(change.opacity, 0, 1) }));
-    case "colours": {
-      const next = onLayer(design, change.layer, (layer) => ({ ...layer, values: { ...layer.values, ...change.values } }));
-      if (change.palette === undefined || change.palette === design.origin.palette || !design.layers.some((l) => l.id === change.layer)) return next;
-      return { ...next, origin: { ...next.origin, palette: change.palette } };
-    }
+    case "colours":
+      return onLayer(design, change.layer, (layer) => ({ ...layer, values: { ...layer.values, ...change.values }, palette: change.palette === undefined ? layer.palette : change.palette }));
     case "mask":
       return onLayer(design, change.layer, (layer) => ({ ...layer, mask: { ...layer.mask, ...change.mask } }));
     case "stroke": {

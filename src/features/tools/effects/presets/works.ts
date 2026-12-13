@@ -1,16 +1,20 @@
-// Generated from his styles by .scratch/image-effects/checks/01/gen-presets.cjs: edit there, not here.
+// Generated from his styles by .scratch/image-effects/checks/13/gen-presets.cjs: edit there, not here.
 import type { EffectPreset } from "./types";
 
 /**
  * Inspora presets: looks rebuilt from works in the catalog, each matched to its work by the work's own poster (not
  * by slug or title), and credited "After <title> by <creator>". Each is shown on a library picture of its own: the one
- * its style opened on, or a stand-in where that picture was dropped. A preset whose work isn't public hides (the page
- * loads the works). Ticket 13 settles the rest (default images, Variations); the mockup uses them as they are.
+ * its style opened on, or, where the spec dropped that picture, a kept one chosen so as not to restage the work. A
+ * preset whose work isn't publicly eligible hides: the page loads the works from the catalog on the server, and their
+ * titles, creators, avatars and media come from there, never from here.
  */
 export const WORK_PRESETS: readonly EffectPreset[] = [
   { post: "footer-section", image: "horse", effect: "lines", values: { detail: 150, angle: 0, style: "straight", ink: "#f3e9d2", paper: "#2340a8" }, tone: { contrast: 1.25, light: 0.05, grain: 0.15 } },
+  { post: "fitness-and-healthcare-brand", image: "sprinter", effect: "halftone", values: { detail: 95, angle: 0, shape: "round", colour: "ink", ink: "#3a82cf", paper: "#e2e9eb" }, tone: { contrast: 0.85, light: 0.08, grain: 0 } },
+  { post: "minimalist-quantum", image: "lotus-glow", effect: "lens", values: { shape: "orb", size: 0.5, cx: 0.65, cy: 0.62, refract: 0.8, disperse: 0.3, frost: 0, rim: 0.5, back: "dim", seed: 7 }, tone: { contrast: 1, light: 0, grain: 0.04 } },
+  { post: "storage-scanne", image: "coral-planet", effect: "led", values: { detail: 70, shape: "square", size: 0.58, off: 0.4, colour: "image", ink: "#ff9d2e", paper: "#121316" }, tone: { contrast: 1.25, light: 0, grain: 0, glow: 0.5 } },
   { post: "day-night-toggle", image: "mj-oak-in-bloom", effect: "stitch", values: { detail: 72, colours: 16, paper: "#f3efe2" }, tone: { contrast: 1.1, light: 0, grain: 0.15 } },
-  { post: "hero-section1", image: "door-sea", effect: "pixel", values: { detail: 44, colours: 24, gap: 0, shape: "square", paper: "#111111" }, tone: { contrast: 1.05, light: 0, grain: 0 } },
+  { post: "hero-section1", image: "mj-carousel-horse", effect: "pixel", values: { detail: 44, colours: 24, gap: 0, shape: "square", paper: "#111111" }, tone: { contrast: 1.05, light: 0, grain: 0 } },
   { post: "heart-rate-tracker", image: "glass-poppy", effect: "stipple", values: { detail: 280, size: 0.6, colour: "image", ink: "#ffffff", ink2: "", paper: "#050505" }, tone: { contrast: 1.15, light: 0.25, grain: 0 } },
   { post: "grassland-special", image: "mj-alpine-valley", effect: "paint", values: { medium: "oil", brush: 0.6, strokes: 0.6, wet: 0.3 }, tone: { contrast: 1.3, light: 0, grain: 0.05 } },
   { post: "shark-on-vacation", image: "swimmer", effect: "pixel", values: { detail: 56, colours: 10, gap: 0.12, shape: "square", paper: "#7fd6e2" }, tone: { contrast: 1.05, light: 0, grain: 0 } },
@@ -67,15 +71,16 @@ export const WORK_PRESETS: readonly EffectPreset[] = [
   { post: "1-14", image: "soft-spheres", effect: "mezzotint", values: { detail: 700, style: "grain", ink: "#5f8c48", paper: "#eeedd9" }, tone: { contrast: 0.8, light: 0.12, grain: 0.05 } },
   { post: "1-33", image: "marble-hand", effect: "reeded", values: { ribs: 6, angle: 0, profile: "prism", depth: 0.4, frost: 0.03, split: 0.55, highlight: 0.55 }, tone: { contrast: 1, light: 0, grain: 0 } },
   { post: "mega-menu", image: "pale-dunes", effect: "film", values: { stock: "golden", halation: 0.35, fade: 0.5, leak: 0, seed: 7 }, tone: { contrast: 0.85, light: -0.04, grain: 0.85 } },
-  { post: "7-7", image: "spiral-stair", effect: "stamp", values: { margin: 0.35, perf: 0.85, post: 0, value: "name", tilt: 0, ink: "#23305e", paper: "#262626" }, tone: { contrast: 1, light: 0, grain: 0.03 } },
-  { post: "vintage-stamp-collage", image: "terraces", effect: "stamp", values: { margin: 0.3, perf: 0.55, post: 0, value: "price", tilt: 0, ink: "#413635", paper: "#e3ded2" }, tone: { contrast: 0.92, light: 0.04, grain: 0.15 } },
-  { post: "ticket-stub", image: "greenhouse", effect: "lineart", values: { mode: "ink", weight: 0, detail: 1, thresh: 0.2, wash: 0, ink: "#e5e7e8", paper: "#2a66fb" }, tone: { contrast: 1.1, light: 0, grain: 0 } },
-  { post: "1-46", image: "cloud-tree", effect: "duotone", values: { edge: "clean", pal: "#fad8c6,#f8b593,#f89d71,#f88958,#f9753e", ink: "#f65d1c", paper: "#fff6f0" }, tone: { contrast: 1, light: 0, grain: 0.05 } },
+  { post: "7-7", image: "hourglass", effect: "stamp", values: { margin: 0.35, perf: 0.85, post: 0, value: "name", tilt: 0, ink: "#23305e", paper: "#262626" }, tone: { contrast: 1, light: 0, grain: 0.03 } },
+  { post: "vintage-stamp-collage", image: "tuscan-hills", effect: "stamp", values: { margin: 0.3, perf: 0.55, post: 0, value: "price", tilt: 0, ink: "#413635", paper: "#e3ded2" }, tone: { contrast: 0.92, light: 0.04, grain: 0.15 } },
+  { post: "ticket-stub", image: "desert-house", effect: "lineart", values: { mode: "ink", weight: 0, detail: 1, thresh: 0.2, wash: 0, ink: "#e5e7e8", paper: "#2a66fb" }, tone: { contrast: 1.1, light: 0, grain: 0 } },
+  { post: "1-46", image: "ballet-shadow", effect: "duotone", values: { edge: "clean", pal: "#fad8c6,#f8b593,#f89d71,#f88958,#f9753e", ink: "#f65d1c", paper: "#fff6f0" }, tone: { contrast: 1, light: 0, grain: 0.05 } },
+  { post: "auracore-landing-page", image: "owl-dark", effect: "dither", values: { detail: 400, method: "bayer", levels: 3, gap: 0.12, shape: "square", ink: "#c9cfe5", paper: "#1b259e" }, tone: { contrast: 1.15, light: 0.14, grain: 0 } },
   { post: "1-4", image: "glass-rings", effect: "chrome", values: { metal: "gold", melt: 0.25, depth: 0.6, keep: 0.9 }, tone: { contrast: 1.4, light: -0.1, grain: 0.03 } },
-  { post: "glass-recorder", image: "soft-spheres", effect: "lens", values: { shape: "pill", size: 0.8, cx: 0.55, cy: 0.6, refract: 1, disperse: 0.5, frost: 0.1, rim: 0.9, back: "none", seed: 7 }, tone: { contrast: 1.05, light: 0, grain: 0.03 } },
+  { post: "glass-recorder", image: "calla", effect: "lens", values: { shape: "pill", size: 0.8, cx: 0.55, cy: 0.6, refract: 1, disperse: 0.5, frost: 0.1, rim: 0.9, back: "none", seed: 7 }, tone: { contrast: 1.05, light: 0, grain: 0.03 } },
   { post: "portfolio-gameboy", image: "horse-mist", effect: "dither", values: { detail: 144, method: "atkinson", retro: "inks", levels: 4, gap: 0.1, shape: "square", ink: "#34452a", paper: "#a9bf80" }, tone: { contrast: 1.15, light: 0, grain: 0 } },
-  { post: "photo-download-ui-design", image: "pale-dunes", effect: "veil", values: { blur: 0.1, detail: 220, size: 0.4, where: "light", reach: 0.4, dots: "white" }, tone: { contrast: 1.05, light: 0, grain: 0.22 } },
-  { post: "2-8", image: "marble-hand", effect: "tracker", values: { boxes: 9, sens: 0.3, look: "ai", colour: "orange" }, tone: { contrast: 1, light: 0, grain: 0.03 } },
-  { post: "4-6", image: "mj-green-hills", effect: "paint", values: { medium: "gouache", brush: 0.45, strokes: 0.2, wet: 0.1 }, tone: { contrast: 1.08, light: 0, grain: 0.03 } },
-  { post: "2-5", image: "dandelion", effect: "light", values: { mode: "rays", amount: 0.5, thresh: 0.62, length: 0.25, aim: "point", cx: 0.34, cy: 0.66, tint: "cool" }, tone: { contrast: 1.1, light: -0.03, grain: 0.03 } },
+  { post: "photo-download-ui-design", image: "glass-bottle-sun", effect: "veil", values: { blur: 0.1, detail: 220, size: 0.4, where: "light", reach: 0.4, dots: "white" }, tone: { contrast: 1.05, light: 0, grain: 0.22 } },
+  { post: "2-8", image: "flamingo-pink", effect: "tracker", values: { boxes: 9, sens: 0.3, look: "ai", colour: "orange" }, tone: { contrast: 1, light: 0, grain: 0.03 } },
+  { post: "4-6", image: "pomegranate", effect: "paint", values: { medium: "gouache", brush: 0.45, strokes: 0.2, wet: 0.1 }, tone: { contrast: 1.08, light: 0, grain: 0.03 } },
+  { post: "2-5", image: "lotus-pond", effect: "light", values: { mode: "rays", amount: 0.5, thresh: 0.62, length: 0.25, aim: "point", cx: 0.34, cy: 0.66, tint: "cool" }, tone: { contrast: 1.1, light: -0.03, grain: 0.03 } },
 ];

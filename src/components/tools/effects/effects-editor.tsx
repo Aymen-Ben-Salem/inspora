@@ -31,8 +31,7 @@ import {
   Type,
   WandSparkles,
 } from "lucide-react";
-import { ARCHIVE_PALETTES } from "@/features/tools/color/archive-palettes";
-import { shuffleColours } from "@/features/tools/color/shuffle";
+import { publicPalettes, remixPalettes } from "@/features/tools/color/palette-pool";
 import { creditLine as lineOf } from "@/features/tools/credits/credit";
 import type { Works } from "@/features/tools/credits/works";
 import { designCredits } from "@/features/tools/effects/credits";
@@ -63,6 +62,7 @@ import { OPENING_IMAGE } from "@/features/tools/effects/library";
 import { scaledNote } from "@/features/tools/effects/pictures/intake";
 import { presetName } from "@/features/tools/effects/presets";
 import { readDesign } from "@/features/tools/effects/stored";
+import { remix, variations } from "@/features/tools/effects/takes";
 import { effectById } from "@/features/tools/effects/table";
 import { moveRadio, Option, OptionGroup, Picker, usePhone, useWide } from "../picker";
 import { keep, keptValue, readKept, useWriteBehind } from "../browser-storage";
@@ -74,7 +74,7 @@ import { ToastPill, useToast } from "../toast";
 import { SaveButton, ShowSidebarButton, UndoRedo, turnIcon } from "../toolbar";
 import styles from "../tools.module.css";
 import { AdjustPanel } from "./adjust-panel";
-import { coloursChange, shownRoles, ColoursPanel } from "./colours-panel";
+import { ColoursPanel, shuffleChange } from "./colours-panel";
 import type { EditorApi } from "./editor-api";
 import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportMore, ExportOptions, codeText, exportSummary, imageFormat, promptText } from "./export-panel";
 import { ImagePanel, LibrarySheet, ViewAllFoot } from "./image-panel";
@@ -83,7 +83,6 @@ import { enginePicture, pictureColours, pictureSource } from "./pictures";
 import { PresetViewer, type SavedDesign, designKey, layerName, presetItems, savedName, useSavedDesigns } from "./presets-panel";
 import { type SidebarView, useSidebar } from "./sidebar";
 import { Stage, type StageTool } from "./stage";
-import { remix, remixPresets, variations } from "./takes";
 import { TextPanel } from "./text-panel";
 import { Tile } from "./tiles";
 import fx from "./effects.module.css";
@@ -466,16 +465,14 @@ export function EffectsEditor({ works, media }: Props) {
     }
   };
 
-  // ---- colours: R shuffles the picked layer's (the mockup's; ticket 13 finishes Shuffle) ----
+  // ---- colours: R shuffles the picked layer's, readable, as the Colours panel's Shuffle ----
   const shuffle = useCallback(() => {
     const picked = layer;
     const effect = picked ? effectById(picked.effect) : undefined;
     if (!picked || !effect || effect.ownColours) return say(picked ? `${effect?.name ?? "This effect"} keeps your picture’s colours.` : "Add an effect to shuffle its colours.");
-    const roles = shownRoles(effect, picked);
-    if (!roles.length) return say(`${effect.name} keeps your picture’s colours here.`); // its only colour is hidden for these settings
-    const now = roles.map((r) => String(picked.values[r.key] ?? "")).filter(Boolean);
-    const colours = shuffleColours({ colours: now.length >= 2 ? now : ["#1e1e1d", "#f4f1ea"], locks: now.map(() => false) }).colours;
-    change(coloursChange(effect, picked, colours, null));
+    const next = shuffleChange(effect, picked);
+    if (next.kind === "colours" && !Object.keys(next.values).length) return say(`${effect.name} keeps your picture’s colours here.`); // its colours are fixed for these settings
+    change(next);
   }, [change, layer, say]);
 
   // ---- full screen ----
@@ -534,17 +531,17 @@ export function EffectsEditor({ works, media }: Props) {
   }, []);
 
   // ---- Variations and Remix ----
-  const takes = useMemo(() => (variationsOpen ? variations(design, variationSeed) : []), [variationsOpen, design, variationSeed]);
+  const palettes = useMemo(() => publicPalettes(works), [works]);
+  const takes = useMemo(() => (variationsOpen ? variations(design, variationSeed, { layer: layer?.id, palettes }) : []), [variationsOpen, design, variationSeed, layer?.id, palettes]);
   const closeFrame = useCallback(() => setFrameOpen(false), []);
   const closeKeys = useCallback(() => setKeysOpen(false), []);
   const closeVariations = useCallback(() => {
     setVariationsOpen(false);
     endTrial();
   }, [endTrial]);
-  const palettes = useMemo(() => ARCHIVE_PALETTES.filter((p) => works[p.post]), [works]);
   const doRemix = (event: ReactMouseEvent<HTMLElement>) => {
     turn(event, 144);
-    set(remix(latest.current, Math.floor(Math.random() * 2 ** 31), remixPresets(works), palettes));
+    set(remix(latest.current, Math.floor(Math.random() * 2 ** 31), remixPalettes(works)));
     setPickedId(null);
   };
 

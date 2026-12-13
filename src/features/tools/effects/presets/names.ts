@@ -5,6 +5,9 @@
  */
 export const PRESET_NAMES: Readonly<Record<string, string>> = {
   "footer-section": "Cobalt Etch",
+  "fitness-and-healthcare-brand": "Cool Blue",
+  "minimalist-quantum": "Night Orb",
+  "storage-scanne": "Scoreboard",
   "day-night-toggle": "Needlepoint",
   "hero-section1": "Low Res",
   "heart-rate-tracker": "Pastel Glow",
@@ -67,6 +70,7 @@ export const PRESET_NAMES: Readonly<Record<string, string>> = {
   "vintage-stamp-collage": "Penny Post",
   "ticket-stub": "Blueprint",
   "1-46": "Tangerine",
+  "auracore-landing-page": "Royal Blue",
   "1-4": "Polished",
   "glass-recorder": "Clear Capsule",
   "portfolio-gameboy": "Olive",

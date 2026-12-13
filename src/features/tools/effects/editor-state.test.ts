@@ -83,16 +83,35 @@ describe("the editor's changes", () => {
     expect(top(state.present)).toMatchObject({ blend: "multiply", values: { brush: 0.5 }, tone: { contrast: 1.05 } });
   });
 
-  it("sets colours, Custom or Original, and the palette they came from", () => {
+  it("sets colours, Custom or Original, and the palette they came from, which goes once they aren't its own", () => {
+    // "7-8", one of the pool's palettes: #0b252d … #fefefe
     let state = startEditor(opening());
     const id = top(state.present).id;
-    state = run(state, change({ kind: "colours", layer: id, values: { ink: "#112233", colour: "ink" }, palette: "a-work" }));
-    expect(top(state.present).values).toMatchObject({ ink: "#112233", colour: "ink" });
-    expect(state.present.origin.palette).toBe("a-work");
+    state = run(state, change({ kind: "colours", layer: id, values: { ink: "#0b252d", paper: "#fefefe", colour: "ink" }, palette: "7-8" }));
+    expect(top(state.present)).toMatchObject({ values: { ink: "#0b252d", colour: "ink" }, palette: "7-8" });
+    // another of its colours keeps it
+    state = run(state, change({ kind: "colours", layer: id, values: { ink: "#114441" } }));
+    expect(top(state.present).palette).toBe("7-8");
+    // the picture's colours let it go, for good: back on Custom it doesn't return, but Undo brings it back
     state = run(state, change({ kind: "colours", layer: id, values: { colour: "image" } }));
-    expect(state.present.origin.palette).toBe("a-work");
-    state = run(state, change({ kind: "colours", layer: id, values: { paper: "#ffffff" }, palette: null }));
-    expect(state.present.origin.palette).toBeNull();
+    expect(top(state.present).palette).toBeNull();
+    state = run(state, change({ kind: "colours", layer: id, values: { colour: "ink" } }));
+    expect(top(state.present).palette).toBeNull();
+    state = run(state, { type: "undo" }, { type: "undo" });
+    expect(top(state.present).palette).toBe("7-8");
+    // a colour of its own lets it go too
+    state = run(state, change({ kind: "colours", layer: id, values: { paper: "#ff0000" } }));
+    expect(top(state.present).palette).toBeNull();
+  });
+
+  it("keeps a layer's preset however its look and colours change, so the tile can still take it out", () => {
+    const preset = WORK_PRESETS.find((p) => p.effect === "halftone" && p.values.colour === "ink")!;
+    let state = run(startEditor({ ...opening(), layers: [] }), tile({ preset: preset.post }));
+    const id = top(state.present).id;
+    state = run(state, change({ kind: "value", layer: id, key: "detail", value: 30 }), change({ kind: "colours", layer: id, values: { ink: "#ff0000" } }));
+    expect(top(state.present).preset).toBe(preset.post);
+    state = run(state, tile({ preset: preset.post }));
+    expect(state.present.layers).toHaveLength(0);
   });
 
   it("places a layer's mask and paints it along a stroke", () => {

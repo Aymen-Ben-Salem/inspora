@@ -396,6 +396,7 @@ const rainEffect: Effect = {
     const { width: W, height: H } = input.full, { values, colours } = input, w = input.size.width, h = input.size.height, kx = w / W, ky = h / H;
     // the light, on a grid about 420 rows tall
     const gq = Math.max(1, H / 420), gw = Math.max(2, Math.round(W / gq)), gh = Math.max(2, Math.round(H / gq));
+    const family = await monoFamily(); // before any surface: a font that fails leaves none behind
     const lightGrid = readGrid(gpu, input.source, gw, gh), tone = steadyTone(input.tone), toned = `${tone.contrast}|${tone.light}|${tone.invert}`; // a redraw a hair apart keeps the light
     const { G, LG } = keptFor(lightsOf, lightGrid, toned, () => {
       const G = rainLight(lightGrid, gw, gh, tone);
@@ -415,7 +416,7 @@ const rainEffect: Effect = {
     // the glyphs' light: white sprites added on black
     const light = gpu.target(w, h);
     gpu.draw(BLACK, light, {});
-    const family = await monoFamily(), draft = kx < 1 || ky < 1;
+    const draft = kx < 1 || ky < 1;
     for (const layer of rain.layers) {
       if (!layer.glyphs.length) continue;
       // set at the full size, and read averaged down by a draft (the atlas's mip levels), so a draft's glyphs are the

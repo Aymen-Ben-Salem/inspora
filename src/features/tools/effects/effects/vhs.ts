@@ -2,6 +2,7 @@ import { choice, type Effect, num } from "../engine/effect";
 import { LUT8, lutUniform } from "../engine/gpu/glsl";
 import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { steadyTone } from "../engine/grid";
+import { keptCanvas } from "../engine/helpers/canvas";
 import { monoFamily } from "../engine/helpers/fonts";
 import { gridSurface } from "../engine/helpers/read";
 import { ghash, mulberry32, valueNoise } from "../engine/random";
@@ -190,7 +191,7 @@ function textBands(full: Size, size: Size) {
  * band under it: the mode at top left (PLAY with a drawn arrow, or a red dot and REC), SP at top right, the time and
  * the date along the bottom. The arrow and the dot are drawn, not typed: a mono font may lack them.
  */
-function screenText(mode: "play" | "rec", seed: number, full: Size, size: Size, family: string): ImageBitmap {
+function screenText(mode: "play" | "rec", seed: number, full: Size, size: Size, family: string): OffscreenCanvas {
   const { k, fs, top, bottom } = textBands(full, size), W = full.width, H = full.height;
   const canvas = new OffscreenCanvas(size.width, top + bottom), g = canvas.getContext("2d");
   if (!g) throw new Error("No 2D canvas to draw the screen text on.");
@@ -224,7 +225,7 @@ function screenText(mode: "play" | "rec", seed: number, full: Size, size: Size, 
   g.setTransform(k, 0, 0, k, 0, top - (size.height - bottom));
   put(time, fs * 1.1, H - fs * 2.1);
   put(date, W - fs * 1.1 - g.measureText(date).width, H - fs * 2.1);
-  return canvas.transferToImageBitmap();
+  return canvas;
 }
 
 /**
@@ -251,6 +252,7 @@ const vhsEffect: Effect = {
     const sc = H / TAPE_ROWS, code = gpu.float === "rgba8" ? BYTE_CODE : FLOAT_CODE, fmt = gpu.float === "rgba32f" ? "rgba16f" : gpu.float; // 16 bits hold a byte's light to an eighth of a level
     // tape keeps about 250 lines of light, so it goes soft along the row; colour much more so, twice over
     const soft = Math.max(1, Math.round(sc * 0.8)), smear = Math.max(1, Math.round(sc * (2 + bleed * 12))), again = Math.max(1, Math.round(sc * 2.5));
+    const text = osd === "off" ? null : textBands(input.full, input.size), family = text ? await monoFamily() : ""; // before any surface: a font that fails leaves none behind
     const anchor = input.source.surface, picture = `vhs|${input.source.key}|${W}x${H}|${fmt}|${tone.contrast}|${tone.light}|${tone.invert}`;
     let yiq: Surface | null = null; // made once a draw, when the light or the colour is made again
     const yiqOf = () => {
@@ -280,12 +282,7 @@ const vhsEffect: Effect = {
     const wrapped = new Float32Array(ROW_WRAP * Math.ceil(H / ROW_WRAP) * 4);
     wrapped.set(tape.rows);
     const rows = gpu.upload(ROW_WRAP, wrapped.length / 4 / ROW_WRAP, "rgba32f", wrapped);
-    const text = osd === "off" ? null : textBands(input.full, input.size), family = text ? await monoFamily() : "";
-    const osdTexture = !text ? null : gpu.kept(TEXTS, `${osd}|${input.seed}|${W}x${H}|${input.size.width}x${input.size.height}|${family}`, () => {
-      const bitmap = screenText(osd === "rec" ? "rec" : "play", input.seed, input.full, input.size, family), surface = gpu.uploadImage(bitmap);
-      bitmap.close();
-      return surface;
-    });
+    const osdTexture = !text ? null : keptCanvas(gpu, TEXTS, `${osd}|${input.seed}|${W}x${H}|${input.size.width}x${input.size.height}|${family}`, () => screenText(osd === "rec" ? "rec" : "play", input.seed, input.full, input.size, family));
     const out = gpu.target(input.size.width, input.size.height);
     gpu.draw(SHADE, out, {
       u_field: field,

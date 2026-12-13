@@ -187,7 +187,7 @@ function typeAtlas(texts: readonly Text[], fs: number, k: number, family: string
     y += h;
     return cell;
   });
-  return { bitmap: canvas.transferToImageBitmap(), placed };
+  return { canvas, placed };
 }
 
 const TYPE = `
@@ -243,8 +243,7 @@ const trackerEffect: Effect = {
     gpu.marks(pic, "rects", scaled(overlay.lines));
     gpu.marks(pic, "strokes", scaled(overlay.dots));
     if (!atlas) return pic;
-    const type = gpu.uploadImage(atlas.bitmap), out = gpu.target(input.size.width, input.size.height);
-    atlas.bitmap.close();
+    const type = gpu.uploadCanvas(atlas.canvas), out = gpu.target(input.size.width, input.size.height); // straight alpha: mixed by it once
     gpu.draw(TYPE, out, { u_below: pic, u_type: type, u_dest: atlas.placed.flatMap((p) => p.dest), u_from: atlas.placed.flatMap((p) => p.from), u_count: atlas.placed.length });
     gpu.release(pic, type);
     return out;

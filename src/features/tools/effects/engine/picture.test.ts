@@ -67,6 +67,27 @@ describe("checking a picture before it is decoded", () => {
     expect(checkPicture(photo, handheld)?.message).toMatch(/too large for this device/);
   });
 
+  it("sizes a GIF by its first frame when the frame reaches past its screen", () => {
+    /** A GIF's first bytes: a screen of sw × sh with a global colour table, extension blocks, then a frame's descriptor. */
+    const gif = (sw: number, sh: number, frame: [left: number, top: number, width: number, height: number] | null) => {
+      const le = (v: number) => [v & 0xff, v >> 8];
+      const bytes = [...new TextEncoder().encode("GIF89a"), ...le(sw), ...le(sh), 0x81, 0, 0]; // a global table of 4 colours
+      bytes.push(...new Array(12).fill(0));
+      bytes.push(0x21, 0xf9, 4, 0, 0, 0, 0, 0); // graphic control
+      bytes.push(0x21, 0xff, 11, ...new TextEncoder().encode("NETSCAPE2.0"), 3, 1, 0, 0, 0); // looping, two sub-blocks
+      if (frame) bytes.push(0x2c, ...frame.flatMap(le), 0, 2, 2, 0x4c, 0x01, 0, 0x3b);
+      else bytes.push(0x3b);
+      return new Uint8Array(bytes);
+    };
+    expect(readPictureHeader(gif(1, 1, [0, 0, 20000, 20000]))).toEqual({ type: "gif", width: 20000, height: 20000 });
+    expect(checkPicture(gif(1, 1, [0, 0, 20000, 20000]), computer)?.code).toBe("too-many-pixels");
+    expect(readPictureHeader(gif(300, 200, [10, 20, 100, 50]))).toEqual({ type: "gif", width: 300, height: 200 }); // inside its screen
+    expect(readPictureHeader(gif(300, 200, [250, 0, 100, 50]))).toEqual({ type: "gif", width: 350, height: 200 }); // placed past its edge
+    // no frame, or cut off before one: refused, not sized by the screen alone
+    expect(checkPicture(gif(300, 200, null), computer)?.code).toBe("broken");
+    expect(checkPicture(gif(1, 1, [0, 0, 20000, 20000]).slice(0, 30), computer)?.code).toBe("broken");
+  });
+
   it("refuses a file over 40 MB", () => {
     const big = new Uint8Array(MAX_FILE_BYTES + 1);
     big.set([0xff, 0xd8, 0xff]);

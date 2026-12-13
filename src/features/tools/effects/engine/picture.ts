@@ -85,13 +85,40 @@ function avifSize(b: Uint8Array): PictureHeader | null {
   return sized("avif", width, height);
 }
 
+/**
+ * GIF: the larger of its logical screen and its first frame's extent, which browsers decode to. The screen alone can
+ * say 1 × 1 over a 20000 × 20000 frame. Walks past the global colour table and any extension blocks to the first
+ * Image Descriptor; null when the file ends or breaks before it.
+ */
+function gifSize(b: Uint8Array): PictureHeader | null {
+  if (b.length < 13) return null;
+  let p = 13;
+  if (b[10] & 0x80) p += 3 * 2 ** ((b[10] & 0x07) + 1); // the global colour table
+  while (p < b.length) {
+    const block = b[p];
+    if (block === 0x2c) { // the Image Descriptor: left, top, width, height
+      if (p + 9 > b.length) return null;
+      return sized("gif", Math.max(le16(b, 6), le16(b, p + 1) + le16(b, p + 5)), Math.max(le16(b, 8), le16(b, p + 3) + le16(b, p + 7)));
+    }
+    if (block !== 0x21) return null; // the trailer (no frame), or not a block at all
+    p += 2; // the introducer and the extension's label, then its sub-blocks, each led by its length, up to an empty one
+    for (;;) {
+      if (p >= b.length) return null;
+      const length = b[p];
+      p += 1 + length;
+      if (length === 0) break;
+    }
+  }
+  return null;
+}
+
 /** The file's type and size in pixels, from its header; null when it is not a picture we open or the header is broken. */
 export function readPictureHeader(b: Uint8Array): PictureHeader | null {
   switch (pictureType(b)) {
     case "png":
       return b.length >= 24 && ascii(b, 12, 4) === "IHDR" ? sized("png", be32(b, 16), be32(b, 20)) : null;
     case "gif":
-      return b.length >= 10 ? sized("gif", le16(b, 6), le16(b, 8)) : null;
+      return gifSize(b);
     case "jpeg":
       return jpegSize(b);
     case "webp":

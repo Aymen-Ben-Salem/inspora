@@ -99,16 +99,20 @@ export function createLayerCache<S, L extends StackLayer>(budgetBytes: number) {
       let from = steps.length - 1;
       while (from >= 0 && !entries.has(steps[from].stack)) from--;
       const ground = () => take(groundKey) ?? keep(groundKey, backend.ground(base), backend);
-      let surface = from >= 0 ? take(steps[from].stack)! : ground();
-      for (let i = from + 1; i < steps.length; i++) {
-        const { layer, own, stack, onBelow } = steps[i];
-        const progress = (share: number) => checkpoint((i + Math.min(1, Math.max(0, share))) / steps.length);
-        const drawn = take(own) ?? keep(own, await backend.effect(layer, onBelow ? { surface, key: steps[i - 1].stack } : null, progress), backend);
-        surface = keep(stack, backend.composite(surface, drawn, layer, ground()), backend);
-        await checkpoint((i + 1) / steps.length);
+      // trimmed however the render ends: one dropped or failed part way has still kept what it drew
+      try {
+        let surface = from >= 0 ? take(steps[from].stack)! : ground();
+        for (let i = from + 1; i < steps.length; i++) {
+          const { layer, own, stack, onBelow } = steps[i];
+          const progress = (share: number) => checkpoint((i + Math.min(1, Math.max(0, share))) / steps.length);
+          const drawn = take(own) ?? keep(own, await backend.effect(layer, onBelow ? { surface, key: steps[i - 1].stack } : null, progress), backend);
+          surface = keep(stack, backend.composite(surface, drawn, layer, ground()), backend);
+          await checkpoint((i + 1) / steps.length);
+        }
+        return surface;
+      } finally {
+        trim(backend);
       }
-      trim(backend);
-      return surface;
     },
     /** Gives back every surface (a new picture, a lost context). */
     clear(backend: Pick<CacheBackend<S, L>, "release">) {

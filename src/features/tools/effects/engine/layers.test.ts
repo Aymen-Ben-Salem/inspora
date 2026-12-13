@@ -126,6 +126,20 @@ describe("the layer cache", () => {
     expect(made.every((s) => s.released)).toBe(true);
   });
 
+  it("stays within its memory when a render is dropped or fails part way", async () => {
+    const log: string[] = [];
+    const fake = backend(log), made: Surface[] = [];
+    const tracked: CacheBackend<Surface, Layer> = { ...fake, effect: async (l, i, p) => { const s = await fake.effect(l, i, p); made.push(s); return s; } };
+    const cache = createLayerCache<Surface, Layer>(50); // five surfaces of 10: one render's worth
+    await cache.render("s", [layer("L0"), layer("top")], tracked, checkpoint);
+    // dropped after its last layer: it kept three more surfaces, so the cache gives back the last render's
+    const dropped = async (p: number) => {
+      if (p >= 1) throw new Error("dropped");
+    };
+    await expect(cache.render("s", [layer("L1"), layer("top")], tracked, dropped)).rejects.toThrow("dropped");
+    expect(made.filter((s) => s.released).map((s) => s.name)).toEqual(["L0(picture)"]);
+  });
+
   it("stops between layers when the render is dropped", async () => {
     const log: string[] = [];
     let calls = 0;

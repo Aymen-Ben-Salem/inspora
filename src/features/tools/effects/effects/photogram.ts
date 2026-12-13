@@ -1,6 +1,7 @@
 import { type Effect, num } from "../engine/effect";
 import { bilinear, bilinearAt, blur, blur3, clamp01, kthSmallest, smooth, steadyTone, taps, toned } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
+import { keptCanvas } from "../engine/helpers/canvas";
 import { FIELDS_GLSL } from "../engine/helpers/fields";
 import { type Kept, keptFor } from "../engine/helpers/kept";
 import { type Key, subjectKey } from "../engine/helpers/key";
@@ -185,7 +186,7 @@ vec3 print(vec2 at) {
 ${averagedMain("print")}`;
 
 /** Dust: fine specks of Silver, clustered, mostly where the print is light, as his drew them on his canvas. */
-function drawDust(W: number, H: number, dust: number, ink: string, r: () => number, o: [number, number], Q: Float32Array, cols: number, rows: number): ImageBitmap {
+function drawDust(W: number, H: number, dust: number, ink: string, r: () => number, o: [number, number], Q: Float32Array, cols: number, rows: number): OffscreenCanvas {
   const canvas = new OffscreenCanvas(W, H), x = canvas.getContext("2d");
   if (!x) throw new Error("No 2D canvas to draw the photogram's dust on.");
   const cnt = Math.round(dust * 4200 * (W / H)), u = H / 1000;
@@ -200,7 +201,7 @@ function drawDust(W: number, H: number, dust: number, ink: string, r: () => numb
     x.arc(px, py, rad, 0, 6.283);
     x.fill();
   }
-  return canvas.transferToImageBitmap();
+  return canvas;
 }
 
 /** The analysis as the print reads it: density, veins, their rim and the subject packed four a cell, and the veins' spread. */
@@ -217,7 +218,8 @@ function packedOf({ Q, V, R, M, Ev }: Fields): Packed {
 }
 
 const kept: Kept<Packed> = new WeakMap();
-const dusts = new Map<string, ImageBitmap>();
+/** What the kept dust hangs on (keptCanvas): a drag of Cells or Veins draws the same specks. */
+const DUST = {};
 
 const photogram: Effect = {
   shaders: [PRINT],
@@ -229,21 +231,9 @@ const photogram: Effect = {
     const fields = gpu.uploadKept(cols, rows, "rgba32f", F.packed), ev = gpu.uploadKept(cols, rows, "r32f", F.Ev);
     const r = mulberry32(seed * 131 + 17), ox = r() * 97, oy = r() * 97, dust = num(values, "dust");
     const inkHex = `#${colours.ink.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
-    let dustTexture = gpu.upload(1, 1, "rgba8", new Uint8Array(4));
-    if (dust > 0) {
-      const dk = `${W}x${H}|${seed}|${dust}|${inkHex}|${tone.contrast}|${tone.light}|${layers}|${edges}|${input.source.key}`;
-      let bitmap = dusts.get(dk);
-      if (bitmap) dusts.delete(dk);
-      else bitmap = drawDust(W, H, dust, inkHex, r, [ox, oy], F.Q, cols, rows);
-      dusts.set(dk, bitmap);
-      if (dusts.size > 2) {
-        const [oldest, old] = dusts.entries().next().value!;
-        old.close();
-        dusts.delete(oldest);
-      }
-      gpu.release(dustTexture);
-      dustTexture = gpu.uploadImage(bitmap);
-    }
+    // the full render's size, as the print reads it pixel by pixel of the full render (averagedMain), a draft too
+    const dk = `${W}x${H}|${seed}|${dust}|${inkHex}|${tone.contrast}|${tone.light}|${layers}|${edges}|${input.source.key}`;
+    const dustTexture = dust > 0 ? keptCanvas(gpu, DUST, dk, () => drawDust(W, H, dust, inkHex, r, [ox, oy], F.Q, cols, rows)) : gpu.upload(1, 1, "rgba8", new Uint8Array(4));
     const ca = num(values, "cells"), veins = num(values, "veins"), out = gpu.target(input.size.width, input.size.height);
     gpu.draw(PRINT, out, {
       u_f: fields,

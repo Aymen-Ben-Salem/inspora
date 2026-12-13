@@ -67,6 +67,8 @@ export function createRuntime(
   let lost = false;
   let picture: Picture | null = null;
   let pictureSeq = 0;
+  /** Numbers the picture's keys: a new picture, and the same one uploaded again after a lost context, each get their own. */
+  let keySeq = 0;
   // Renders, picture changes and the return of a lost context take turns: a render keeps the picture it started with
   // to its end, and a change waits for it, however many awaits the render has (effects loading, checkpoints).
   let turn: Promise<unknown> = Promise.resolve();
@@ -106,7 +108,7 @@ export function createRuntime(
     let bitmap = await createImageBitmap(blob, fit.width < width ? { ...options, resizeWidth: fit.width, resizeQuality: "high" } : options);
     if (Math.max(bitmap.width, bitmap.height) > limits.maxSide) {
       const again = fitWithin(bitmap.width, bitmap.height, limits.maxSide);
-      const smaller = await createImageBitmap(bitmap, { resizeWidth: again.width, resizeHeight: again.height, resizeQuality: "high" });
+      const smaller = await createImageBitmap(bitmap, { premultiplyAlpha: "none", colorSpaceConversion: "default", resizeWidth: again.width, resizeHeight: again.height, resizeQuality: "high" });
       bitmap.close();
       bitmap = smaller;
     }
@@ -142,20 +144,31 @@ export function createRuntime(
     const problem = checkPicture(bytes, limits);
     if (problem) return { ok: false, ...problem };
     const header = readPictureHeader(bytes)!;
-    let surface: Surface;
+    const resetting: PictureResult = { ok: false, code: "unloadable", message: RESET };
+    if (lost) return resetting;
+    let surface: Surface, on = gpu;
     try {
       surface = await upload(blob, header.width, header.height);
     } catch {
-      return { ok: false, ...BROKEN };
+      return lost || gl!.isContextLost() ? resetting : { ok: false, ...BROKEN };
     }
-    return inTurn((): PictureResult => {
+    return inTurn(async (): Promise<PictureResult> => {
       if (seq !== pictureSeq) { // a newer picture came in meanwhile
-        gpu.release(surface);
+        if (on === gpu && !lost) gpu.release(surface);
         return { ok: false, code: "unloadable", message: "Another picture was chosen." };
+      }
+      if (lost) return resetting;
+      if (on !== gpu) { // uploaded to a context lost since, and back now: upload it again
+        try {
+          surface = await upload(blob, header.width, header.height);
+          on = gpu;
+        } catch {
+          return lost || gl!.isContextLost() ? resetting : { ok: false, ...BROKEN };
+        }
       }
       releaseAll();
       if (picture?.surface) gpu.release(picture.surface);
-      picture = { key: `picture ${seq}`, blob, file: { width: header.width, height: header.height }, surface };
+      picture = { key: `picture ${++keySeq}`, blob, file: { width: header.width, height: header.height }, surface };
       return { ok: true, width: surface.width, height: surface.height };
     });
   }
@@ -170,9 +183,10 @@ export function createRuntime(
       return null;
     }
     const effect = await loading;
-    if (!compiled.has(effect)) {
-      await gpu.prepare(effect.shaders);
-      compiled.add(effect);
+    const on = gpu, built = compiled; // this Gpu's: a context lost meanwhile brings new ones
+    if (!built.has(effect)) {
+      await on.prepare(effect.shaders);
+      built.add(effect);
     }
     const placement: Placement = { blend: layer.blend, opacity: layer.opacity, mask: layer.mask };
     return drawLayer(entry.id, effect, entry.ownColours, settleLayer(entry, layer), placement);
@@ -234,21 +248,32 @@ export function createRuntime(
     const frame = frameFor(job);
     if (!frame) throw new RenderError("There’s no picture to draw on yet.");
     const { source, full, size } = frame;
-    const skipped: string[] = [], layers: DrawLayer[] = [];
-    for (const layer of job.layers) {
-      const engine = await engineLayer(layer, skipped);
-      if (engine) layers.push(engine);
-    }
+    // The context can be lost (and come back) while this waits: past each wait, the picture's texture it started with
+    // and this Gpu must still be the engine's, or it would draw on dead textures and keep what it drew in the cache.
+    const on = gpu;
+    const live = () => {
+      if (lost || gpu !== on || picture?.surface !== source.surface) throw new RenderError(RESET);
+    };
+    const skipped: string[] = [];
+    // the effects load side by side, their layers kept in the design's order
+    const layers = (await Promise.all(job.layers.map((layer) => engineLayer(layer, skipped)))).filter((l): l is DrawLayer => l !== null);
+    live();
     // the text: its fonts loaded (or given up on for now), then In text drawn into what the layers work on
     const texts: readonly TextBlock[] = readTexts(job.texts ?? []);
     const missingFonts = texts.length ? await fonts.ready(texts, exporting ? EXPORT_FONT_WAIT : undefined) : [];
     if (exporting && missingFonts.length && options.media) throw new RenderError("The font of your text didn’t load, so the export would show another. Check the connection and try again.");
     await control.checkpoint();
+    live();
     const effects: Timings["effects"][number][] = [];
+    const checkpoint = async (p?: number) => {
+      await control.checkpoint(p);
+      live();
+    };
     const { final, stack, over, overKey } = await drawStack(
-      { gpu, cache, text: TEXT, plate, dropPlates, checkpoint: (p) => control.checkpoint(p), onEffect: (id, ms) => effects.push({ id, ms }) },
+      { gpu, cache, text: TEXT, plate, dropPlates, checkpoint, onEffect: (id, ms) => effects.push({ id, ms }) },
       { source, size, full, layers, texts, textKey: JSON.stringify(missingFonts), timed: job.timed },
     );
+    live(); // an effect's own waits (its type's font) end without a checkpoint after them
     return { final, stack, size, source, over, overKey, texts, missingFonts, skipped, effects };
   }
 
@@ -277,25 +302,30 @@ export function createRuntime(
   /** An image export: the design in full, and for a before-and-after the picture as it is with the Over text, made into files. */
   async function runImage(request: Extract<ExportRequest, { kind: "image" }>, control: Control): Promise<ExportMade> {
     const started = performance.now();
-    const designed = await drawDesign(request.render, control, true);
-    const { final, stack, size } = designed;
     let after: ImageBitmap | null = null, before: ImageBitmap | null = null;
     try {
+      // the GPU's part: its surfaces (the export's layers in the cache, its plates) given back once the bitmaps are out
       try {
-        after = show(final, size);
-        if (request.image.compare) {
-          const ground = sample(gpu, designed.source, size.width, size.height), { over, overKey } = designed;
-          let shown = ground;
-          try {
-            if (over.length) shown = placeText(gpu, ground, { over: plate("over", overKey, () => textPlate(gpu, over, size)) });
-            before = show(shown, size);
-          } finally {
-            gpu.release(ground);
-            if (shown !== ground) gpu.release(shown);
+        const designed = await drawDesign(request.render, control, true);
+        const { final, stack, size } = designed;
+        try {
+          after = show(final, size);
+          if (request.image.compare) {
+            const ground = sample(gpu, designed.source, size.width, size.height), { over, overKey } = designed;
+            let shown = ground;
+            try {
+              if (over.length) shown = placeText(gpu, ground, { over: plate("over", overKey, () => textPlate(gpu, over, size)) });
+              before = show(shown, size);
+            } finally {
+              gpu.release(ground);
+              if (shown !== ground) gpu.release(shown);
+            }
           }
+        } finally {
+          if (final !== stack) gpu.release(final);
         }
       } finally {
-        if (final !== stack) gpu.release(final);
+        releaseAll();
       }
       await control.checkpoint();
       const files = await exportFiles(after, before, request.image, await labelFont(), () => control.checkpoint());
@@ -315,10 +345,12 @@ export function createRuntime(
     const entry = effectById(request.layer.effect), loading = entry ? load(entry.id) : null;
     if (!entry || !loading) throw new RenderError("This effect can’t be drawn yet.");
     const effect = await loading;
-    if (!compiled.has(effect)) {
-      await gpu.prepare(effect.shaders);
-      compiled.add(effect);
+    const on = gpu, built = compiled;
+    if (!built.has(effect)) {
+      await on.prepare(effect.shaders);
+      built.add(effect);
     }
+    if (lost || gpu !== on || picture?.surface !== pic.surface) throw new RenderError(RESET); // the context went while it loaded
     const draw = request.format === "txt" ? effect.text : effect.vector;
     if (!draw || !entry.files.includes(request.format)) throw new RenderError(`${entry.name} has no ${request.format.toUpperCase()} version.`);
     const full: Size = { width: Math.max(1, Math.round(request.width)), height: Math.max(1, Math.round(request.height)) };
@@ -428,10 +460,15 @@ export function createRuntime(
     gpu = new Gpu(gl, spare);
     compiled = new WeakSet();
     void inTurn(async () => {
+      // What a render still drawing when the context went kept is the old context's: let it all go, unreleased (its
+      // textures died with it), and give the picture a key of its own, so nothing drawn before can be taken for it.
+      releaseAll();
+      clip = null;
       await gpu.prepare(ENGINE_SHADERS);
       if (picture) {
+        const { blob, file } = picture;
         try {
-          picture.surface = await upload(picture.blob, picture.file.width, picture.file.height);
+          picture = { key: `picture ${++keySeq}`, blob, file, surface: await upload(blob, file.width, file.height) };
         } catch {
           picture = null;
         }

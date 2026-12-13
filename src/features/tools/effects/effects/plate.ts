@@ -2,6 +2,7 @@ import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
 import { blur3, smooth } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
+import { keptCanvas } from "../engine/helpers/canvas";
 import { readGrid } from "../engine/helpers/read";
 import { TONED_SHADERS, tonedPicture } from "../engine/helpers/toned";
 import { mulberry32 } from "../engine/random";
@@ -111,7 +112,7 @@ export function stretchOf(grid: Uint8Array, tone: EffectInput["tone"]): [number,
 }
 
 /** The scratches and spots of age, light and dark on clear, drawn on a canvas the full render's size, as his. */
-function drawMarks(W: number, H: number, seed: number, age: number): ImageBitmap {
+function drawMarks(W: number, H: number, seed: number, age: number): OffscreenCanvas {
   const canvas = new OffscreenCanvas(W, H), g = canvas.getContext("2d");
   if (!g) throw new Error("No 2D canvas to draw the plate's scratches on.");
   const r = mulberry32(seed * 97 + 13), m = Math.min(W, H);
@@ -134,23 +135,11 @@ function drawMarks(W: number, H: number, seed: number, age: number): ImageBitmap
     g.arc(r() * W, r() * H, rad, 0, 6.283);
     g.fill();
   }
-  return canvas.transferToImageBitmap();
+  return canvas;
 }
 
-const marks = new Map<string, ImageBitmap>(); // a drag of anything but Age or Plate draws the same marks
-function keptMarks(W: number, H: number, seed: number, age: number): ImageBitmap {
-  const key = `${W}x${H}|${seed}|${age}`;
-  let found = marks.get(key);
-  if (found) marks.delete(key);
-  else found = drawMarks(W, H, seed, age);
-  marks.set(key, found);
-  if (marks.size > 2) {
-    const [oldest, old] = marks.entries().next().value!;
-    old.close();
-    marks.delete(oldest);
-  }
-  return found;
-}
+/** What the kept marks hang on (keptCanvas): a drag of anything but Age or Plate draws the same marks. */
+const MARKS = {};
 
 /** The soft copy the edges fall into: the picture's blue light (before the tone), stretched, small and blurred. */
 function softCopy(gpu: Gpu, input: EffectInput, stretch: [number, number]) {
@@ -168,7 +157,7 @@ const wetPlate: Effect = {
     const rows = Math.min(H, 720), stretch = stretchOf(readGrid(gpu, input.source, Math.max(1, Math.round((W * rows) / H)), rows), tone);
     const pic = tonedPicture(gpu, input, W, H), soft = softCopy(gpu, input, stretch);
     const lut = gpu.upload(1025, 1, "rgba8", plateScale(kind, num(values, "warm")));
-    const markings = age > 0 ? gpu.uploadImage(keptMarks(W, H, seed, age)) : gpu.upload(1, 1, "rgba8", new Uint8Array(4));
+    const markings = age > 0 ? keptCanvas(gpu, MARKS, `${W}x${H}|${seed}|${age}`, () => drawMarks(W, H, seed, age)) : gpu.upload(1, 1, "rgba8", new Uint8Array(4));
     const r = mulberry32(seed * 97 + 13), ox = r() * 90, oy = r() * 90, m = Math.min(W, H), dag = kind === "daguerreotype", pe = dag ? 0 : num(values, "edge");
     const st = PLATES[kind] ?? PLATES.tintype, out = gpu.target(input.size.width, input.size.height);
     gpu.draw(PLATE, out, {

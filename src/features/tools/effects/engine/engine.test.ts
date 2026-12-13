@@ -167,6 +167,15 @@ describe("the engine", () => {
     expect(difference(pixelsOf(after), pixelsOf(before)).mean).toBe(0);
   });
 
+  it("stops a render whose context was lost and came back while it waited, and keeps nothing it drew on the old one", async () => {
+    const spec = { layers: [{ effect: "halftone" }, { effect: "focus", blend: "screen" as const, opacity: 0.5 }], width: W, height: H };
+    const r = await harness.page.evaluate(([s]) => window.H.lostMidRender(s), [spec] as const);
+    expect(r.ended).toMatchObject({ status: "failed", message: expect.stringContaining("reset") });
+    expect(r.context).toEqual([true, false]);
+    expect(r.before).toHaveLength(W * H * 4 * (4 / 3));
+    expect(r.after).toBe(r.before);
+  });
+
   it("lets its canvas's buffer go after a frame past the spare budget, though the context is lost as it shows it", async () => {
     const after = (side: number, lose: boolean) => harness.page.evaluate(([s, l]) => window.H.canvasAfter(s, l), [side, lose] as const);
     expect(await after(300, false)).toEqual({ status: "done", width: 300, height: 300 }); // kept for the next frame

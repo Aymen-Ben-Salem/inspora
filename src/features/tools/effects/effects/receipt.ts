@@ -1,8 +1,10 @@
 import { choice, type Effect, num } from "../engine/effect";
 import type { FrameRect } from "../engine/framing";
+import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { windowOf } from "../engine/gpu/passes";
 import { blur, clamp01, smooth, toned } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
+import { keptCanvas } from "../engine/helpers/canvas";
 import { dither } from "../engine/helpers/cells";
 import { softNoise } from "../engine/helpers/fields";
 import { monoFamily } from "../engine/helpers/fonts";
@@ -158,7 +160,7 @@ export function ticketOf(seed: number): { date: string; time: string; no: number
  * The roll's type, white on clear, on a canvas as wide as the roll: the header's band on top, the footer's under it
  * (from y = ceil(hh)), each drawn where it sits on the roll.
  */
-function drawType(roll: Roll, cols: number, barcode: readonly number[], seed: number, family: string): ImageBitmap {
+function drawType(roll: Roll, cols: number, barcode: readonly number[], seed: number, family: string): OffscreenCanvas {
   const { sw, hh, ph, fs, lh, side, pad, bw, matrix } = roll, head = Math.ceil(hh), foot = Math.ceil(roll.sh - hh - ph);
   const canvas = new OffscreenCanvas(Math.ceil(sw), head + foot), g = canvas.getContext("2d");
   if (!g) throw new Error("No 2D canvas to print on.");
@@ -211,24 +213,16 @@ function drawType(roll: Roll, cols: number, barcode: readonly number[], seed: nu
     });
     line("KEEP THIS RECEIPT", y + bh + lh, "center");
   }
-  return canvas.transferToImageBitmap();
+  return canvas;
 }
 
-const types = new Map<string, ImageBitmap>();
+/** What the kept type hangs on (keptCanvas): a drag of Fade, Banding or the tone redraws none of it. */
+const TYPES = {};
 
-/** The type for a roll, kept for the last few layouts: a drag of Fade, Banding or the tone redraws none of it. */
-function typeOf(roll: Roll, cols: number, barcode: readonly number[], seed: number, family: string): ImageBitmap {
+/** The type for a roll, on the GPU, kept by its layout. */
+function typeOf(gpu: Gpu, roll: Roll, cols: number, barcode: readonly number[], seed: number, family: string): Surface {
   const key = `${roll.sw}|${roll.sh}|${roll.hh}|${roll.ph}|${roll.matrix}|${cols}|${seed}|${barcode.join("")}|${family}`;
-  let bitmap = types.get(key);
-  if (bitmap) types.delete(key);
-  else bitmap = drawType(roll, cols, barcode, seed, family);
-  types.set(key, bitmap);
-  if (types.size > 4) {
-    const [oldest, old] = types.entries().next().value!;
-    old.close();
-    types.delete(oldest);
-  }
-  return bitmap;
+  return keptCanvas(gpu, TYPES, key, () => drawType(roll, cols, barcode, seed, family));
 }
 
 // The roll's outline, shared by its shadow and its drawing.
@@ -343,6 +337,7 @@ const receipt: Effect = {
   async render(gpu, input) {
     const { width: W, height: H } = input.full, { values, colours, tone, size } = input;
     const matrix = choice(values, "kind") === "matrix", text = choice(values, "text") !== "none", roll = rollOf(W, H, matrix, num(values, "strip"), text);
+    const family = text ? await monoFamily() : ""; // before any surface: a font that fails leaves none behind
     const cols = Math.max(16, Math.round(matrix ? num(values, "detail") * 0.36 : num(values, "detail"))), pitch = roll.pw / cols, rows = Math.max(8, Math.round(roll.ph / pitch)), n = cols * rows;
     // the picture: its window round the subject, through a strong unsharp and a one-bit Atkinson dither
     const view = windowOf(input.source, windowFor(roll, W, H, subjectOf(gpu, input.source, input.full)));
@@ -375,7 +370,7 @@ const receipt: Effect = {
     };
     const shadow = sheetShadow(gpu, input.full, H * 0.025, ROLL_SHAPE, shape); // the shadow follows the cut, holes and teeth too
     const dotGrid = gpu.upload(cols, rows, "r8", dots), passes = gpu.upload(stream.passes.length / 4, 1, "rgba32f", stream.passes);
-    const type = text ? gpu.uploadImage(typeOf(roll, cols, stream.barcode, input.seed, await monoFamily())) : gpu.upload(1, 1, "rgba8", new Uint8Array(4));
+    const type = text ? typeOf(gpu, roll, cols, stream.barcode, input.seed, family) : gpu.upload(1, 1, "rgba8", new Uint8Array(4));
     const out = gpu.target(size.width, size.height);
     gpu.draw(ROLL, out, {
       ...shape,

@@ -4,6 +4,7 @@ import type { Gpu } from "../engine/gpu/gpu";
 import { windowOf } from "../engine/gpu/passes";
 import { tunedColours } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
+import { keptCanvas } from "../engine/helpers/canvas";
 import { monoFamily } from "../engine/helpers/fonts";
 import { OKLAB_GLSL, oklabOfBytes } from "../engine/helpers/oklab";
 import { quantise } from "../engine/helpers/quantise";
@@ -113,10 +114,8 @@ function partFor(box: Box, W: number, H: number) {
   return a < af ? { x: (1 - a / af) / 2, y: 0, w: a / af, h: 1 } : { x: 0, y: (1 - af / a) / 2, w: 1, h: af / a };
 }
 
-/** The labels drawn on clear in their colours, on a canvas covering them: its bitmap and where it lies. */
-type Drawn = { bitmap: ImageBitmap; x: number; y: number; w: number; h: number };
-function drawLabels(labels: readonly Label[], family: string): Drawn | null {
-  if (!labels.length) return null;
+/** Where the labels' canvas lies: a box covering them, its top left on whole pixels. */
+function labelsBox(labels: readonly Label[]): Box {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const l of labels) {
     x0 = Math.min(x0, l.x - l.size);
@@ -126,9 +125,14 @@ function drawLabels(labels: readonly Label[], family: string): Drawn | null {
   }
   x0 = Math.floor(x0);
   y0 = Math.floor(y0);
-  const canvas = new OffscreenCanvas(Math.max(1, Math.ceil(x1 - x0)), Math.max(1, Math.ceil(y1 - y0))), g = canvas.getContext("2d");
+  return { x: x0, y: y0, w: Math.max(1, Math.ceil(x1 - x0)), h: Math.max(1, Math.ceil(y1 - y0)) };
+}
+
+/** The labels drawn on clear in their colours, on a canvas the box's size. */
+function drawLabels(labels: readonly Label[], box: Box, family: string): OffscreenCanvas {
+  const canvas = new OffscreenCanvas(box.w, box.h), g = canvas.getContext("2d");
   if (!g) throw new Error("No 2D canvas to draw the palette's labels on.");
-  g.translate(-x0, -y0);
+  g.translate(-box.x, -box.y);
   g.textBaseline = "alphabetic";
   g.textAlign = "left";
   for (const l of labels) {
@@ -136,23 +140,11 @@ function drawLabels(labels: readonly Label[], family: string): Drawn | null {
     g.fillStyle = l.fill;
     g.fillText(l.text, l.x, l.y);
   }
-  return { bitmap: canvas.transferToImageBitmap(), x: x0, y: y0, w: canvas.width, h: canvas.height };
+  return canvas;
 }
 
-const drawings = new Map<string, Drawn | null>();
-function keptLabels(labels: readonly Label[], family: string): Drawn | null {
-  const key = `${family}|${JSON.stringify(labels)}`;
-  let found = drawings.get(key);
-  if (found !== undefined) drawings.delete(key);
-  else found = drawLabels(labels, family);
-  drawings.set(key, found);
-  if (drawings.size > 6) {
-    const [oldest, old] = drawings.entries().next().value!;
-    old?.bitmap.close();
-    drawings.delete(oldest);
-  }
-  return found;
-}
+/** What the kept labels hang on (keptCanvas): nothing but the labels and their type. */
+const LABELS = {};
 
 const MAX = 8;
 
@@ -255,9 +247,10 @@ const palette: Effect = {
     const plan = planOf(W, H, pal, layout, choice(values, "codes"), num(values, "margin"), colours.ink, colours.paper);
     const cols = Array.from({ length: MAX * 3 }, (_, i) => (pal[(i / 3) | 0]?.c[i % 3] ?? 0) / 255);
     const part = partFor(plan.pic, W, H);
+    const family = plan.labels.length ? await monoFamily() : ""; // before any surface: a font that fails leaves none behind
     const picture = layout === "bands" ? bandsPicture(gpu, input, plan.pic, part, pal, cols) : tonedPicture(gpu, { ...input, source: windowOf(input.source, part) }, Math.max(1, Math.round(plan.pic.w)), Math.max(1, Math.round(plan.pic.h)));
-    const text = keptLabels(plan.labels, await monoFamily());
-    const textTexture = text ? gpu.uploadImage(text.bitmap) : gpu.upload(1, 1, "rgba8", new Uint8Array(4));
+    const text = plan.labels.length ? labelsBox(plan.labels) : null;
+    const textTexture = text ? keptCanvas(gpu, LABELS, `${family}|${JSON.stringify(plan.labels)}`, () => drawLabels(plan.labels, text, family)) : gpu.upload(1, 1, "rgba8", new Uint8Array(4));
     const out = gpu.target(input.size.width, input.size.height);
     gpu.draw(PALETTE, out, {
       u_full: [W, H],

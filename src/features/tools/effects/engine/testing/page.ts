@@ -380,6 +380,45 @@ const H = {
     return ended;
   },
   /**
+   * A render on an engine of its own, here on the page, whose effect is still loading while the GPU context is lost
+   * and comes back: how that render ended, the context events, and the same design's pixels (base64) drawn before and
+   * after.
+   */
+  async lostMidRender(spec: JobSpec) {
+    const canvas = new OffscreenCanvas(1, 1), context: boolean[] = [];
+    let gate: Promise<void> | null = null, open = () => {};
+    const runtime = createRuntime(canvas, deviceHints(), { onContext: (lost) => void context.push(lost), onProgress() {} }, (id) => {
+      const loading = loadEffect(id), held = gate;
+      return loading && held ? held.then(() => loading) : loading;
+    });
+    const gl = canvas.getContext("webgl2") as WebGL2RenderingContext, ext = gl.getExtension("WEBGL_lose_context")!;
+    const event = (name: string) => new Promise<void>((resolve) => canvas.addEventListener(name, () => resolve(), { once: true }));
+    const pixels = async () => {
+      const r = await runtime.render(jobOf({ ...spec, pixels: true }));
+      if (r.status !== "done") return r.status;
+      r.bitmap.close();
+      return toBase64(r.pixels!);
+    };
+    await runtime.setPicture({ url: "/card.png" });
+    const before = await pixels();
+    gate = new Promise((resolve) => (open = resolve));
+    const drawing = runtime.render(jobOf(spec)); // waits on its effect
+    const gone = event("webglcontextlost");
+    ext.loseContext();
+    await gone;
+    const back = event("webglcontextrestored");
+    await new Promise((r) => setTimeout(r, 50)); // as a hidden page's comes back: not in the task that lost it
+    ext.restoreContext();
+    await back;
+    gate = null;
+    open(); // the effect comes in with the context back, the render still in its turn
+    const ended = summary(await drawing);
+    while (context.length < 2) await new Promise((r) => setTimeout(r, 10));
+    const after = await pixels();
+    ext.loseContext(); // lets the engine's memory go
+    return { ended, context, before, after };
+  },
+  /**
    * An image export through the real worker (then cancelled, if asked): how it ended and, for each file, its size,
    * its bytes and its pixels as a browser decodes them (base64, rows top first).
    */

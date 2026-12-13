@@ -1,8 +1,10 @@
 import { choice, type Effect, num } from "../engine/effect";
 import type { FrameRect } from "../engine/framing";
+import type { Surface } from "../engine/gpu/gpu";
 import { windowOf } from "../engine/gpu/passes";
 import { smooth } from "../engine/grid";
 import { averagedMain } from "../engine/helpers/averaged";
+import { keptCanvas } from "../engine/helpers/canvas";
 import { monoFamily } from "../engine/helpers/fonts";
 import { readGrid } from "../engine/helpers/read";
 import { SHADOW_GLSL, sheetShadow } from "../engine/helpers/shadow";
@@ -130,20 +132,27 @@ export const denominationOf = (seed: number) => DENOMINATIONS[Math.floor(ghash(s
 /** The word a stamp carries under the picture, where a real one names its issuer. */
 const ISSUER = "POSTAGE";
 
-/** A canvas's drawing and where it lies: its top left in the frame it is laid out in, and its size. */
-type Drawn = { readonly bitmap: ImageBitmap; readonly x: number; readonly y: number; readonly w: number; readonly h: number };
+/** Where a canvas's drawing lies: its top left in the frame it is laid out in, and the canvas's size. */
+type Box = { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
+const boxOf = (x: number, y: number, width: number, height: number): Box => ({ x, y, w: Math.max(1, Math.ceil(width)), h: Math.max(1, Math.ceil(height)) });
 
-function canvas2d(width: number, height: number) {
-  const canvas = new OffscreenCanvas(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height))), g = canvas.getContext("2d");
+function canvas2d(box: Box) {
+  const canvas = new OffscreenCanvas(box.w, box.h), g = canvas.getContext("2d");
   if (!g) throw new Error("No 2D canvas to draw the stamp's type on.");
   return { canvas, g };
 }
 
-/** The value's line under the picture, white on clear, on a band of the stamp as wide as the stamp. */
-function drawValue(stamp: StampLayout, value: Value, seed: number, family: string): Drawn {
-  const { sw, sh, mg, m } = stamp, fs = m * 0.032, base = sh - mg * 0.55, top = Math.floor(base - fs * 1.2), bottom = Math.ceil(base + fs * 0.4);
-  const { canvas, g } = canvas2d(sw, bottom - top);
-  g.translate(0, -top);
+/** The value's line's band: as wide as the stamp, round the line under the picture. */
+function valueBox({ sw, sh, mg, m }: StampLayout): Box {
+  const fs = m * 0.032, base = sh - mg * 0.55, top = Math.floor(base - fs * 1.2), bottom = Math.ceil(base + fs * 0.4);
+  return boxOf(0, top, sw, bottom - top);
+}
+
+/** The value's line under the picture, white on clear, on its band (valueBox). */
+function drawValue(stamp: StampLayout, value: Value, seed: number, family: string): OffscreenCanvas {
+  const { sw, sh, mg, m } = stamp, fs = m * 0.032, base = sh - mg * 0.55, box = valueBox(stamp);
+  const { canvas, g } = canvas2d(box);
+  g.translate(0, -box.y);
   g.fillStyle = "#fff";
   g.textBaseline = "alphabetic";
   g.textAlign = "right";
@@ -154,17 +163,22 @@ function drawValue(stamp: StampLayout, value: Value, seed: number, family: strin
     g.font = `400 ${fs * 0.7}px ${family}`;
     g.fillText(ISSUER, mg, base);
   }
-  return { bitmap: canvas.transferToImageBitmap(), x: 0, y: top, w: canvas.width, h: canvas.height };
+  return canvas;
+}
+
+/** The postmark's canvas in its own frame: round the rings, and the cancel lines off to the side `sx`. */
+function postmarkBox(R: number, line: number, sx: 1 | -1): Box {
+  const edge = line + 2, x0 = sx > 0 ? -R - edge : -R * 3.75 - edge, x1 = sx > 0 ? R * 3.75 + edge : R + edge;
+  return boxOf(x0, -R - edge, x1 - x0, 2 * (R + edge));
 }
 
 /**
- * The postmark, white on clear, in its own frame before it is turned: centred on the rings, the cancel lines running
- * off to the side `sx`. Two rings, the place and date inside, five wavy lines.
+ * The postmark, white on clear, in its own frame before it is turned (postmarkBox): centred on the rings, the cancel
+ * lines running off to the side `sx`. Two rings, the place and date inside, five wavy lines.
  */
-function drawPostmark(R: number, line: number, sx: 1 | -1, seed: number, family: string): Drawn {
-  const edge = line + 2, x0 = sx > 0 ? -R - edge : -R * 3.75 - edge, x1 = sx > 0 ? R * 3.75 + edge : R + edge, y0 = -R - edge;
-  const { canvas, g } = canvas2d(x1 - x0, 2 * (R + edge));
-  g.translate(-x0, -y0);
+function drawPostmark(R: number, line: number, sx: 1 | -1, seed: number, family: string): OffscreenCanvas {
+  const box = postmarkBox(R, line, sx), { canvas, g } = canvas2d(box);
+  g.translate(-box.x, -box.y);
   g.strokeStyle = g.fillStyle = "#fff";
   g.lineWidth = line;
   for (const r of [R, R * 0.72]) {
@@ -189,23 +203,11 @@ function drawPostmark(R: number, line: number, sx: 1 | -1, seed: number, family:
     }
     g.stroke();
   }
-  return { bitmap: canvas.transferToImageBitmap(), x: x0, y: y0, w: canvas.width, h: canvas.height };
+  return canvas;
 }
 
-/** A few drawings kept by what drew them: a drag of the tone, Tilt or Postmark draws neither again. */
-const drawings = new Map<string, Drawn>();
-function kept(key: string, draw: () => Drawn): Drawn {
-  let found = drawings.get(key);
-  if (found) drawings.delete(key);
-  else found = draw();
-  drawings.set(key, found);
-  if (drawings.size > 6) {
-    const [oldest, old] = drawings.entries().next().value!;
-    old.bitmap.close();
-    drawings.delete(oldest);
-  }
-  return found;
-}
+/** What the kept drawings hang on (keptCanvas): a drag of the tone, Tilt or Postmark draws neither again. */
+const DRAWINGS = {};
 
 // The stamp's outline, shared by its shadow and its drawing: a rectangle turned by Tilt about the frame's centre,
 // with a circle cut round each hole's centre along its edges.
@@ -282,6 +284,7 @@ const stamp: Effect = {
     const { width: W, height: H } = input.full, { values, colours, size, seed } = input;
     const value = choice(values, "value") as Value, layout = stampOf(W, H, num(values, "margin"), num(values, "perf"), value);
     const { m, sw, sh, mg, iw, ih, R } = layout, part = windowFor(layout, W, H), tilt = (num(values, "tilt") * Math.PI) / 180;
+    const family = await monoFamily(); // before any surface: a font that fails leaves none behind
     const picture = tonedPicture(gpu, { ...input, source: windowOf(input.source, part) }, Math.max(1, Math.round(iw)), Math.max(1, Math.round(ih)));
     const shape = {
       u_centre: [W / 2, H / 2],
@@ -291,19 +294,21 @@ const stamp: Effect = {
       u_holes: [layout.across, layout.down],
     };
     const shadow = sheetShadow(gpu, input.full, m * 0.03, STAMP_SHAPE, shape); // the shadow follows the holes too
-    const family = await monoFamily(), blank = () => gpu.upload(1, 1, "rgba8", new Uint8Array(4));
-    const valueLine = value === "none" ? null : kept(`value|${sw}|${sh}|${mg}|${m}|${value}|${value === "price" ? denominationOf(seed) : ""}|${family}`, () => drawValue(layout, value, seed, family));
+    const blank = () => gpu.upload(1, 1, "rgba8", new Uint8Array(4));
+    const valueLine = value === "none" ? null : valueBox(layout);
+    const valueTexture = valueLine ? keptCanvas(gpu, DRAWINGS, `value|${sw}|${sh}|${mg}|${m}|${value}|${value === "price" ? denominationOf(seed) : ""}|${family}`, () => drawValue(layout, value, seed, family)) : blank();
     // the postmark: its corner, its ink, its drawing
     const strike = num(values, "post");
-    let mark: Drawn | null = null, centre = [0, 0, 0], ink: readonly number[] = colours.ink;
+    let mark: Box | null = null, markTexture: Surface | null = null, centre = [0, 0, 0], ink: readonly number[] = colours.ink;
     if (strike > 0) {
       const subject = subjectOf(gpu, input.source, input.full), grid = readGrid(gpu, input.source, subject.cols, subject.rows);
       const corner = cornerFor(layout, W, H, part, subject, grid, lightOf(colours.ink)), line = m * 0.0045;
       ink = strikeInk(colours.ink, corner.light);
       centre = [W / 2 + corner.sx * sw * 0.3, H / 2 + corner.sy * sh * 0.28, 0.25 * corner.sx * corner.sy];
-      mark = kept(`mark|${R}|${line}|${corner.sx}|${postmarkOf(seed).date}|${family}`, () => drawPostmark(R, line, corner.sx, seed, family));
+      mark = postmarkBox(R, line, corner.sx);
+      markTexture = keptCanvas(gpu, DRAWINGS, `mark|${R}|${line}|${corner.sx}|${postmarkOf(seed).date}|${family}`, () => drawPostmark(R, line, corner.sx, seed, family));
     }
-    const valueTexture = valueLine ? gpu.uploadImage(valueLine.bitmap) : blank(), markTexture = mark ? gpu.uploadImage(mark.bitmap) : blank();
+    markTexture ??= blank();
     const out = gpu.target(size.width, size.height);
     gpu.draw(STAMP, out, {
       ...shape,

@@ -1,7 +1,7 @@
 import { SITE_URL } from "@/lib/seo";
 import { fenced, jsValue, markdownText } from "../../export/escape";
 import type { Credit } from "../credits";
-import { allSettings, BLENDS, type Design, fixedFrame, frameName, isShown, type Layer, MASK_KINDS, optionLabel, type TextPlacement } from "../design";
+import { allSettings, BLENDS, type Design, fixedFrame, frameName, isShown, type Layer, MASK_KINDS, optionLabel, splitParts, type TextPlacement } from "../design";
 import { effectById } from "../table";
 import { FONT_LICENCES } from "../text/font-licences";
 import { fontById } from "../text/fonts";
@@ -52,12 +52,14 @@ function layerLine(layer: Layer, i: number, text: (s: string) => string): string
 const creditWords = (credits: readonly Credit[], text: (s: string) => string) =>
   credits.map((c) => `${c.kind.toLowerCase()} “${text(c.title)}” by @${text(c.creator.username)}${c.href ? ` (${SITE_URL}${c.href})` : ""}`).join("; ");
 
-/** The frame in words, when it isn't the picture's own shape. */
+/** The frame in words, when it isn't the picture's own shape or the framing is moved. */
 function frameWords(design: Pick<Design, "frame" | "framing">): string | null {
   const fixed = fixedFrame(design.frame);
   const zoomed = design.framing.zoom !== 1 || design.framing.x !== 0 || design.framing.y !== 0;
   if (!fixed && !zoomed) return null;
-  const parts = [fixed ? `crop to ${frameName(design.frame)}` : "keep the picture's shape"];
+  // Split for X is a strip of square parts, not the picture's shape; Fill takes the shape of wherever it's shown
+  const shape = fixed || splitParts(design.frame) ? `crop to ${frameName(design.frame)}` : design.frame === "fill" ? "fill the space it's shown in" : "keep the picture's shape";
+  const parts = [shape];
   if (zoomed) parts.push(`zoomed ${design.framing.zoom.toFixed(2)}× with its centre moved ${design.framing.x.toFixed(2)} across and ${design.framing.y.toFixed(2)} down (shares of the picture)`);
   return `Frame: ${parts.join(", ")}.`;
 }

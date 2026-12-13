@@ -1,3 +1,4 @@
+import { screenArt } from "../engine/helpers/vector";
 import { lightMarks, lum, markColour } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
@@ -124,6 +125,7 @@ const halftone: Effect = {
     gpu.release(covTex, dot, colourTex);
     return out;
   },
+  vector: (gpu, input) => screenArt(halftonePlan(gpu, input), input.full),
 };
 
 export default halftone;

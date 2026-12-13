@@ -4,7 +4,9 @@ import type { Gpu, Surface } from "../engine/gpu/gpu";
 import { averagedMain } from "../engine/helpers/averaged";
 import { boxBlur, blur3 as blur3Surface, sample } from "../engine/gpu/passes";
 import { bilinear, blur, blur3, clamp01, coverage, steadyTone, stretchOf, toned } from "../engine/grid";
-import { monoFamily } from "../engine/helpers/fonts";
+import type { VectorArt, VectorPart } from "../export/svg";
+import { monoBytes, monoFamily } from "../engine/helpers/fonts";
+import { vectorArt } from "../engine/helpers/vector";
 import { readGrid } from "../engine/helpers/read";
 import { fieldEAOf } from "../engine/helpers/tone-ea";
 
@@ -40,6 +42,9 @@ export function cleanWord(word: string): string[] {
   return kept.length ? kept : [...FALLBACK_WORD];
 }
 
+/** A Braille cell's dots, by bit: 1-3 and 7 down the left, 4-6 and 8 down the right (column, row). */
+const BRAILLE = [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [0, 3], [1, 3]] as const;
+
 const SHADES: Record<string, (x: number, y: number) => boolean> = {
   "░": (x, y) => x % 2 === 0 && y % 2 === 0,
   "▒": (x, y) => (x + y) % 2 === 0,
@@ -66,9 +71,8 @@ function drawChar(g: OffscreenCanvasRenderingContext2D, ch: string, cw: number, 
   if (code >= 0x2800 && code <= 0x28ff) {
     // dots 1-3 and 7 down the left, 4-6 and 8 down the right
     const bits = code - 0x2800, p = Math.min(cw * 0.4, chH * 0.21), r = p * 0.32;
-    const at = [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [0, 3], [1, 3]];
     g.beginPath();
-    at.forEach(([c, row], b) => {
+    BRAILLE.forEach(([c, row], b) => {
       if (!(bits & (1 << b))) return;
       const x = (c - 0.5) * p, y = (row - 1.5) * p;
       g.moveTo(x + r, y);
@@ -472,6 +476,48 @@ export function asciiText(layout: AsciiLayout): string {
   return lines.map((l) => l.join("").replace(/\s+$/, "")).join("\n") + "\n";
 }
 
+/**
+ * The typed characters as a vector: type set in DM Mono, carried inside the file; shades and Braille as the shapes
+ * drawChar draws them (the font has neither).
+ */
+async function asciiArt(gpu: Gpu, input: EffectInput): Promise<VectorArt> {
+  const layout = await asciiLayout(gpu, input), { cw, ch } = layout, sx = cw / 4, sy = ch / 6;
+  const typed: AsciiMark[] = [], squares: number[][] = [], squareRgb: number[] = [], dots: number[] = [], dotRgb: number[] = [];
+  const past = (k: number, last: number) => (k === 0 || k === last ? 0.5 : 0);
+  for (const m of layout.marks) {
+    const shade = SHADES[m.ch], code = m.ch.codePointAt(0)!;
+    if (shade) {
+      for (let y = 0; y < 6; y++)
+        for (let x = 0; x < 4; x++) {
+          if (!shade(x, y)) continue;
+          const x0 = m.x - cw / 2 + x * sx - (x === 0 ? 0.5 : 0), y0 = m.y - ch / 2 + y * sy - (y === 0 ? 0.5 : 0), x1 = x0 + sx + past(x, 3), y1 = y0 + sy + past(y, 5);
+          squares.push([x0, y0, x1, y0, x1, y1, x0, y1]);
+          squareRgb.push(...m.colour);
+        }
+    } else if (code >= 0x2800 && code <= 0x28ff) {
+      const bits = code - 0x2800, p = Math.min(cw * 0.4, ch * 0.21), r = p * 0.32;
+      BRAILLE.forEach(([c, row], b) => {
+        if (!(bits & (1 << b))) return;
+        dots.push(m.x + (c - 0.5) * p, m.y + (row - 1.5) * p, r);
+        dotRgb.push(...m.colour);
+      });
+    } else typed.push(m);
+  }
+  const parts: VectorPart[] = [];
+  if (squares.length) parts.push({ kind: "polygons", fill: input.colours.ink, polygons: squares, colours: squareRgb });
+  if (dots.length) parts.push({ kind: "circles", fill: input.colours.ink, circles: dots, colours: dotRgb });
+  if (typed.length) {
+    // the canvas sets each character on its em box's middle: the alphabetic baseline sits half the box's ascent less its descent below
+    const g = new OffscreenCanvas(1, 1).getContext("2d")!;
+    g.font = `500 ${layout.size}px ${await monoFamily()}`;
+    const m = g.measureText("H"), rise = ((m.emHeightAscent ?? m.fontBoundingBoxAscent) - (m.emHeightDescent ?? m.fontBoundingBoxDescent)) / 2;
+    // the drawing's type is set white on a clear atlas, which browsers set a little bolder than dark type on paper: a
+    // hairline outline gives the vector the same weight at the size it was exported at
+    parts.push({ kind: "type", size: layout.size, font: { name: "Effects Mono", weight: 500, woff2: await monoBytes(500) }, rise, outline: 0.4, marks: typed });
+  }
+  return vectorArt(input.full, layout.paper, parts);
+}
+
 /** What the kept atlases hang on (gpu.kept): nothing but their characters, sizes and family. */
 const ATLASES = {};
 
@@ -584,6 +630,8 @@ const asciiEffect: Effect = {
     gpu.release(atlas.surface);
     return out;
   },
+  vector: asciiArt,
+  text: async (gpu, input) => asciiText(await asciiLayout(gpu, input)),
 };
 
 export default asciiEffect;

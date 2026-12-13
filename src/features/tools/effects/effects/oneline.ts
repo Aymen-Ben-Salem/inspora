@@ -1,3 +1,4 @@
+import { ribbonShapes, vectorArt } from "../engine/helpers/vector";
 import { lightMarks } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
@@ -93,6 +94,7 @@ const oneline: Effect = {
   render(gpu, input) {
     return drawRibbons(gpu, input.colours.paper, oneLine(gpu, input), input.colours.ink, input.size, input.full);
   },
+  vector: (gpu, input) => vectorArt(input.full, input.colours.paper, [{ kind: "polygons", fill: input.colours.ink, polygons: ribbonShapes(oneLine(gpu, input)) }]),
 };
 
 export default oneline;

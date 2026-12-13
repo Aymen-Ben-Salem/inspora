@@ -1,3 +1,4 @@
+import { screenArt } from "../engine/helpers/vector";
 import { type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
 import { blur, clamp01 } from "../engine/grid";
@@ -89,6 +90,7 @@ export function risoPlan(gpu: Gpu, input: Pick<EffectInput, "source" | "full" | 
 const riso: Effect = {
   shaders: SHADERS,
   render: (gpu, input) => drawScreens(gpu, risoPlan(gpu, input), input.size, input.full),
+  vector: (gpu, input) => screenArt(risoPlan(gpu, input), input.full),
 };
 
 export default riso;

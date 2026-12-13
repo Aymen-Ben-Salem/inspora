@@ -1,4 +1,4 @@
-import type { FromWorker, RenderJob, ToWorker } from "./protocol";
+import type { ExportRequest, FromWorker, RenderJob, ToWorker } from "./protocol";
 import { failureMessage, RenderError } from "./errors";
 import { createRuntime, type Runtime } from "./runtime";
 
@@ -8,7 +8,7 @@ import { createRuntime, type Runtime } from "./runtime";
 type WorkerScope = { postMessage(message: unknown, transfer?: Transferable[]): void; onmessage: ((event: MessageEvent<ToWorker>) => void) | null };
 const scope = self as unknown as WorkerScope;
 const send = (message: FromWorker, transfer: Transferable[] = []) => scope.postMessage(message, transfer);
-const ids = new WeakMap<RenderJob, number>();
+const ids = new WeakMap<RenderJob | ExportRequest, number>();
 let runtime: Runtime | null = null;
 let unsupported = "";
 const waiting: ToWorker[] = [];
@@ -49,6 +49,19 @@ async function handle(message: ToWorker) {
       const transfer: Transferable[] = result.status === "done" ? [result.bitmap, ...(result.pixels ? [result.pixels.buffer] : [])] : result.status === "failed" && result.still ? [result.still] : [];
       return send({ type: "rendered", id: message.id, result }, transfer);
     }
+    case "export": {
+      if (!runtime) return send({ type: "exported", id: message.id, result: { status: "failed", message: unsupported } });
+      ids.set(message.request, message.id);
+      const result = await runtime.exportFiles(message.request);
+      const transfer = result.status === "done" && result.made.kind === "image" ? result.made.files.map((f) => f.bytes.buffer) : [];
+      return send({ type: "exported", id: message.id, result }, transfer);
+    }
+    case "clip-frame": {
+      const frame = runtime ? await runtime.clipFrame(message.view, message.width, message.height) : { bitmap: null, message: unsupported };
+      return send({ type: "clip-frame", id: message.id, frame }, frame.bitmap ? [frame.bitmap] : []);
+    }
+    case "clip-close":
+      return runtime?.closeClip();
     case "cancel":
       return runtime?.cancel();
     case "lose-context":
@@ -59,6 +72,8 @@ async function handle(message: ToWorker) {
 /** A call that failed where nothing expected it still gets its answer, so the page never waits on it for ever. */
 function answerFailed(message: ToWorker, error: unknown) {
   if (message.type === "render") return send({ type: "rendered", id: message.id, result: { status: "failed", message: failureMessage(error) } });
+  if (message.type === "export") return send({ type: "exported", id: message.id, result: { status: "failed", message: failureMessage(error) } });
+  if (message.type === "clip-frame") return send({ type: "clip-frame", id: message.id, frame: { bitmap: null, message: failureMessage(error) } });
   if (message.type !== "picture") return console.error("Image Effects:", error);
   console.error("Image Effects couldn’t take a picture:", error);
   send({ type: "picture", id: message.id, result: { ok: false, code: "unloadable", message: "This picture couldn’t be loaded. Try another file." } });

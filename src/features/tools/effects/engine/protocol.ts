@@ -1,4 +1,7 @@
 import type { Framing, Layer, TextBlock } from "../design";
+import type { SvgAbout } from "../export/svg";
+import type { ExportedFile, ImageExport } from "./export";
+import type { FrameRect } from "./framing";
 import type { GpuFacts } from "./gpu/gpu";
 import type { DeviceHints, Limits } from "./limits";
 import type { PictureProblem } from "./picture";
@@ -59,6 +62,38 @@ export type RenderResult =
       readonly still?: ImageBitmap;
     };
 
+/**
+ * An export, drawn by an engine of its own (so the stage's renders never drop it): images from a full render; a
+ * vector of one layer; or the zoom clip's design drawn once, larger, and kept for its frames (clip-frame).
+ */
+export type ExportRequest =
+  | { readonly kind: "image"; readonly quality: "full"; readonly render: RenderJob; readonly image: ImageExport }
+  | {
+      readonly kind: "vector";
+      readonly quality: "full";
+      readonly width: number;
+      readonly height: number;
+      readonly framing: Framing;
+      readonly layer: Layer;
+      readonly format: "svg" | "txt";
+      readonly about: SvgAbout;
+    }
+  | { readonly kind: "clip"; readonly quality: "full"; readonly render: RenderJob };
+
+export type ExportMade =
+  | { readonly kind: "image"; readonly files: readonly ExportedFile[]; readonly ms: number }
+  | { readonly kind: "vector"; readonly text: string; readonly ms: number }
+  | { readonly kind: "clip"; readonly width: number; readonly height: number; readonly ms: number };
+
+export type ExportResult =
+  | { readonly status: "done"; readonly made: ExportMade }
+  | { readonly status: "superseded" }
+  | { readonly status: "cancelled" }
+  | { readonly status: "failed"; readonly message: string };
+
+/** A zoom clip's frame: the part of the kept design on screen, drawn at the clip's size; null with words when it couldn't be. */
+export type ClipFrame = { readonly bitmap: ImageBitmap } | { readonly bitmap: null; readonly message: string };
+
 export type PictureSource = { readonly url: string } | { readonly blob: Blob };
 export type PictureResult = { readonly ok: true; readonly width: number; readonly height: number } | { readonly ok: false; readonly code: PictureProblem["code"] | "unloadable"; readonly message: string };
 
@@ -67,6 +102,10 @@ export type ToWorker =
   | { readonly type: "init"; readonly hints: DeviceHints; readonly media?: string }
   | { readonly type: "picture"; readonly id: number; readonly source: PictureSource }
   | { readonly type: "render"; readonly id: number; readonly job: RenderJob }
+  | { readonly type: "export"; readonly id: number; readonly request: ExportRequest }
+  | { readonly type: "clip-frame"; readonly id: number; readonly view: FrameRect; readonly width: number; readonly height: number }
+  /** Lets the kept clip design go. */
+  | { readonly type: "clip-close" }
   | { readonly type: "cancel" }
   /** Tests only: lose the GPU context and get it back, as a hidden page or a driver reset does. */
   | { readonly type: "lose-context"; readonly restoreAfter: number };
@@ -77,6 +116,8 @@ export type FromWorker =
   | { readonly type: "picture"; readonly id: number; readonly result: PictureResult }
   | { readonly type: "progress"; readonly id: number; readonly value: number }
   | { readonly type: "rendered"; readonly id: number; readonly result: RenderResult }
+  | { readonly type: "exported"; readonly id: number; readonly result: ExportResult }
+  | { readonly type: "clip-frame"; readonly id: number; readonly frame: ClipFrame }
   /** The GPU context was lost (true) or is back (false); a frame on screen stays until the next one. */
   | { readonly type: "context"; readonly lost: boolean }
   /** Something a frame was drawn without has come since (a late font): draw the design again. */

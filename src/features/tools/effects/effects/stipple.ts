@@ -1,3 +1,4 @@
+import { vectorArt } from "../engine/helpers/vector";
 import { lightMarks, lum, markColour, type Rgb } from "../engine/colour";
 import { type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
@@ -307,6 +308,10 @@ const stipple: Effect = {
     gpu.draw(PAPER, out, { u_paper: colours.paper.map((v) => v / 255) });
     gpu.marks(out, "strokes", pen.marks);
     return out;
+  },
+  async vector(gpu, input) {
+    const layers = await stippleDots(gpu, input);
+    return vectorArt(input.full, input.colours.paper, layers.map(({ ink, dots, rgb }) => ({ kind: "circles", fill: ink, circles: dots, colours: rgb ?? undefined })));
   },
 };
 

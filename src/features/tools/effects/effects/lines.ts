@@ -1,3 +1,4 @@
+import { ribbonShapes, vectorArt } from "../engine/helpers/vector";
 import { lightMarks } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import { blur, coverage } from "../engine/grid";
@@ -59,6 +60,16 @@ const linesEffect: Effect = {
     }
     const ribbons = lines(gpu, input, { style: style as LineStyle, detail: num(values, "detail"), angle: num(values, "angle") });
     return drawRibbons(gpu, colours.paper, ribbons, colours.ink, size, full);
+  },
+  vector(gpu, input) {
+    const { full, colours, values } = input, style = choice(values, "style");
+    if (style === "angles") {
+      const { points, width } = chevrons(gpu, input), lines: Float32Array[] = [];
+      for (let p = 0; p < points.length; p += 6) lines.push(points.subarray(p, p + 6));
+      return vectorArt(full, colours.paper, [{ kind: "strokes", stroke: colours.ink, width, lines }]);
+    }
+    const ribbons = lines(gpu, input, { style: style as LineStyle, detail: num(values, "detail"), angle: num(values, "angle") });
+    return vectorArt(full, colours.paper, [{ kind: "polygons", fill: colours.ink, polygons: ribbonShapes(ribbons) }]);
   },
 };
 

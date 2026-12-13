@@ -19,6 +19,14 @@ describe("the effect registry", () => {
     }
   }, 20_000); // every effect's module, each loaded and compiled: over 5 s when other suites run beside it
 
+  it("draws a vector for each effect whose row lists SVG, and text for each that lists TXT, and no other", async () => {
+    for (const entry of EFFECTS) {
+      const effect = await loadEffect(entry.id)!;
+      expect(typeof effect.vector === "function", entry.id).toBe(entry.files.includes("svg"));
+      expect(typeof effect.text === "function", entry.id).toBe(entry.files.includes("txt"));
+    }
+  }, 20_000);
+
   it("draws all 80 of the spec's effects in its 7 categories, none left unbuilt", () => {
     expect(EFFECTS.filter((e) => e.unbuilt)).toEqual([]);
     expect(new Set(registeredIds())).toEqual(new Set(EFFECTS.map((e) => e.id)));

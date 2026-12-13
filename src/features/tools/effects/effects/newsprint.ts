@@ -1,3 +1,4 @@
+import { screenArt } from "../engine/helpers/vector";
 import { lum, rgbOf } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
@@ -81,6 +82,7 @@ export function newsprintPlan(gpu: Gpu, input: Pick<EffectInput, "source" | "ful
 const newsprint: Effect = {
   shaders: SHADERS,
   render: (gpu, input) => drawScreens(gpu, newsprintPlan(gpu, input), input.size, input.full),
+  vector: (gpu, input) => screenArt(newsprintPlan(gpu, input), input.full),
 };
 
 export default newsprint;

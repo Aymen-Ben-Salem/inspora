@@ -1,5 +1,8 @@
+import type { VectorPart } from "../export/svg";
 import type { Rgb } from "../engine/colour";
-import { choice, type Effect, num } from "../engine/effect";
+import { choice, type Effect, type EffectInput, num } from "../engine/effect";
+import type { Gpu } from "../engine/gpu/gpu";
+import { vectorArt } from "../engine/helpers/vector";
 import { bilinear, blur, blur3, clamp01, smooth, steadyTone } from "../engine/grid";
 import { flowField, streams } from "../engine/helpers/flow";
 import { type Kept, keptFor } from "../engine/helpers/kept";
@@ -282,32 +285,44 @@ const laidKept: Kept<Laid> = new WeakMap();
 const kept: Kept<Tiles> = new WeakMap();
 const GROUT_ROWS = 24;
 
+/** The layer's tiles, each step kept while what it hangs on stays. */
+function tilesFor(gpu: Gpu, input: EffectInput): Tiles {
+  const { width: W, height: H } = input.full, { values, colours } = input, tone = steadyTone(input.tone);
+  const lay: Laying = { detail: num(values, "detail"), shape: choice(values, "shape"), gap: num(values, "gap"), colours: num(values, "colours"), palette: colours.palette, seed: input.seed };
+  const rows = Math.max(4, Math.round(lay.detail)), cols = Math.max(4, Math.round((rows * W) / H)), SS = rows > 90 ? 2 : 4, grid = readGrid(gpu, input.source, cols * SS, rows * SS);
+  // kept a step at a time: the sites (Detail, the seed, the tone), the tiles laid with the Gap, their colours (the rest)
+  const k1 = `${W}x${H}|${rows}|${lay.shape}|${lay.seed}|${tone.contrast}|${tone.light}|${tone.invert}`, k2 = `${k1}|${lay.gap}`, key = `${k2}|${lay.colours}|${colours.palette.join(";")}`;
+  const levelled = (g: Uint8Array, c: number, r: number) => nudgeOffGround(ownColours(g, c, r, tone, TILES), c, r);
+  const sites = lay.shape === "cell" || lay.shape === "square" ? keptFor(siteKept, grid, k1, () => sitesOf(levelled(readGrid(gpu, input.source, cols * 2, rows * 2), cols * 2, rows * 2), W, H, lay), 2) : null;
+  const laid = keptFor(laidKept, grid, k2, () => laidOf(keptFor(subKept, grid, `${tone.contrast}|${tone.light}|${tone.invert}`, () => levelled(grid, cols * SS, rows * SS), 2), sites, W, H, lay), 2);
+  return keptFor(kept, grid, key, () => colouredOf(laid, lay));
+}
+
+/** The grout's colour, a coarse grid: the picture's own colour, deepened, with a fifth of the Grout colour in it. RGBA bytes. */
+function groutOf(gpu: Gpu, input: EffectInput): { cols: number; bytes: Uint8Array } {
+  const { width: W, height: H } = input.full, paper = input.colours.paper, gc = Math.max(4, Math.round((GROUT_ROWS * W) / H));
+  const raw = readGrid(gpu, input.source, gc, GROUT_ROWS), bytes = new Uint8Array(gc * GROUT_ROWS * 4);
+  for (let k = 0; k < gc * GROUT_ROWS; k++) {
+    for (let c = 0; c < 3; c++) bytes[k * 4 + c] = Math.round(raw[k * 4 + c] * 0.46 + paper[c] * 0.2);
+    bytes[k * 4 + 3] = 255;
+  }
+  return { cols: gc, bytes };
+}
+
 const mosaic: Effect = {
   shaders: [SET],
   render(gpu, input) {
-    const { width: W, height: H } = input.full, { values, colours } = input, tone = steadyTone(input.tone), { width: w, height: h } = input.size;
-    const lay: Laying = { detail: num(values, "detail"), shape: choice(values, "shape"), gap: num(values, "gap"), colours: num(values, "colours"), palette: colours.palette, seed: input.seed };
-    const rows = Math.max(4, Math.round(lay.detail)), cols = Math.max(4, Math.round((rows * W) / H)), SS = rows > 90 ? 2 : 4, grid = readGrid(gpu, input.source, cols * SS, rows * SS);
-    // kept a step at a time: the sites (Detail, the seed, the tone), the tiles laid with the Gap, their colours (the rest)
-    const k1 = `${W}x${H}|${rows}|${lay.shape}|${lay.seed}|${tone.contrast}|${tone.light}|${tone.invert}`, k2 = `${k1}|${lay.gap}`, key = `${k2}|${lay.colours}|${colours.palette.join(";")}`;
-    const levelled = (g: Uint8Array, c: number, r: number) => nudgeOffGround(ownColours(g, c, r, tone, TILES), c, r);
-    const sites = lay.shape === "cell" || lay.shape === "square" ? keptFor(siteKept, grid, k1, () => sitesOf(levelled(readGrid(gpu, input.source, cols * 2, rows * 2), cols * 2, rows * 2), W, H, lay), 2) : null;
-    const laid = keptFor(laidKept, grid, k2, () => laidOf(keptFor(subKept, grid, `${tone.contrast}|${tone.light}|${tone.invert}`, () => levelled(grid, cols * SS, rows * SS), 2), sites, W, H, lay), 2);
-    const tiles = keptFor(kept, grid, key, () => colouredOf(laid, lay));
+    const { width: W, height: H } = input.full, { values, colours } = input, { width: w, height: h } = input.size;
+    const tiles = tilesFor(gpu, input), gap = num(values, "gap");
     const kx = w / W, ky = h / H, a = Math.min(1, num(values, "relief") * 2);
     const scaled = tiles.polys.map((p) => (p ? p.map((v, i) => v * (i & 1 ? ky : kx)) : null));
     const painted = gpu.paint(w, h, scaled, Float32Array.from(tiles.rgb, (v) => v / 255));
     if (a > 0) gpu.mipmaps(painted);
-    // the grout: the picture's own colour, deepened, with a fifth of the Grout colour in it
-    const grouted = lay.gap >= 0.02, gc = Math.max(4, Math.round((GROUT_ROWS * W) / H)), paper = colours.paper;
+    const grouted = gap >= 0.02, paper = colours.paper;
     let grout = null;
     if (grouted) {
-      const raw = readGrid(gpu, input.source, gc, GROUT_ROWS), bytes = new Uint8Array(gc * GROUT_ROWS * 4);
-      for (let k = 0; k < gc * GROUT_ROWS; k++) {
-        for (let c = 0; c < 3; c++) bytes[k * 4 + c] = Math.round(raw[k * 4 + c] * 0.46 + paper[c] * 0.2);
-        bytes[k * 4 + 3] = 255;
-      }
-      grout = gpu.upload(gc, GROUT_ROWS, "rgba8", bytes);
+      const { cols, bytes } = groutOf(gpu, input);
+      grout = gpu.upload(cols, GROUT_ROWS, "rgba8", bytes);
     }
     const lod = (px: number) => Math.max(0, Math.log2(px));
     const out = gpu.target(w, h);
@@ -321,6 +336,30 @@ const mosaic: Effect = {
     });
     gpu.release(painted, grout);
     return out;
+  },
+  vector(gpu, input) {
+    const { width: W, height: H } = input.full, { values, colours } = input, tiles = tilesFor(gpu, input), a = Math.min(1, num(values, "relief") * 2);
+    const parts: VectorPart[] = [];
+    // the grout: its coarse grid as cells under the tiles (the render smooths between them; only the gaps show it)
+    if (num(values, "gap") >= 0.02) {
+      const { cols, bytes } = groutOf(gpu, input), cw = W / cols, ch = H / GROUT_ROWS, cells: number[][] = [], rgb: number[] = [];
+      for (let j = 0; j < GROUT_ROWS; j++)
+        for (let i = 0; i < cols; i++) {
+          const x = i * cw, y = j * ch, k = (j * cols + i) * 4;
+          cells.push([x, y, x + cw, y, x + cw, y + ch, x, y + ch]);
+          rgb.push(bytes[k], bytes[k + 1], bytes[k + 2]);
+        }
+      parts.push({ kind: "polygons", fill: colours.paper, polygons: cells, colours: rgb, seam: true });
+    }
+    const polygons: number[][] = [], rgb: number[] = [];
+    tiles.polys.forEach((p, i) => {
+      if (!p) return;
+      polygons.push(p);
+      rgb.push(tiles.rgb[i * 3], tiles.rgb[i * 3 + 1], tiles.rgb[i * 3 + 2]);
+    });
+    const relief = a > 0 ? { shadow: tiles.seam ? null : { dx: tiles.g * 0.3, dy: tiles.g * 0.45, blur: Math.max(0.5, tiles.g * 0.3), alpha: 0.36 * a }, rim: { dx: tiles.rim * 0.8, dy: tiles.rim, light: 0.4 * a, dark: 0.24 * a } } : undefined;
+    parts.push({ kind: "polygons", fill: colours.paper, polygons, colours: rgb, seam: tiles.seam, relief });
+    return vectorArt(input.full, colours.paper, parts);
   },
 };
 

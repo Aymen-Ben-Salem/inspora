@@ -8,14 +8,16 @@ import { frameRect } from "../framing";
 import { compose, type Placement } from "../gpu/compose";
 import { Gpu, type MarkKind, type Surface } from "../gpu/gpu";
 import { sample } from "../gpu/passes";
-import type { RenderResult } from "../protocol";
+import type { ExportRequest, RenderResult } from "../protocol";
+import type { ImageExport } from "../export";
+import type { FrameRect } from "../framing";
 import { post } from "../gpu/tone";
 import { drawRibbons, lines } from "../helpers/lines";
 import { readGrid } from "../helpers/read";
 import { loadEffect } from "../registry";
 import { createRuntime } from "../runtime";
 import { draftSize } from "../schedule";
-import { type JobSpec, jobOf } from "./jobs";
+import { type JobSpec, jobOf, type LayerSpec } from "./jobs";
 import { settleLayer } from "../values";
 
 // The browser side of the GPU tests (testing/browser.ts serves it to headless Chromium): the engine's modules, run
@@ -376,6 +378,60 @@ const H = {
     const ended = { status: r.status, width: canvas.width, height: canvas.height };
     ext?.loseContext(); // lets the engine's memory go
     return ended;
+  },
+  /**
+   * An image export through the real worker (then cancelled, if asked): how it ended and, for each file, its size,
+   * its bytes and its pixels as a browser decodes them (base64, rows top first).
+   */
+  async exportImage(spec: JobSpec, image: ImageExport, options: { cancel?: boolean } = {}) {
+    const engine = await started(), progress: number[] = [];
+    const exporting = engine.exportFiles({ kind: "image", quality: "full", render: jobOf(spec), image }, (v) => progress.push(v));
+    if (options.cancel) engine.cancel();
+    const r = await exporting;
+    if (r.status !== "done" || r.made.kind !== "image") return { status: r.status, message: r.status === "failed" ? r.message : undefined, files: [], progress };
+    const files: { width: number; height: number; decoded: [number, number]; bytes: string; pixels: string }[] = [];
+    for (const file of r.made.files) {
+      const bitmap = await createImageBitmap(new Blob([file.bytes as Uint8Array<ArrayBuffer>]), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+      files.push({ width: file.width, height: file.height, decoded: [bitmap.width, bitmap.height], bytes: toBase64(file.bytes), pixels: pixelsOfBitmap(bitmap) });
+      bitmap.close();
+    }
+    return { status: r.status, files, progress };
+  },
+  /**
+   * A vector export of one layer through the real worker: the file's text, whether the browser's XML parser refused
+   * it, and for an SVG its pixels as the browser draws it at width × height (base64).
+   */
+  async exportVector(layer: LayerSpec, width: number, height: number, format: "svg" | "txt", about: { title?: string; description?: string } = {}) {
+    const engine = await started(), [settled] = jobOf({ layers: [layer], width, height }).layers;
+    const request: ExportRequest = { kind: "vector", quality: "full", width, height, framing: CENTRED, layer: settled, format, about };
+    const r = await engine.exportFiles(request);
+    if (r.status !== "done" || r.made.kind !== "vector") return { status: r.status, message: r.status === "failed" ? r.message : undefined };
+    const text = r.made.text;
+    if (format === "txt") return { status: r.status, text };
+    const parsed = new DOMParser().parseFromString(text, "image/svg+xml"), refused = parsed.getElementsByTagName("parsererror").length > 0;
+    const url = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const canvas = new OffscreenCanvas(width, height), g = canvas.getContext("2d")!;
+      g.drawImage(img, 0, 0, width, height);
+      return { status: r.status, text, refused, pixels: toBase64(new Uint8Array(g.getImageData(0, 0, width, height).data.buffer)) };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  },
+  /** The zoom clip's design drawn at `scale` times the clip's size and kept, then a frame of it: the part `view`, at the clip's size (pixels, base64). */
+  async clipFrame(spec: JobSpec, scale: number, view: FrameRect) {
+    const engine = await started();
+    const r = await engine.exportFiles({ kind: "clip", quality: "full", render: jobOf({ ...spec, width: spec.width * scale, height: spec.height * scale }) });
+    if (r.status !== "done") return { status: r.status };
+    const frame = await engine.clipFrame(view, spec.width, spec.height);
+    engine.closeClip();
+    if (!frame.bitmap) return { status: "failed", message: frame.message };
+    const pixels = pixelsOfBitmap(frame.bitmap);
+    frame.bitmap.close();
+    return { status: "done", width: spec.width, height: spec.height, pixels };
   },
   /** Loses the engine's GPU context and gets it back after `after` ms. */
   loseContext: async (after: number) => (await started()).loseContext(after),

@@ -1,3 +1,4 @@
+import { vectorArt } from "../engine/helpers/vector";
 import { lightMarks, lum, markColour, type Rgb } from "../engine/colour";
 import { type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
@@ -239,6 +240,7 @@ const contour: Effect = {
     gpu.marks(out, "strokes", pen.marks);
     return out;
   },
+  vector: (gpu, input) => vectorArt(input.full, input.colours.paper, contours(gpu, input).map((group) => ({ kind: "strokes", stroke: group.rgb, width: group.width, lines: group.lines }))),
 };
 
 export default contour;

@@ -1,3 +1,4 @@
+import { ribbonShapes, vectorArt } from "../engine/helpers/vector";
 import { lightMarks } from "../engine/colour";
 import { choice, type Effect, type EffectInput, num } from "../engine/effect";
 import type { Gpu } from "../engine/gpu/gpu";
@@ -175,6 +176,9 @@ const crosshatch: Effect = {
   shaders: RIBBON_SHADERS,
   async render(gpu, input) {
     return drawRibbons(gpu, input.colours.paper, await hatching(gpu, input), input.colours.ink, input.size, input.full);
+  },
+  async vector(gpu, input) {
+    return vectorArt(input.full, input.colours.paper, [{ kind: "polygons", fill: input.colours.ink, polygons: ribbonShapes(await hatching(gpu, input)) }]);
   },
 };
 

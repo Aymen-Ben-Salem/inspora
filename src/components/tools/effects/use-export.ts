@@ -7,7 +7,7 @@ import { type Engine, startEngine } from "@/features/tools/effects/engine";
 import { deviceHints } from "@/features/tools/effects/engine/client";
 import { deviceClass } from "@/features/tools/effects/engine/limits";
 import type { ExportResult, RenderJob } from "@/features/tools/effects/engine/protocol";
-import { effectsFileCredits, effectsFileName, effectsTextFileName, vectorCheck } from "@/features/tools/effects/export/files";
+import { EFFECTS_URL, effectsFileCredits, effectsFileName, effectsTextFileName, vectorCheck } from "@/features/tools/effects/export/files";
 import { type ClipPlan, clipPlan, clipSummary, type ExportChoice, type ImageFileFormat, type ImagePlan, imagePlan, imageSummary } from "@/features/tools/effects/export/plan";
 import { clipRenderScale, type ExportLimits, exportLimits } from "@/features/tools/effects/export/sizes";
 import { type Aim, aimZoom, clipFrameView } from "@/features/tools/effects/export/zoom";
@@ -156,9 +156,11 @@ export function useEffectsExport({ design, choice, credits, open, picture, pictu
   /** Waits for the picture, giving it again if it didn't load. */
   const pictureLoaded = useCallback(() => pictureReady.current.catch(() => givePicture.current()), []);
 
-  const image = useMemo(() => (limits ? imagePlan(design, choice, pictureSize, stageRatio, limits) : null), [design, choice, pictureSize, stageRatio, limits]);
+  // Planned only while the engine runs: with Export closed, an edit plans nothing (the limits stay for the next opening).
+  const planning = alive ? limits : null;
+  const image = useMemo(() => (planning ? imagePlan(design, choice, pictureSize, stageRatio, planning) : null), [design, choice, pictureSize, stageRatio, planning]);
   const method = typeof window === "undefined" || hasVideoEncoder() ? "encode" : "record";
-  const clip = useMemo(() => (limits ? clipPlan(design, choice, pictureSize, stageRatio, limits, method) : null), [design, choice, pictureSize, stageRatio, limits, method]);
+  const clip = useMemo(() => (planning ? clipPlan(design, choice, pictureSize, stageRatio, planning, method) : null), [design, choice, pictureSize, stageRatio, planning, method]);
   // Video chosen: the muxer downloads now, so Download doesn't wait for it
   const clipping = open && choice.kind === "video" && clip?.method === "encode";
   useEffect(() => {
@@ -201,7 +203,7 @@ export function useEffectsExport({ design, choice, credits, open, picture, pictu
             framing: fitFraming(design.framing, { w: width, h: height }, latest.current.pictureSize),
             layer: check.layer,
             format: image.format,
-            about: { title: "Made with Inspora Image Effects", description: [creditLine(credits), "https://www.inspora.design/tools/effects"].filter(Boolean).join(" · ") },
+            about: { title: "Made with Inspora Image Effects", description: [creditLine(credits), EFFECTS_URL].filter(Boolean).join(" · ") },
           }, onProgress),
         );
         if (made.kind !== "vector") throw new ExportError("The export came back empty. Try again.");

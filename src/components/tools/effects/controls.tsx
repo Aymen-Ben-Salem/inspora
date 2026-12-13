@@ -103,7 +103,7 @@ export function Fold({ label, count, children }: { label: string; count: number;
 /** A small swatch that opens a colour, with its role's name under it. */
 export function RoleSwatch({ label, colour, open, onClick }: { label: string; colour: string; open: boolean; onClick: () => void }) {
   return (
-    <button type="button" className={fx.role} aria-expanded={open} aria-label={`${label}, ${colour || "none"}`} onClick={onClick}>
+    <button type="button" className={fx.role} aria-expanded={open} aria-label={`${label}, ${colour || "none"}`} onClick={onClick} data-swatch>
       <i className={styles.swatch} style={{ background: colour || undefined }} data-none={!colour || undefined} />
       <span>{label}</span>
     </button>

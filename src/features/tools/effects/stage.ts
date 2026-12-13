@@ -64,8 +64,18 @@ export function splitSeams(parts: number): { left: number; width: number }[] {
 /** A spot mask's radius in CSS pixels on a frame of `box`: its size is a share of half the frame's diagonal. */
 export const spotRadius = (r: number, box: Box) => (r * Math.hypot(box.w, box.h)) / 2;
 
+const drawnKeys = new WeakMap<readonly Layer[], string>();
 /**
  * What layers draw, as a key: a hover's try and the layer a click then adds draw the same, though their ids differ, so
  * neither draws again nor crossfades. The preset a layer came from draws nothing either; its settings do.
  */
-export const drawnKey = (layers: readonly Layer[]) => JSON.stringify(layers.map((l) => [l.effect, l.values, l.tone, l.blend, l.opacity, l.mask, l.hidden]));
+export function drawnKey(layers: readonly Layer[]): string {
+  // Kept for each list of layers (a design's lists are never changed, only replaced), so the ~150 tiles drawn again
+  // with the editor don't write theirs, painted masks and all, again at each tick of a slider.
+  let key = drawnKeys.get(layers);
+  if (key === undefined) {
+    key = JSON.stringify(layers.map((l) => [l.effect, l.values, l.tone, l.blend, l.opacity, l.mask, l.hidden]));
+    drawnKeys.set(layers, key);
+  }
+  return key;
+}

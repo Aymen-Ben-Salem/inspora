@@ -425,10 +425,16 @@ export function addText(design: Design): { design: Design; text: TextBlock | nul
   return { design: { ...design, texts: [...design.texts, text] }, text };
 }
 
-export const updateText = (design: Design, id: string, patch: Partial<TextBlock>): Design => ({
-  ...design,
-  texts: design.texts.map((text) => (text.id === id ? clampText({ ...text, ...patch }) : text)),
-});
+/** The design with one text block changed, in bounds; the same design when there's no such block or the change makes none. */
+export function updateText(design: Design, id: string, patch: Partial<TextBlock>): Design {
+  const at = design.texts.findIndex((text) => text.id === id);
+  if (at < 0) return design;
+  const next = clampText({ ...design.texts[at], ...patch });
+  if (sameData(next, design.texts[at])) return design;
+  const texts = [...design.texts];
+  texts[at] = next;
+  return { ...design, texts };
+}
 
 /** How much of a string cleanWords looks at: enough for 200 characters after anything cleaning drops. */
 const LOOK_AT = MAX_TEXT_LENGTH * 8;
@@ -472,6 +478,32 @@ export function clampText(text: TextBlock): TextBlock {
 }
 
 export const removeText = (design: Design, id: string): Design => ({ ...design, texts: design.texts.filter((text) => text.id !== id) });
+
+/** Items taken out of a list, put back at their places (or the nearest there is) around what changed since. */
+function putBack<T extends { id: string }>(list: readonly T[], removed: readonly { item: T; at: number }[], max: number): readonly T[] {
+  let next = list;
+  for (const { item, at } of [...removed].sort((a, b) => a.at - b.at)) {
+    // one back already, or with no room for it, stays out
+    if (next.length >= max || next.some((x) => x.id === item.id)) continue;
+    next = [...next.slice(0, at), item, ...next.slice(at)];
+  }
+  return next;
+}
+
+/**
+ * Layers taken out put back (Undo in a "Removed …" message), each at its place in the stack (bottom first), keeping
+ * every change made since; the same design when none of them fits back.
+ */
+export function restoreLayers(design: Design, removed: readonly { layer: Layer; at: number }[]): Design {
+  const layers = putBack(design.layers, removed.map(({ layer, at }) => ({ item: layer, at })), MAX_LAYERS);
+  return layers === design.layers ? design : { ...design, layers };
+}
+
+/** A text block taken out put back at its place (Undo in "Deleted the text block"), keeping every change made since. */
+export function restoreText(design: Design, text: TextBlock, at: number): Design {
+  const texts = putBack(design.texts, [{ item: text, at }], MAX_TEXTS);
+  return texts === design.texts ? design : { ...design, texts };
+}
 
 /**
  * The framing within the bounds of every frame: a zoom from 1 to 4, the picture's centre at most half the picture off

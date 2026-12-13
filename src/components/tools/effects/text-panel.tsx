@@ -56,7 +56,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** A colour on the label column: its swatch and code, opening the picker under it. */
-function ColourRow({ label, name, colour, open, onOpen, onLive, onClose }: { label: string; name: string; colour: string; open: boolean; onOpen: () => void; onLive: (hex: string) => void; onClose: () => void }) {
+function ColourRow({ label, name, colour, open, onOpen, onLive, onClose, onCancel }: { label: string; name: string; colour: string; open: boolean; onOpen: () => void; onLive: (hex: string) => void; onClose: () => void; onCancel: () => void }) {
   return (
     <>
       <Row label={label}>
@@ -65,7 +65,7 @@ function ColourRow({ label, name, colour, open, onOpen, onLive, onClose }: { lab
           {colour.toUpperCase()}
         </button>
       </Row>
-      {open ? <ColourPicker colour={colour} onLive={onLive} onCancel={onClose} onDone={onClose} /> : null}
+      {open ? <ColourPicker colour={colour} onLive={onLive} onCancel={onCancel} onDone={onClose} /> : null}
     </>
   );
 }
@@ -84,6 +84,9 @@ function Choices<T extends string>({ label, value, options, onChange }: { label:
     </Row>
   );
 }
+
+/** How near the 200 characters' limit the count is said to screen readers. */
+const NEAR_LIMIT = 20;
 
 /** A length in type sizes as its slider shows it: hundredths of the type's size. */
 const hundredths = (value: number) => Math.round(value * 100);
@@ -121,6 +124,11 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, 
       api.commit();
       setColourOpen(null);
     },
+    // Escape puts the colour back as it was: the visit leaves no step
+    onCancel: () => {
+      api.cancel();
+      setColourOpen(null);
+    },
   });
   const font = fontById(block.font);
   const weights = font ? weightsOf(font) : [];
@@ -133,6 +141,7 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, 
   const R = LOOK_RANGES;
   const pickFont = (f: TextFont) => ({ font: f.id, weight: snapWeight(f, block.weight) });
   const { shadow, glow, outline, background } = block;
+  const length = [...block.text].length;
 
   return (
     <>
@@ -148,7 +157,9 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, 
         <label className={fx.textField}>
           <span className={styles.srOnly}>The block’s words</span>
           <textarea ref={textArea} className={styles.hexField} rows={3} value={block.text} maxLength={MAX_TEXT_LENGTH} onChange={(e) => set({ text: e.target.value }, true)} onBlur={api.commit} />
-          <small aria-live="polite">{[...block.text].length} / {MAX_TEXT_LENGTH}</small>
+          <small aria-hidden="true">{length} / {MAX_TEXT_LENGTH}</small>
+          {/* said only near the limit, not with every key */}
+          <span className={styles.srOnly} role="status">{length >= MAX_TEXT_LENGTH - NEAR_LIMIT ? `${MAX_TEXT_LENGTH - length} characters left` : ""}</span>
         </label>
         <Choices label="Placement" value={block.placement} options={TEXT_PLACEMENTS.map((p) => ({ value: p.id, label: p.label, name: p.label }))} onChange={(placement) => set({ placement })} />
         {about ? (
@@ -300,14 +311,14 @@ function TextTabs({ api, selected, onSelect, onAdd }: { api: EditorApi; selected
     <div className={styles.group}>
       <div className={styles.sectionHead}>
         <h3>{`Your text${texts.length ? ` · ${texts.length} of ${MAX_TEXTS}` : ""}`}</h3>
-        <button type="button" className={styles.headAction} {...OWN_DISABLED_STATE} disabled={texts.length >= MAX_TEXTS} onClick={onAdd} aria-keyshortcuts="T">
+        <button type="button" className={styles.headAction} {...OWN_DISABLED_STATE} disabled={texts.length >= MAX_TEXTS} onClick={onAdd} aria-keyshortcuts="T" data-add-text>
           <Plus size={14} aria-hidden="true" />Add text
         </button>
       </div>
       {texts.length ? (
         <div className={fx.textTabs} role="listbox" aria-label="Text blocks" aria-orientation="horizontal">
           {texts.map((t, i) => (
-            <button key={t.id} type="button" role="option" aria-selected={t.id === selected} className={fx.textTab} title={t.text} onClick={() => onSelect(t.id)}>
+            <button key={t.id} type="button" role="option" aria-selected={t.id === selected} className={fx.textTab} title={t.text} data-text-tab={t.id} onClick={() => onSelect(t.id)}>
               Text {i + 1}
             </button>
           ))}

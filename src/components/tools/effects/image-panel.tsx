@@ -12,6 +12,7 @@ import styles from "../tools.module.css";
 import { SearchField } from "../panel";
 import type { EditorApi } from "./editor-api";
 import type { OwnImage } from "./pictures";
+import { focusSoon } from "./focus";
 import fx from "./effects.module.css";
 
 type Props = {
@@ -40,24 +41,31 @@ export function ImagePanel({ api, media, own, adding, onPickFile, onUse, onRemov
   const inLibrary = ref.kind === "library" && LIBRARY.some((image) => image.id === ref.id);
   const inUse = ref.kind === "own" ? own.find((image) => image.id === ref.id) : undefined;
   const used = inUse ? fitWithin(inUse.w, inUse.h, workingSide()) : null;
+  const grid = useRef<HTMLUListElement>(null);
+  // the focus goes on to the next of your images, or the one before, or Upload
+  const remove = (at: number) => {
+    const next = own[at + 1] ?? own[at - 1];
+    onRemoveOwn(own[at].id);
+    focusSoon([() => next && grid.current?.querySelector(`[data-own="${next.id}"]`), () => grid.current?.querySelector("[data-upload]")]);
+  };
   return (
     <>
       <Group title="Your images">
-        <ul className={fx.ownGrid} aria-label="Your images">
+        <ul ref={grid} className={fx.ownGrid} aria-label="Your images">
           <li>
             {/* past 12, the oldest makes room */}
-            <button type="button" className={fx.addTile} aria-label="Upload an image: pick, drop or paste one" aria-busy={adding || undefined} disabled={adding} onClick={onPickFile}>
+            <button type="button" className={fx.addTile} aria-label="Upload an image: pick, drop or paste one" aria-busy={adding || undefined} disabled={adding} onClick={onPickFile} data-upload>
               <ImagePlus size={18} strokeWidth={1.75} aria-hidden="true" />
               <span>{adding ? "Opening…" : "Upload"}</span>
             </button>
           </li>
           {own.map((image, i) => (
             <li key={image.id}>
-              <button type="button" className={fx.ownTile} aria-pressed={ref.kind === "own" && ref.id === image.id} aria-label={`Use your image ${i + 1}, ${image.w} × ${image.h}`} onClick={() => onUse({ kind: "own", id: image.id })}>
+              <button type="button" className={fx.ownTile} data-own={image.id} aria-pressed={ref.kind === "own" && ref.id === image.id} aria-label={`Use your image ${i + 1}, ${image.w} × ${image.h}`} onClick={() => onUse({ kind: "own", id: image.id })}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={image.tileUrl} alt="" />
               </button>
-              <button type="button" className={`${styles.savedRemove} ${fx.ownRemove}`} aria-label={`Remove your image ${i + 1}`} onClick={() => onRemoveOwn(image.id)}>
+              <button type="button" className={`${styles.savedRemove} ${fx.ownRemove}`} aria-label={`Remove your image ${i + 1}`} onClick={() => remove(i)}>
                 <X size={12} strokeWidth={2.25} aria-hidden="true" />
               </button>
             </li>

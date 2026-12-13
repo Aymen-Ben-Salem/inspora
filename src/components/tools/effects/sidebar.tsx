@@ -1,6 +1,6 @@
 "use client";
 
-import { type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useCallback, useId, useMemo, useRef, useState } from "react";
+import { type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Bookmark, Check, Maximize2, Minus, Pencil, Star, X } from "lucide-react";
 import { BUILT_EFFECTS, builtEffect } from "@/features/tools/effects/built";
 import { type Design, type Layer, type LayerSource, newLayer } from "@/features/tools/effects/design";
@@ -15,6 +15,7 @@ import type { EnginePicture } from "./pictures";
 import { Tile } from "./tiles";
 import type { SavedDesign, SavedDesigns } from "./design-storage";
 import { presetItems } from "./presets-panel";
+import { focusSoon } from "./focus";
 import fx from "./effects.module.css";
 
 // The sidebar, titled Effects: on a computer from 1200px it sits left of the picture, and below that it is the rail's
@@ -91,7 +92,8 @@ type GridProps = {
 
 /** A group's effects as tiles: arrow keys move, Enter adds the effect or takes it out, F marks a favourite. Those in
  *  the design show as chosen. */
-function EffectGrid({ effects, shown, chosen, media, favourites, onFavourite, onTry, onPick, labelledBy }: GridProps) {
+// Kept as it was while its props are (a slider's tick changes none of them), so its tiles aren't drawn again.
+const EffectGrid = memo(function EffectGrid({ effects, shown, chosen, media, favourites, onFavourite, onTry, onPick, labelledBy }: GridProps) {
   const [focus, setFocus] = useState<string | null>(null);
   const visible = shown ? effects.filter((e) => shown.has(e.id)) : effects;
   const stop = (visible.find((e) => e.id === focus) ?? visible[0])?.id;
@@ -155,7 +157,12 @@ function EffectGrid({ effects, shown, chosen, media, favourites, onFavourite, on
       })}
     </div>
   );
-}
+});
+
+/** The categories with an effect the engine draws, each with its effects: the same lists every time. */
+const CATEGORIES = EFFECT_CATEGORIES.map((c) => ({ ...c, effects: BUILT_EFFECTS.filter((e) => e.category === c.id) })).filter((c) => c.effects.length);
+/** The effects of a list of ids, those the engine draws. */
+const listed = (ids: readonly string[]) => ids.map(builtEffect).filter((e): e is EffectEntry => Boolean(e));
 
 type Props = {
   api: EditorApi;
@@ -180,13 +187,22 @@ type Props = {
   onSave: () => void;
   onRemoveSaved: (item: SavedDesign) => void;
   onLoadSaved: (item: SavedDesign) => void;
+  /** Hovering a saved design: tries what opening it keeps. */
+  onTrySaved: (item: SavedDesign) => void;
   onViewPreset: (id: string) => void;
   searchRef: RefObject<HTMLInputElement | null>;
 };
 
 /** The sidebar's switch, search and filters (`top`, kept in view), and its three views (`body`, all kept mounted). */
 export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
-  const { api, media, view, onView, favouriteIds, recent, onFavourite, onTry, onPick, saved, savedMatch, signIn, browserSaves, onRename, savedPicture, onSave, onRemoveSaved, onLoadSaved, onViewPreset, searchRef } = props;
+  const { api, media, view, onView, favouriteIds, recent, onFavourite, onTry, onPick, saved, savedMatch, signIn, browserSaves, onRename, savedPicture, onSave, onRemoveSaved, onLoadSaved, onTrySaved, onViewPreset, searchRef } = props;
+  // The effect grids' actions, one function each for the page's life, calling the editor's latest.
+  const actions = useRef({ onTry, onPick });
+  useLayoutEffect(() => {
+    actions.current = { onTry, onPick };
+  });
+  const tryEffect = useCallback((effect: string) => actions.current.onTry({ effect }), []);
+  const pickEffect = useCallback((effect: string) => actions.current.onPick({ effect }), []);
   const id = useId();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -221,22 +237,25 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
     if (press.current.down) press.current.hide = true;
     else setSearchFocused(false);
   };
-  const { works, design, tryOn, leaveTrial } = api;
+  const { works, design, leaveTrial } = api;
   const presets = useMemo(() => presetItems(works), [works]);
   const favourites = useMemo(() => new Set(favouriteIds), [favouriteIds]);
   // What the design holds, by tile (as heldBy counts): the effects of all its layers, a preset's included, and the presets
-  const chosenEffects = useMemo(() => new Set(design.layers.map((l) => l.effect)), [design.layers]);
+  // (by their names, so a change to a layer's settings keeps the same set)
+  const effectIds = design.layers.map((l) => l.effect).join(" ");
+  const chosenEffects = useMemo(() => new Set(effectIds.split(" ").filter(Boolean)), [effectIds]);
   const chosenPresets = useMemo(() => new Set(design.layers.flatMap((l) => (l.preset === null ? [] : [l.preset]))), [design.layers]);
   const words = searchWords(query);
   const searching = words.length > 0;
 
   // ---- effects ----
   const matches = useMemo(() => (searching ? new Set(findEffects(query).map((e) => e.id)) : null), [searching, query]);
-  const listed = (ids: readonly string[]) => ids.map(builtEffect).filter((e): e is EffectEntry => Boolean(e));
-  const favouriteList = listed(held?.favourites ?? favouriteIds);
-  const recentList = listed(held?.recent ?? recent).slice(0, RECENT_SHOWN);
+  const favouriteIdsShown = held?.favourites ?? favouriteIds;
+  const recentShown = held?.recent ?? recent;
+  const favouriteList = useMemo(() => listed(favouriteIdsShown), [favouriteIdsShown]);
+  const recentList = useMemo(() => listed(recentShown).slice(0, RECENT_SHOWN), [recentShown]);
   // the categories that have an effect the engine draws, each with its count (of those a search finds, while searching)
-  const categories = EFFECT_CATEGORIES.map((c) => ({ ...c, effects: BUILT_EFFECTS.filter((e) => e.category === c.id) })).filter((c) => c.effects.length);
+  const categories = CATEGORIES;
   const groups = [
     { key: "favourites", label: "Favourites", effects: favouriteList, shown: null, count: favouriteList.length, on: !searching && (filter === "favourites" || (filter === "all" && favouriteList.length > 0)) },
     { key: "recent", label: "Recent", effects: recentList, shown: null, count: 0, on: !searching && filter === "all" && recentList.length > 0 },
@@ -252,6 +271,10 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
   // ---- presets and saved designs ----
   const presetsShown = searching ? presets.filter((p) => words.every((w) => p.find.includes(w))) : presets;
   const presetStop = presetsShown.find((p) => chosenPresets.has(p.id))?.id ?? presetsShown[0]?.id;
+  // The view button of the preset with the focus (else the list's first stop) is the one Tab reaches: from the preset,
+  // Tab goes to its button.
+  const [presetFocus, setPresetFocus] = useState<string | null>(null);
+  const viewStop = presetsShown.some((p) => p.id === presetFocus) ? presetFocus : presetStop;
   const savedShown = searching ? saved.items.filter((s) => words.every((w) => fold(s.name).includes(w))) : saved.items;
 
   // Saved designs are the account's: signed out, the view offers sign-in; the mockup's saves move in at sign-in.
@@ -263,6 +286,17 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
     </div>
   );
   const fromBrowser = browserSaves ? ` ${browserSaves === 1 ? "The design saved in this browser moves" : `The ${browserSaves} designs saved in this browser move`} there when you sign in.` : "";
+
+  // Removing a saved design moves the focus on to the next one shown, or the one before, or what the view offers then
+  // (Save this design), or the view's switch.
+  const removeSaved = (item: SavedDesign) => {
+    onRemoveSaved(item);
+    if (!item.id) return; // still being saved: it stays
+    const at = savedShown.indexOf(item);
+    const next = savedShown[at + 1] ?? savedShown[at - 1];
+    const panel = () => document.getElementById("sidebar-view-saved-panel");
+    focusSoon([() => next && panel()?.querySelector(`[data-saved="${next.key}"]`), () => panel()?.querySelector("button"), () => document.getElementById("sidebar-view-saved")]);
+  };
 
   const switchView = (next: SidebarView) => {
     api.endTrial();
@@ -360,8 +394,8 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
                 media={media}
                 favourites={favourites}
                 onFavourite={onFavourite}
-                onTry={(effect) => onTry({ effect })}
-                onPick={(effect) => onPick({ effect })}
+                onTry={tryEffect}
+                onPick={pickEffect}
                 labelledBy={`${id}-${group.key}`}
               />
             ) : (
@@ -372,7 +406,19 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
         {searching && !found ? noMatch : null}
       </div>
 
-      <div id="sidebar-view-presets-panel" role="tabpanel" aria-labelledby="sidebar-view-presets" className={`${styles.view} ${fx.presetsView}`} hidden={view !== "presets"} onPointerDownCapture={notePress}>
+      <div
+        id="sidebar-view-presets-panel"
+        role="tabpanel"
+        aria-labelledby="sidebar-view-presets"
+        className={`${styles.view} ${fx.presetsView}`}
+        hidden={view !== "presets"}
+        onPointerDownCapture={notePress}
+        onFocus={(event) => {
+          const option = event.target.closest('[role="option"]');
+          const id = option?.querySelector<HTMLElement>("[data-view-preset]")?.dataset.viewPreset;
+          if (id) setPresetFocus(id);
+        }}
+      >
         <OptionGroup label="After works on Inspora" multiple hidden={!presetsShown.length} onPreviewEnd={leaveTrial}>
           {presets.map((item) => (
             <Option
@@ -392,17 +438,20 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
                   // eslint-disable-next-line @next/next/no-img-element
                   <img className={fx.presetWork} src={item.poster} alt="" loading="lazy" decoding="async" />
                 ) : null}
-                {/* A mouse's shortcut to the viewer; keyboards and screen readers reach it from the stage's View original. */}
-                <span
+                {/* The viewer: under the mouse, and Tab from the preset reaches it */}
+                <button
+                  type="button"
                   className={fx.presetView}
-                  aria-hidden="true"
+                  data-view-preset={item.id}
+                  tabIndex={item.id === viewStop ? 0 : -1}
+                  aria-label={`View ${item.name} beside ${item.after}`}
                   onClick={(event) => {
                     event.stopPropagation();
                     onViewPreset(item.id);
                   }}
                 >
-                  <Maximize2 size={11} strokeWidth={2} />
-                </span>
+                  <Maximize2 size={11} strokeWidth={2} aria-hidden="true" />
+                </button>
               </span>
               <span className={styles.tileName}>{item.name}</span>
               <span className={`${styles.tileMeta} ${fx.byline}`}>
@@ -469,7 +518,8 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
                       className={styles.savedTile}
                       aria-current={item === savedMatch || undefined}
                       onClick={() => onLoadSaved(item)}
-                      onPointerEnter={(event) => event.pointerType === "mouse" && tryOn(item.name, { ...item.design, picture: api.design.picture })}
+                      data-saved={item.key}
+                      onPointerEnter={(event) => event.pointerType === "mouse" && onTrySaved(item)}
                     >
                       <Tile source={savedPicture(item.design)} layers={item.design.layers} className={styles.tileThumb} width={160} height={112} />
                       <span className={styles.tileName}>{item.name}</span>
@@ -480,7 +530,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
                       <button type="button" className={styles.savedRename} aria-label={`Rename ${item.name}`} onClick={() => setRenaming(item.key)}>
                         <Pencil size={11} strokeWidth={2} aria-hidden="true" />
                       </button>
-                      <button type="button" className={styles.savedRemove} aria-label={`Remove ${item.name}`} onClick={() => onRemoveSaved(item)}>
+                      <button type="button" className={styles.savedRemove} aria-label={`Remove ${item.name}`} onClick={() => removeSaved(item)}>
                         <X size={12} strokeWidth={2.25} aria-hidden="true" />
                       </button>
                     </>

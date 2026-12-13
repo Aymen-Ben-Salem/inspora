@@ -540,10 +540,14 @@ div.footFade[data-more-below] { --fade-bottom: 16px; }
 .presetThumb { position: relative; display: block; }
 .presetWork { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r-tile); opacity: 0; transition: opacity 180ms ease; pointer-events: none; }
 .presetView { position: absolute; right: 4px; bottom: 4px; display: grid; place-items: center; width: 22px; height: 22px; color: var(--ink); background: rgb(255 255 255 / 0.92); border-radius: 50%; box-shadow: 0 1px 3px rgb(0 0 0 / 0.16); opacity: 0; transition: opacity 120ms ease; cursor: zoom-in; }
+.presetView { padding: 0; border: 0; }
 @media (hover: hover) {
   [role="option"]:hover > .presetThumb .presetWork { opacity: 1; transition-delay: 140ms; }
   [role="option"]:hover > .presetThumb .presetView { opacity: 1; }
 }
+/* a keyboard on the preset, or on the button itself, shows it */
+[role="option"]:focus-visible > .presetThumb .presetView, .presetView:focus-visible { opacity: 1; }
+.presetView:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 @media (hover: none) { .presetView { display: none; } }
 .byline { display: flex; align-items: center; gap: 4px; }
 .byline img { flex: none; width: 12px; height: 12px; object-fit: cover; border-radius: 50%; }

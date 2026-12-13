@@ -1,7 +1,7 @@
 "use client";
 
 import { type RefObject, useEffect, useRef, useState } from "react";
-import type { Framing, Layer, TextBlock } from "@/features/tools/effects/design";
+import { type Framing, type Layer, type TextBlock, sameData } from "@/features/tools/effects/design";
 import { type Engine, type RenderJob, showFrame, startEngine, type TextBox } from "@/features/tools/effects/engine";
 import { drawnKey, renderSize } from "@/features/tools/effects/stage";
 import type { EnginePicture } from "./pictures";
@@ -53,9 +53,11 @@ export function useStageFrames(canvasRef: RefObject<HTMLCanvasElement | null>, c
   const [loaded, setLoaded] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [showing, setShowing] = useState(false);
-  // a slow full render's progress (null until it reports any), and whether the last one was cancelled
+  // a slow full render's progress (null until it reports any); whether the last one was cancelled, with a draft of
+  // its design showing or the design before it; and whether the last slow one finished
   const [work, setWork] = useState<{ progress: number | null } | null>(null);
-  const [cancelled, setCancelled] = useState(false);
+  const [cancelled, setCancelled] = useState<"draft" | "before" | null>(null);
+  const [drew, setDrew] = useState(false);
   // how the engine laid each text block out in the frame on screen, and the fonts it is still without
   const [boxes, setBoxes] = useState<readonly TextBox[]>([]);
   const [missingFonts, setMissingFonts] = useState<readonly string[]>([]);
@@ -129,10 +131,17 @@ export function useStageFrames(canvasRef: RefObject<HTMLCanvasElement | null>, c
     stageRenderStarted();
     const full = sent.job.quality === "full";
     let progress: number | null = null;
+    let slow = false;
     clearTimeout(s.slowTimer);
     setWork(null);
-    setCancelled(false);
-    if (full) s.slowTimer = window.setTimeout(() => setWork({ progress }), SLOW_MS);
+    setCancelled(null);
+    setDrew(false);
+    if (full) {
+      s.slowTimer = window.setTimeout(() => {
+        slow = true;
+        setWork({ progress });
+      }, SLOW_MS);
+    }
     const onProgress = (value: number) => {
       progress = value;
       if (s.last === sent) setWork((shown) => (shown ? { progress: value } : shown));
@@ -142,12 +151,14 @@ export function useStageFrames(canvasRef: RefObject<HTMLCanvasElement | null>, c
       if (s.last === sent) {
         clearTimeout(s.slowTimer);
         setWork(null);
-        if (result.status === "cancelled") setCancelled(true);
+        if (result.status === "cancelled") setCancelled(s.drawn === sent.drawn ? "draft" : "before");
+        else if (result.status === "done" && slow) setDrew(true);
       }
       if (result.status === "done") {
         setProblem(null);
         if (!sent.plain) {
-          setBoxes(result.texts);
+          // the same layout keeps its array, so the editor isn't drawn again for it
+          setBoxes((was) => (sameData(was, result.texts) ? was : result.texts));
           setMissingFonts((was) => (was.join() === result.missingFonts.join() ? was : result.missingFonts));
         }
         show(result.bitmap, sent);
@@ -231,5 +242,5 @@ export function useStageFrames(canvasRef: RefObject<HTMLCanvasElement | null>, c
     if (last) request({ ...last, crossfade: false }, true);
   };
 
-  return { showing, loading: Boolean(sourceKey) && loaded !== sourceKey && !problem && !unsupported, problem, unsupported, work, cancelled, cancel, drawFull, boxes, missingFonts };
+  return { showing, loading: Boolean(sourceKey) && loaded !== sourceKey && !problem && !unsupported, problem, unsupported, work, cancelled, drew, cancel, drawFull, boxes, missingFonts };
 }

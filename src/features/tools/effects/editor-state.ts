@@ -22,6 +22,8 @@ import {
   paintStroke,
   removeText,
   resetLayer,
+  restoreLayers,
+  restoreText,
   sameData,
   setValue,
   swapPreset,
@@ -80,6 +82,12 @@ export type Change =
   | { kind: "add-text"; text: TextBlock }
   | { kind: "text"; text: string; patch: Partial<TextBlock> }
   | { kind: "remove-text"; text: string }
+  /**
+   * Undo in a "Removed …" or "Deleted …" message: what was taken out put back at its place (`at`, in the list as it was),
+   * keeping every change made since. Nothing when it is back already or there's no room for it.
+   */
+  | { kind: "restore-layers"; layers: readonly { layer: Layer; at: number }[] }
+  | { kind: "restore-text"; text: TextBlock; at: number }
   /** A whole design: a take, a remix, a saved design, Undo in a message. */
   | { kind: "design"; design: Design };
 
@@ -174,6 +182,10 @@ function changed(design: Design, change: Change): Design {
       return onText(design, change.text, (d) => updateText(d, change.text, change.patch));
     case "remove-text":
       return onText(design, change.text, (d) => removeText(d, change.text));
+    case "restore-layers":
+      return restoreLayers(design, change.layers);
+    case "restore-text":
+      return restoreText(design, change.text, change.at);
     case "design":
       return change.design;
   }

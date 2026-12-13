@@ -136,6 +136,51 @@ describe("the editor's changes", () => {
     expect(state.present.texts).toEqual([]);
   });
 
+  it("makes no step of a text change that changes nothing, cleaned or clamped", () => {
+    const text = { ...newText(opening()), text: "Hello", size: 0.6 };
+    const state = startEditor({ ...opening(), texts: [text] });
+    for (const patch of [{ text: "Hello" }, { size: 9 }, { rotate: 360 }, { text: "Hel\u0000lo" }, {}]) expect(run(state, change({ kind: "text", text: text.id, patch }))).toBe(state);
+    // nor a drag on it that ends where it began
+    const dragged = run(state, change({ kind: "text", text: text.id, patch: { x: 0.2 } }, true), change({ kind: "text", text: text.id, patch: { x: text.x } }, true), { type: "commit" });
+    expect(canUndo(dragged)).toBe(false);
+  });
+
+  it("puts a removed layer back at its place, keeping the changes made since", () => {
+    let state = startEditor({ ...opening(), layers: [] });
+    for (const effect of ["halftone", "dither", "paint"]) state = run(state, tile({ effect }));
+    const [a, b, c] = state.present.layers;
+    state = run(state, change({ kind: "remove", layer: b.id }), change({ kind: "opacity", layer: c.id, opacity: 0.4 }), change({ kind: "frame", frame: "1:1" }));
+    state = run(state, change({ kind: "restore-layers", layers: [{ layer: b, at: 1 }] }));
+    expect(state.present.layers.map((l) => l.id)).toEqual([a.id, b.id, c.id]);
+    expect([top(state.present).opacity, state.present.frame]).toEqual([0.4, "1:1"]);
+    // one step, which Undo takes back; and back already, it makes none
+    expect(run(state, change({ kind: "restore-layers", layers: [{ layer: b, at: 1 }] }))).toBe(state);
+    expect(run(state, { type: "undo" }).present.layers.map((l) => l.id)).toEqual([a.id, c.id]);
+  });
+
+  it("puts back several layers a tile took out, in their order, and none once the stack is full", () => {
+    const preset = WORK_PRESETS.find((p) => p.effect === "halftone")!;
+    let state = startEditor({ ...opening(), layers: [] });
+    state = run(state, tile({ effect: "halftone" }), tile({ effect: "dither" }), tile({ preset: preset.post }));
+    const before = state.present.layers;
+    const removed = before.flatMap((layer, at) => (layer.effect === "halftone" ? [{ layer, at }] : []));
+    state = run(state, tile({ effect: "halftone" }));
+    expect(state.present.layers.map((l) => l.effect)).toEqual(["dither"]);
+    expect(run(state, change({ kind: "restore-layers", layers: removed })).present.layers).toEqual(before);
+    for (const effect of ["paint", "reeded", "focus"]) state = run(state, tile({ effect }));
+    expect(run(state, change({ kind: "restore-layers", layers: removed }))).toBe(state);
+  });
+
+  it("puts a deleted text block back at its place, keeping the changes made since", () => {
+    let state = startEditor(opening());
+    for (let i = 0; i < 3; i++) state = run(state, change({ kind: "add-text", text: { ...newText(state.present), id: `t${i}` } }));
+    const [first, second] = state.present.texts;
+    state = run(state, change({ kind: "remove-text", text: second.id }), change({ kind: "text", text: first.id, patch: { text: "Kept" } }));
+    state = run(state, change({ kind: "restore-text", text: second, at: 1 }));
+    expect(state.present.texts.map((t) => [t.id, t.text])).toEqual([["t0", "Kept"], ["t1", second.text], ["t2", state.present.texts[2].text]]);
+    expect(run(state, change({ kind: "restore-text", text: second, at: 1 }))).toBe(state);
+  });
+
   it("holds up to four text blocks, as it holds up to four layers", () => {
     let state = startEditor(opening());
     for (let i = 0; i < MAX_TEXTS; i++) state = run(state, change({ kind: "add-text", text: { ...newText(state.present), id: `t${i}` } }));

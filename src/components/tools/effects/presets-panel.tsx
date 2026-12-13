@@ -11,6 +11,7 @@ import { type Layer, presetLayer } from "@/features/tools/effects/design";
 import { type PresetId, presetById, presetName } from "@/features/tools/effects/presets";
 import { fold } from "@/features/tools/search";
 import { effectById } from "@/features/tools/effects/table";
+import { useBrowserValue } from "../browser-value";
 import styles from "../tools.module.css";
 import type { EditorApi } from "./editor-api";
 import { Tile } from "./tiles";
@@ -78,6 +79,8 @@ export function presetItems(works: Works): PresetItem[] {
 
 // ---------- the viewer: a work beside your picture in its preset ----------
 
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 type ViewerProps = {
   items: readonly PresetItem[];
   at: number;
@@ -94,6 +97,8 @@ export function PresetViewer({ items, at, onAt, onUse, onClose, api, backRef }: 
   const work = item?.post ? api.works[item.post] : undefined;
   const media = work?.media;
   const step = useCallback((by: number) => onAt((at + by + items.length) % items.length), [at, items.length, onAt]);
+  // with reduced motion a work's video waits, on its poster, for its play button
+  const still = useBrowserValue(reducedMotion, true);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.target as HTMLElement).closest("input, textarea, select")) return;
@@ -115,7 +120,7 @@ export function PresetViewer({ items, at, onAt, onUse, onClose, api, backRef }: 
     <div className={`${styles.original} ${fx.viewer}`} role="dialog" aria-label={`${work.title} by ${work.creator.name}`}>
       <div className={fx.viewerMedia}>
         {media?.type === "video" ? (
-          <video key={media.src} src={media.src} poster={media.poster ?? undefined} muted loop playsInline autoPlay aria-label={media.alt || work.title} />
+          <video key={media.src} src={media.src} poster={media.poster ?? undefined} muted loop playsInline autoPlay={!still} controls={still} aria-label={media.alt || work.title} />
         ) : media ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img key={media.src} src={media.src} alt={media.alt || work.title} />

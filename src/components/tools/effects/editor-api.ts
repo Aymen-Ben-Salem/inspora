@@ -14,6 +14,11 @@ export type EditorApi = {
   /** The layer whose settings the panels show. */
   layer: Layer | null;
   pickLayer: (id: string | null) => void;
+  /**
+   * Undo in a "Removed …" message: the layers taken out (each with its place in the stack, bottom first) put back,
+   * keeping what changed since, and `pick` picked.
+   */
+  putBackLayers: (removed: readonly { layer: Layer; at: number }[], pick: string | null) => void;
   /** Hovering a choice tries it on the stage; leaving ends the try. */
   tryOn: (name: string, next: Design) => void;
   leaveTrial: () => void;

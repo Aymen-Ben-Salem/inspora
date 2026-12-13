@@ -62,7 +62,7 @@ export function ExportOptions({ design, picture, stageRatio, choice, onChange, e
             {!vector && !split ? <Segmented label="Show" value={choice.show} options={[["effect", "Effect"], ["compare", "Before and after"]]} onChange={(show) => set({ show })} /> : null}
             {check?.ok ? (
               <p className={styles.note}>
-                {format === "svg" ? `${effectById(check.layer.effect)?.name} as shapes: sharp at any size, and it opens in Figma and Illustrator.` : "The ASCII as plain text, one line a row."}
+                {format === "svg" ? `${effectById(check.layer.effect)?.name} as shapes: sharp at any size, and it opens in any vector editor.` : "The ASCII as plain text, one line a row."}
                 {check.note ? ` ${check.note}` : ""}
               </p>
             ) : null}

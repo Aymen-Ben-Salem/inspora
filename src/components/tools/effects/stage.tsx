@@ -87,7 +87,7 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
   useEffect(() => onShape(ratio), [ratio, onShape]);
 
   // where this device can't run the engine, the stage shows the picture as it is, with words saying why
-  const { showing, loading, problem, unsupported, work, cancelled, cancel, drawFull, boxes, missingFonts } = useStageFrames(
+  const { showing, loading, problem, unsupported, work, cancelled, drew, cancel, drawFull, boxes, missingFonts } = useStageFrames(
     canvas,
     cover,
     { source, framing, layers: design.layers, texts: design.texts, plain, live, box: size },
@@ -241,6 +241,8 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
     textDrag.current = null;
     setGuides({ x: null, y: null });
   };
+  // the arrows on a text block move it a pixel (Shift: ten); one hold is one step, as a drag is
+  const nudging = useRef(false);
   const nudgeText = (event: ReactKeyboardEvent<HTMLElement>, text: TextBlock) => {
     const step = (event.shiftKey ? 10 : 1) / Math.max(size.w, 1);
     const move = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key];
@@ -248,11 +250,18 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
       event.preventDefault();
       event.stopPropagation();
       const moved = clampText({ ...text, x: text.x + move[0], y: text.y + move[1] * (size.w / Math.max(size.h, 1)) });
-      onText(text.id, { x: moved.x, y: moved.y }, false);
+      onText(text.id, { x: moved.x, y: moved.y }, true);
+      nudging.current = true;
     } else if (event.key === "Enter") {
       event.preventDefault();
       onEditText(text.id);
     }
+  };
+
+  const endNudge = () => {
+    if (!nudging.current) return;
+    nudging.current = false;
+    onCommit();
   };
 
   // ---------- the keys on the focused picture: arrows move it, or the spot being placed; one hold is one step ----------
@@ -283,6 +292,8 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
   const spot = picked && picked.mask.kind === "spot" ? spotRadius(picked.mask.spot.r, size) * 2 : 0;
   const fontsLate = missingFonts.length ? `${missingFonts.map((id) => fontById(id)?.family ?? id).join(", ")} hasn’t loaded yet, so ${missingFonts.length > 1 ? "their" : "its"} text shows in a stand-in font for now.` : null;
   const message = unsupported ?? problem ?? fontsLate;
+  // cancelled before a draft of the design was shown, the picture is the design as it was before the change
+  const cancelledText = cancelled === "draft" ? "Cancelled: this is a draft." : "Cancelled: this shows the design before your last change.";
   return (
     <div ref={area} className={styles.stageArea}>
       <div
@@ -330,6 +341,7 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
               return (
                 <div
                   key={text.id}
+                  data-text={text.id}
                   className={fx.textBox}
                   data-selected={selected || undefined}
                   data-placement={text.placement}
@@ -365,6 +377,12 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
                   onDoubleClick={(e) => { e.stopPropagation(); onEditText(text.id); }}
                   onFocus={() => onSelectText(text.id)}
                   onKeyDown={(e) => nudgeText(e, text)}
+                  onKeyUp={(e) => {
+                    if (!ARROWS[e.key]) return;
+                    e.stopPropagation();
+                    endNudge();
+                  }}
+                  onBlur={endNudge}
                 >
                   {look ? <span className={fx.textWords} style={look.words}>{text.text || " "}</span> : null}
                   {selected ? (
@@ -384,9 +402,11 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
           <i className={fx.brush} data-erase={tool.erase || undefined} style={{ left: `${cursor.x * 100}%`, top: `${cursor.y * 100}%`, width: `${brush * Math.max(size.w, size.h) * 2}px`, height: `${brush * Math.max(size.w, size.h) * 2}px` }} aria-hidden="true" />
         ) : null}
         {message ? <p className={fx.stageProblem} role="status">{message}</p> : null}
+        {/* the slow render said as it starts and as it ends, not at every percent */}
+        <p className={styles.srOnly} role="status">{work ? "Drawing the full picture…" : cancelled ? cancelledText : drew ? "Drew the full picture." : ""}</p>
         {work || cancelled ? (
-          // a slow full render: its progress and Cancel; cancelled, the stage keeps the draft it shows
-          <div className={fx.stageWork} role="status" onPointerDown={(event) => event.stopPropagation()}>
+          // a slow full render: its progress and Cancel; cancelled, the stage keeps what it shows
+          <div className={fx.stageWork} onPointerDown={(event) => event.stopPropagation()}>
             {work ? (
               <>
                 <span>{work.progress === null ? "Drawing the full picture…" : `Drawing the full picture · ${Math.round(work.progress * 100)}%`}</span>
@@ -399,7 +419,7 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
               </>
             ) : (
               <>
-                <span>Cancelled: this is a draft.</span>
+                <span>{cancelledText}</span>
                 <button type="button" onClick={drawFull}>Draw in full</button>
               </>
             )}

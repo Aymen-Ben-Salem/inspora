@@ -39,6 +39,7 @@ import {
   type Design,
   type Frame,
   type Framing,
+  type Layer,
   type LayerSource,
   type Mask,
   type PictureRef,
@@ -53,6 +54,8 @@ import {
   frameRatio,
   initialDesign,
   newId,
+  restoreLayers,
+  restoreText,
   splitParts,
   toggleSource,
 } from "@/features/tools/effects/design";
@@ -96,6 +99,7 @@ import { Stage, type StageTool } from "./stage";
 import { TextPanel } from "./text-panel";
 import { Tile } from "./tiles";
 import { useEffectsExport } from "./use-export";
+import { focusSoon } from "./focus";
 import fx from "./effects.module.css";
 
 // The Image Effects editor (ticket 05): the reviewed mockup's layout and controls on the real engine. The design and its
@@ -205,7 +209,12 @@ export function EffectsEditor({ works, media, share }: Props) {
   // The tab chosen, else the one last open in this browser, else Adjust.
   const lastTab = useLastTab();
   const opening = lastTab && tabs.some((s) => s.id === lastTab) ? lastTab : "adjust";
-  const sections = useSections({ tabs, opening, firstEdited: "adjust", phone, scrollRef: panelScroll, onOpen: writeTab, onChoose: endTrial });
+  // a tab opened any way (a click, the arrow keys on the rail, the editor) ends a try
+  const onTabOpen = useCallback((tab: string) => {
+    writeTab(tab);
+    endTrial();
+  }, [endTrial]);
+  const sections = useSections({ tabs, opening, firstEdited: "adjust", phone, scrollRef: panelScroll, onOpen: onTabOpen, onChoose: endTrial });
   const { section, panelShown, openSection } = sections;
   const [frameOpen, setFrameOpen] = useState(false);
   const [variationsOpen, setVariationsOpen] = useState(false);
@@ -257,7 +266,20 @@ export function EffectsEditor({ works, media, share }: Props) {
   const step = useCallback((type: "undo" | "redo") => run({ type }), [run]);
   // The picked layer: the one chosen, else the top one.
   const layer = design.layers.find((l) => l.id === pickedId) ?? design.layers.at(-1) ?? null;
+  // The chosen text block, while the design has it (Undo can take it away).
+  const chosenText = selectedText !== null && design.texts.some((t) => t.id === selectedText) ? selectedText : null;
   const pickLayer = useCallback((id: string | null) => setPickedId(id), []);
+  /** Undo in a "Removed …" message: the layers back at their places, keeping what changed since, and picked again. */
+  const putBackLayers = useCallback((removed: readonly { layer: Layer; at: number }[], pick: string | null) => {
+    const now = latest.current;
+    if (restoreLayers(now, removed) === now) {
+      // back already (Undo in the toolbar got there first), or no room for them
+      if (removed.some(({ layer }) => !now.layers.some((l) => l.id === layer.id))) say(MAX_LAYERS_SAID);
+      return;
+    }
+    change({ kind: "restore-layers", layers: removed });
+    setPickedId(pick);
+  }, [change, say]);
 
   // ---- the picture: the engine draws on its file; tiles on a small copy. One of your images that has gone (removed,
   // then brought back by Undo) shows the opening picture. The stage waits for the draft, so it never starts on a
@@ -310,7 +332,12 @@ export function EffectsEditor({ works, media, share }: Props) {
     };
     const shared = share && share !== "missing" ? openCode(share.code) : null;
     if (shared) {
-      link.current = { key: encodeDesign(shared.design), seen: false };
+      // The stage has shown it from the start (this runs once your images are read, after the first showing), so it
+      // counts as seen: the next change drops the short link, and a reload opens the draft with the edits. A change
+      // made before now drops it at once.
+      const key = encodeDesign(shared.design);
+      if (encodeDesign(latest.current) === key) link.current = { key, seen: true };
+      else clearAddressDesign();
       welcome(shared.own);
     } else if (share === "missing") {
       clearAddressDesign();
@@ -454,15 +481,21 @@ export function EffectsEditor({ works, media, share }: Props) {
     // The held design waits in this tab's storage, outside React; it's taken once the account's list is here.
     if (account.userId && saved.status === "ready") saveHeld();
   }, [account.userId, saved.status]);
-  const loadSaved = useCallback((item: SavedDesign) => {
-    // A saved design goes on the picture you have now; one made on a picture of yours comes back on it while this
-    // browser still has it.
+  /**
+   * A saved design as opening it keeps it: on the picture you have now, centred unless it is the picture it was saved
+   * on; one made on a picture of yours comes back on it while this browser still has it. Hovering it tries the same.
+   */
+  const savedAsOpened = useCallback((item: SavedDesign): Design => {
     const now = latest.current.picture;
     const back = item.design.picture.kind === "own" && own.some((o) => o.id === item.design.picture.id);
     const same = item.design.picture.kind === now.kind && item.design.picture.id === now.id;
-    set(back ? item.design : { ...item.design, picture: now, framing: same ? item.design.framing : CENTRED });
+    return back ? item.design : { ...item.design, picture: now, framing: same ? item.design.framing : CENTRED };
+  }, [own]);
+  const loadSaved = useCallback((item: SavedDesign) => {
+    set(savedAsOpened(item));
     setPickedId(null);
-  }, [own, set]);
+  }, [savedAsOpened, set]);
+  const trySaved = useCallback((item: SavedDesign) => tryOn(item.name, savedAsOpened(item)), [savedAsOpened, tryOn]);
 
   // ---- sections and sidebars ----
   const library = useSidebarState({ id: "sidebar", name: "effects", onHide: endTrial, focusOnShow: () => searchRef.current });
@@ -493,10 +526,8 @@ export function EffectsEditor({ works, media, share }: Props) {
     if (removed.length) {
       // the other layers stay, and so does the panel showing; the layer picked comes back with an undo
       const picked = layer?.id ?? null;
-      say(`Removed ${sourceName(from)}`, () => {
-        set(before);
-        setPickedId(picked);
-      });
+      const back = removed.map((l) => ({ layer: l, at: before.layers.indexOf(l) }));
+      say(`Removed ${sourceName(from)}`, () => putBackLayers(back, picked));
       return "removed";
     }
     setPickedId(id);
@@ -529,11 +560,34 @@ export function EffectsEditor({ works, media, share }: Props) {
     requestAnimationFrame(() => textArea.current?.select());
   }, [change, openSection, say]);
   const deleteText = useCallback((id: string) => {
-    const before = latest.current;
+    const { texts } = latest.current;
+    const at = texts.findIndex((t) => t.id === id);
+    if (at < 0) return;
+    const text = texts[at];
+    // the focus goes on to the next block, or the one before, where it was: on the picture (else the picture itself),
+    // or in the Text panel's tabs (else Add text)
+    const next = texts[at + 1] ?? texts[at - 1];
+    const onStage = Boolean(stageRef.current?.contains(document.activeElement));
     change({ kind: "remove-text", text: id });
     setSelectedText(null);
-    say("Deleted the text block", () => set(before));
-  }, [change, say, set]);
+    say("Deleted the text block", () => {
+      // put back where it was, keeping what changed since
+      const now = latest.current;
+      if (restoreText(now, text, at) === now) {
+        // back already (Undo in the toolbar got there first), or no room for it
+        if (!now.texts.some((t) => t.id === id)) say("Up to 4 text blocks.");
+        return;
+      }
+      change({ kind: "restore-text", text, at });
+      setSelectedText(id);
+    });
+    const picture = () => stageRef.current?.querySelector('[role="application"]');
+    focusSoon(
+      onStage
+        ? [() => next && stageRef.current?.querySelector(`[data-text="${next.id}"]`), picture]
+        : [() => next && document.querySelector(`[data-text-tab="${next.id}"]`), () => document.querySelector("[data-add-text]"), picture],
+    );
+  }, [change, say]);
 
   // ---- your images: picked, dropped or pasted; checked off the page and kept in this browser, never sent ----
   const addOwn = useCallback(async (file: File) => {
@@ -601,16 +655,18 @@ export function EffectsEditor({ works, media, share }: Props) {
   const zoomBy = useCallback((factor: number) => change({ kind: "framing", framing: { ...latest.current.framing, zoom: latest.current.framing.zoom * factor } }), [change]);
 
   // ---- the keys ----
-  // Single keys pause while a menu, the pictures sheet or the viewer is open; R also while Export shows, where a
-  // shuffle would change what's being exported (as Backgrounds does).
-  const keysPaused = (key: string) => frameOpen || variationsOpen || keysOpen || sheetOpen || viewer !== null || (key === "r" && section === "export" && panelShown);
+  // Single keys pause while a menu, the pictures sheet or the viewer is open, and while the focus is in a menu (a
+  // setting's, the fonts), a dialog or a colour picker, where letters are the menu's own; R also while Export shows,
+  // where a shuffle would change what's being exported (as Backgrounds does).
+  const keysPaused = (key: string, target: HTMLElement) =>
+    frameOpen || variationsOpen || keysOpen || sheetOpen || viewer !== null || Boolean(target.closest(`[role="dialog"], dialog, .${CSS.escape(styles.colourEditor)}`)) || (key === "r" && section === "export" && panelShown);
   const tipsOff = useTipsOff();
   useEditorKeys({
     save: saveDesign,
     step,
     single: (key, event) => {
-      if (keysPaused(key)) return;
       const target = event.target as HTMLElement;
+      if (keysPaused(key, target)) return;
       const onPage = target === document.body || Boolean(target.closest("[data-stage]"));
       if (key === "t") addTextBlock();
       else if (key === "r") shuffle();
@@ -626,9 +682,9 @@ export function EffectsEditor({ works, media, share }: Props) {
       else if (key === "/" && searchRef.current?.offsetParent) {
         event.preventDefault();
         searchRef.current.focus();
-      } else if ((key === "delete" || key === "backspace") && selectedText && onPage) {
+      } else if ((key === "delete" || key === "backspace") && chosenText && onPage) {
         event.preventDefault();
-        deleteText(selectedText);
+        deleteText(chosenText);
       } else if ((key === "arrowright" || key === "arrowleft") && target === document.body) {
         event.preventDefault();
         stepPreset(key === "arrowright");
@@ -692,6 +748,7 @@ export function EffectsEditor({ works, media, share }: Props) {
     cancel,
     layer,
     pickLayer,
+    putBackLayers,
     tryOn,
     leaveTrial,
     endTrial,
@@ -721,6 +778,7 @@ export function EffectsEditor({ works, media, share }: Props) {
     onSave: saveDesign,
     onRemoveSaved: removeSaved,
     onLoadSaved: loadSaved,
+    onTrySaved: trySaved,
     onViewPreset: (id) => openViewer(Math.max(0, presets.findIndex((p) => p.id === id))),
     searchRef,
   });
@@ -810,7 +868,7 @@ export function EffectsEditor({ works, media, share }: Props) {
     image: () => <ImagePanel api={api} media={media} own={own} adding={adding} onPickFile={() => imageInput.current?.click()} onUse={choosePicture} onRemoveOwn={removeOwn} onViewAll={() => setSheetOpen(true)} />,
     adjust: () => <AdjustPanel api={api} fresh={fresh} painting={painting} setPainting={setPainting} />,
     colours: () => <ColoursPanel api={api} onFromImage={coloursFromPicture} />,
-    text: () => <TextPanel api={api} selected={selectedText} onSelect={setSelectedText} textArea={textArea} onAdd={addTextBlock} onDelete={deleteText} boxes={textBoxes} aspect={stageRatio} media={media} />,
+    text: () => <TextPanel api={api} selected={chosenText} onSelect={setSelectedText} textArea={textArea} onAdd={addTextBlock} onDelete={deleteText} boxes={textBoxes} aspect={stageRatio} media={media} />,
     export: () => (
       <>
         <ExportOptions
@@ -984,7 +1042,7 @@ export function EffectsEditor({ works, media, share }: Props) {
               plain={comparing}
               live={steps.dragBase !== null}
               tool={tool}
-              selectedText={selectedText}
+              selectedText={chosenText}
               onSelectText={onSelectText}
               onText={onText}
               onEditText={onEditText}

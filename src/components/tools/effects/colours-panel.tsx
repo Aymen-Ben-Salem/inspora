@@ -15,6 +15,7 @@ import { Group, Option, OptionGroup, OWN_DISABLED_STATE, Switcher } from "../pic
 import styles from "../tools.module.css";
 import { Choice, RoleSwatch } from "./controls";
 import type { EditorApi } from "./editor-api";
+import { focusAtSoon } from "./focus";
 import fx from "./effects.module.css";
 
 // The Colours panel: the picked layer's colours. Custom or Original, each with a paper of its own; the fixed palettes an
@@ -45,7 +46,9 @@ export function ColoursPanel({ api, onFromImage }: Props) {
   const [hexTyped, setHexTyped] = useState<string | null>(null);
   const [fromImage, setFromImage] = useState<string[] | null>(null);
   const hexBox = useRef<HTMLLabelElement>(null);
+  const resetButton = useRef<HTMLButtonElement>(null);
   const hexButton = useRef<HTMLButtonElement>(null);
+  const swatches = useRef<HTMLDivElement>(null);
   // Escape or a press outside closes the hex codes; what was typed has landed already, as when the field is left.
   useDismiss(hexOpen, [hexBox, hexButton], (how) => {
     const focused = hexBox.current?.contains(document.activeElement);
@@ -126,6 +129,14 @@ export function ColoursPanel({ api, onFromImage }: Props) {
       setPal(list, live);
     } else set({ [open]: hex }, live);
   };
+  // A swatch taken out moves the focus to the one now in its place (the next), or the one before, or Add, or Reset.
+  const swatchButtons = () => [...(swatches.current?.querySelectorAll<HTMLElement>("[data-swatch]") ?? [])];
+  const removeSwatch = (swatch: Element | null | undefined, take: () => void) => {
+    const at = swatchButtons().findIndex((button) => button === swatch);
+    setOpen(null);
+    take();
+    focusAtSoon(swatchButtons, at, [() => swatches.current?.querySelector("[data-add-colour]"), () => resetButton.current]);
+  };
   const pickerShown = open !== null && (openRole !== undefined || (open.startsWith("pal:") && Number(open.slice(4)) < pal.length));
 
   return (
@@ -153,20 +164,20 @@ export function ColoursPanel({ api, onFromImage }: Props) {
         <Group
           title={original ? "Your picture’s colours" : "Your colours"}
           action={
-            <button type="button" className={styles.headAction} aria-label={`Reset ${effect.name}’s colours`} onClick={reset}>
+            <button ref={resetButton} type="button" className={styles.headAction} aria-label={`Reset ${effect.name}’s colours`} onClick={reset}>
               <RotateCcw size={13} aria-hidden="true" />Reset
             </button>
           }
         >
           {roles.length || (ownPalette && pal.length) || canAddColour(effect, values) ? (
-            <div className={fx.roles}>
+            <div ref={swatches} className={fx.roles}>
               {roles.map((role) =>
                 role.optional ? (
                   // an optional colour shows while it is on; + turns it on, × off
                   values[role.key] ? (
                     <span key={role.key} className={fx.palSwatch}>
                       <RoleSwatch label={role.label} colour={String(values[role.key])} open={open === role.key} onClick={() => setOpen(open === role.key ? null : role.key)} />
-                      <button type="button" className={fx.swatchRemove} aria-label={`Remove ${role.label.toLowerCase()}`} onClick={() => { setOpen(null); set({ [role.key]: "" }); }}>
+                      <button type="button" className={fx.swatchRemove} aria-label={`Remove ${role.label.toLowerCase()}`} onClick={(event) => removeSwatch(event.currentTarget.parentElement?.querySelector("[data-swatch]"), () => set({ [role.key]: "" }))}>
                         <X size={10} aria-hidden="true" />
                       </button>
                     </span>
@@ -180,7 +191,7 @@ export function ColoursPanel({ api, onFromImage }: Props) {
                     <span key={`pal-${i}`} className={fx.palSwatch}>
                       <RoleSwatch label={String(i + 1)} colour={hex} open={open === `pal:${i}`} onClick={() => setOpen(open === `pal:${i}` ? null : `pal:${i}`)} />
                       {pal.length > (paletteIsMap(effect) ? 1 : 2) ? (
-                        <button type="button" className={fx.swatchRemove} aria-label={`Remove colour ${i + 1}`} onClick={() => { setOpen(null); setPal(pal.filter((_, k) => k !== i)); }}>
+                        <button type="button" className={fx.swatchRemove} aria-label={`Remove colour ${i + 1}`} onClick={(event) => removeSwatch(event.currentTarget.parentElement?.querySelector("[data-swatch]"), () => setPal(pal.filter((_, k) => k !== i)))}>
                           <X size={10} aria-hidden="true" />
                         </button>
                       ) : null}
@@ -188,7 +199,7 @@ export function ColoursPanel({ api, onFromImage }: Props) {
                   ))
                 : null}
               {canAddColour(effect, values) ? (
-                <button type="button" className={fx.role} aria-label="Add a colour" onClick={() => void add()}>
+                <button type="button" className={fx.role} aria-label="Add a colour" data-add-colour onClick={() => void add()}>
                   <i className={`${styles.swatch} ${styles.addSwatch}`}><Plus size={16} aria-hidden="true" /></i>
                   <span>Add</span>
                 </button>
@@ -206,7 +217,7 @@ export function ColoursPanel({ api, onFromImage }: Props) {
               onDone={() => { api.commit(); setOpen(null); }}
             >
               {openRole?.optional ? (
-                <button type="button" className={styles.textButton} onClick={() => { set({ [openRole.key]: "" }); setOpen(null); }}>Remove</button>
+                <button type="button" className={styles.textButton} onClick={() => removeSwatch(swatches.current?.querySelector('[data-swatch][aria-expanded="true"]'), () => set({ [openRole.key]: "" }))}>Remove</button>
               ) : null}
             </ColourPicker>
           ) : null}

@@ -13,6 +13,7 @@ import type { EditorApi } from "./editor-api";
 import { Tile } from "./tiles";
 import { layerName } from "@/features/tools/effects/presets";
 import { effectName } from "./presets-panel";
+import { focusSoon } from "./focus";
 import fx from "./effects.module.css";
 
 // The Adjust tab: your layers (up to four, top first; an effect or preset picked in the sidebar comes in on top, a
@@ -163,21 +164,24 @@ type Props = {
 export function AdjustPanel({ api, fresh, painting, setPainting }: Props) {
   const { design, layer: picked } = api;
   const list = useRef<HTMLOListElement>(null);
+  const none = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState<{ id: string; over: number } | null>(null);
   const top = [...design.layers].reverse();
   const effect = picked ? effectById(picked.effect) : undefined;
 
   const remove = (layer: Layer) => {
-    const before = design;
+    const at = design.layers.indexOf(layer);
     api.change({ kind: "remove", layer: layer.id });
     if (picked?.id === layer.id) {
       const rest = design.layers.filter((l) => l.id !== layer.id);
       api.pickLayer(rest.at(-1)?.id ?? null);
     }
-    api.say(`Removed ${layerName(layer)}`, () => {
-      api.change({ kind: "design", design: before });
-      api.pickLayer(layer.id);
-    });
+    // Undo puts it back where it was, keeping what changed since
+    api.say(`Removed ${layerName(layer)}`, () => api.putBackLayers([{ layer, at }], layer.id));
+    // the focus goes on to the row below (the list is top first), or the one above, or the empty list's words
+    const shown = top.indexOf(layer);
+    const next = top[shown + 1] ?? top[shown - 1];
+    focusSoon([() => next && list.current?.querySelector(`[data-layer="${next.id}"] button`), () => none.current]);
   };
   const onRowKey = (event: ReactKeyboardEvent<HTMLElement>, layer: Layer) => {
     if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
@@ -248,7 +252,7 @@ export function AdjustPanel({ api, fresh, painting, setPainting }: Props) {
             })}
           </ol>
         ) : (
-          <div className={fx.noEffect}>
+          <div ref={none} className={fx.noEffect} tabIndex={-1}>
             <span className={fx.noEffectIcon} aria-hidden="true"><Layers size={18} strokeWidth={1.75} /></span>
             <p><b>No effect</b></p>
           </div>

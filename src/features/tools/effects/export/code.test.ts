@@ -135,6 +135,20 @@ describe("the code", () => {
     expect(typed).toContain('applyAll("img[data-inspora-effect]", design, { fonts })');
   });
 
+  it("keeps the credits, the Terms link and the fonts' licences in comments bundlers keep (/*!)", () => {
+    const react = reactCode(parts(design(["receipt"])), files());
+    const kept = [...react.matchAll(/\/\*![\s\S]*?\*\//g)].map((m) => m[0]).join("\n");
+    expect(kept).toContain("After Dots --> <b> by @some* /one");
+    expect(kept).toContain("Terms of use: https://www.inspora.design/terms#policy-tool-exports");
+    expect(kept).toContain("The effects' own type is set in DM Mono, under the SIL Open Font License 1.1");
+    expect(kept).toContain("Copyright 2020 The DM Mono Project Authors");
+    // the page carries them too: the credits and Terms in its comment, the licences in its script
+    const html = htmlCode(parts(design(["receipt"])), files());
+    expect(html).toContain("After Dots - -> <b> by @some*/one");
+    expect(html).toContain("Terms of use: https://www.inspora.design/terms#policy-tool-exports");
+    expect(html).toMatch(/\/\*!\n \* The fonts are carried here[\s\S]*Copyright 2020 The DM Mono Project Authors/);
+  });
+
   it("puts the design's text in a script without letting it end the script", () => {
     const html = htmlCode(parts(design(["halftone"], [{ text: "</script><script>alert(1)</script>" }])), files());
     expect(html).not.toContain("</script><script>alert(1)");

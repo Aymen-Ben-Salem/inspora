@@ -20,18 +20,27 @@ export type SaveOutcome = { kind: "saved" | "existing"; design: SavedDesignRow }
  * Keeps a design in the account, unless the same design (the same link code) is already there, which it returns
  * instead, or the account already keeps `cap` designs for the tool. `createdAt` is now, or where a design was before,
  * for Undo. One account's saves run one at a time, so two at once can't both pass the cap.
+ *
+ * `readable` says whether stored settings still read as a design (the tool's format). Rows that don't are never
+ * listed, so they can't be opened or deleted from the editor: they count neither as the design already kept nor
+ * toward the cap. They are only counted, and read, once the account reaches the cap.
  */
 export async function insertDesign(
   tx: ToolsDb,
   input: { userId: string; tool: ToolSlug; name: string; settings: ToolSettings; createdAt: Date },
   cap: number,
+  readable: (settings: ToolSettings) => boolean = () => true,
 ): Promise<SaveOutcome> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`tool_designs:${input.userId}:${input.tool}`}, 0))`);
   const mine = and(eq(toolDesigns.userId, input.userId), eq(toolDesigns.tool, input.tool));
-  const [same] = await tx.select(columns).from(toolDesigns).where(and(mine, sql`${toolDesigns.settings}->>'code' = ${input.settings.code}`)).orderBy(...order).limit(1);
+  const sames = await tx.select(columns).from(toolDesigns).where(and(mine, sql`${toolDesigns.settings}->>'code' = ${input.settings.code}`)).orderBy(...order);
+  const same = sames.find((row) => readable(row.settings));
   if (same) return { kind: "existing", design: same };
   const [{ kept }] = await tx.select({ kept: count() }).from(toolDesigns).where(mine);
-  if (kept >= cap) return { kind: "full" };
+  if (kept >= cap) {
+    const all = await tx.select({ settings: toolDesigns.settings }).from(toolDesigns).where(mine);
+    if (all.filter((row) => readable(row.settings)).length >= cap) return { kind: "full" };
+  }
   const [design] = await tx
     .insert(toolDesigns)
     .values({ userId: input.userId, tool: input.tool, name: input.name, settings: input.settings, createdAt: input.createdAt, updatedAt: input.createdAt })

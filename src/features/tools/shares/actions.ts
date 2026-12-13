@@ -1,7 +1,7 @@
 "use server";
 
 import { deleteR2StorageKeys, putR2PublicObjectOnce } from "@/storage/r2";
-import { toolsLimits } from "../access";
+import { toolLimits, toolsLimits } from "../access";
 import { loadWorks } from "../credits/catalog";
 import { designFormat } from "../formats";
 import { toolsData } from "../server-data";
@@ -14,8 +14,10 @@ import { type ShareResult, createShare } from "./service";
  */
 export async function createShareLink(form: FormData): Promise<ShareResult> {
   const viewer = await sessionViewer();
-  const limits = toolsLimits(viewer);
-  if (!viewer.userId || !limits) return { ok: false, reason: "signed-out" };
+  if (!viewer.userId || !toolsLimits(viewer)) return { ok: false, reason: "signed-out" };
+  // only in a tool the viewer can use (access.ts): the service reads the rest of the form
+  const limits = toolLimits(viewer, form instanceof FormData ? form.get("tool") : null);
+  if (!limits) return { ok: false, reason: "invalid" };
   try {
     return await createShare(
       {

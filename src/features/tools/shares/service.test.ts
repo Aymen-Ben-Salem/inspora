@@ -11,9 +11,16 @@ import { initialDesign as initialEffectsDesign, newText, presetLayer } from "../
 import { WORK_PRESETS as EFFECTS_WORK_PRESETS, presetName } from "../effects/presets";
 import { createToolsTestDatabase } from "../test-database";
 import { SHARE_ID } from "./ids";
+import { sharePreviewJpeg } from "./image";
 import { forgetShareCreator, sharesBy, takeDownShare } from "./repository";
 import { lookUpShare } from "./open";
 import { type ShareAccount, type ShareDeps, createShare } from "./service";
+
+// the preview's encoder, as it is, watched: a refused account's picture is never decoded
+vi.mock("./image", async (original) => {
+  const image = await original<typeof import("./image")>();
+  return { ...image, sharePreviewJpeg: vi.fn(image.sharePreviewJpeg) };
+});
 
 let db: Awaited<ReturnType<typeof createToolsTestDatabase>>;
 let clock = new Date("2026-12-06T12:00:00Z");
@@ -141,6 +148,8 @@ describe("short links", () => {
     expect((await share(twoAnHour, { code: house(1) })).ok).toBe(true);
     expect(await share(twoAnHour, { code: house(2) })).toEqual({ ok: false, reason: "limited" });
     expect(deps.storePreview).toHaveBeenCalledTimes(2);
+    // the refused link's picture wasn't even decoded
+    expect(sharePreviewJpeg).toHaveBeenCalledTimes(2);
     // Others aren't held back by it.
     expect((await share(ben, { code: house(2) })).ok).toBe(true);
     clock = new Date("2026-12-06T13:00:01Z");

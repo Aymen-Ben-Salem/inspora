@@ -13,7 +13,8 @@ import { effectById } from "./table";
 // rules (dd71277), layer by layer:
 //   After         a preset after a work, its layer exactly as the preset left it;
 //   Started from  that preset, changed, while its layer keeps the preset's look (its effect's settings and tone) or
-//                 its colours (in any order);
+//                 its colours (in any order); a preset with no colours of its own (an effect with no colour roles, or
+//                 the picture's Original colours) keeps it only while its look is the preset's;
 //   Colours from  a palette taken from a work, while every colour the layer shows is one of the palette's.
 // A credit lasts only while the look or the colours are still the work's. A preset's is judged as the layer is now, so
 // the layer keeps its preset's name; a palette's is gone for good once the layer leaves it (settleLayer, after every
@@ -34,6 +35,12 @@ const lookKeys = (layer: Layer) => {
 /** Whether two layers on one effect have the same look: their settings but the colours, and their tone. */
 function sameLook(a: Layer, b: Layer): boolean {
   return a.effect === b.effect && lookKeys(a).every((key) => a.values[key] === b.values[key]) && sameData(a.tone, b.tone);
+}
+
+/** Whether a layer draws in colours of its own: not the picture's, and at least one swatch or palette colour. */
+function hasOwnColours(layer: Layer): boolean {
+  const effect = effectById(layer.effect);
+  return Boolean(effect && !takesPictureColours(effect, layer.values) && layerColours(effect, layer.values).length);
 }
 
 /** Whether two layers on one effect draw in the same colours: the same source and fixed palette, the colours in any order. */
@@ -69,7 +76,8 @@ function presetCredit(layer: Layer): CreditKind | null {
   if (!left) return null;
   // its blend, opacity and mask aren't its look: a preset's layer laid over others at half strength is still After
   if (sameData(layer.values, left.values) && sameData(layer.tone, left.tone)) return "After";
-  return sameLook(layer, left) || sameColours(layer, left) ? "Started from" : null;
+  // colours count only when the preset has its own: no colours, or the picture's, can't be the work's
+  return sameLook(layer, left) || (hasOwnColours(left) && sameColours(layer, left)) ? "Started from" : null;
 }
 
 /** The design with every layer's credits settled; the same object when none changed. */

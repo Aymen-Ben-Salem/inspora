@@ -57,10 +57,21 @@ export default function proxy(request: NextRequest, event: NextFetchEvent) {
   if (pathname === "/tools" || pathname.startsWith("/tools/")) {
     // A tools URL this site doesn't serve gets the site's 404 page before anything renders (see access.ts).
     if (!canOpenToolsPath(anyone, pathname)) return NextResponse.rewrite(new URL("/_tools-not-served", request.url));
+    const action = request.headers.has("next-action");
     const share = SHARE_ROUTE.exec(pathname);
-    if (share && isToolSlug(share[1]) && !request.headers.has("next-action")) return answerShareLink(request, share[1], share[2]);
-    // Tools pages don't read the session; only their Server Actions need Clerk.
-    if (!request.headers.has("next-action")) return NextResponse.next();
+    // answerShareLink sets the share header itself, over any the request brought
+    if (share && isToolSlug(share[1]) && !action) return answerShareLink(request, share[1], share[2]);
+    // Only the proxy sets the share header: one a browser sent never reaches a page. Tools pages don't read the
+    // session, so they pass on without it; only their Server Actions need Clerk, which hands the page the request's
+    // headers as they are, so an action that brings one is refused (no browser of ours sends it).
+    const sent = request.headers.has(SHARE_HEADER);
+    if (!action) {
+      if (!sent) return NextResponse.next();
+      const headers = new Headers(request.headers);
+      headers.delete(SHARE_HEADER);
+      return NextResponse.next({ request: { headers } });
+    }
+    if (sent) return new NextResponse(null, { status: 400, headers: { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });
   }
   if (!isClerkConfigured()) return NextResponse.next();
 

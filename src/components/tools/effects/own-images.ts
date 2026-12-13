@@ -29,8 +29,18 @@ export type AddOutcome =
     }
   | { readonly ok: false; readonly problem: PictureProblem };
 
+/** The picture types the intake takes, as a Blob's type. */
+const PICTURE_TYPE = /^image\/(png|jpeg|webp|gif|avif)$/;
+
+/**
+ * A kept picture with a type it can be shown by: a picture kept before its type came from its bytes, under some other
+ * type a file claimed, is given none of its own (an image element still reads it; a page can't open it as a document).
+ */
+const asPicture = (file: Blob) => (PICTURE_TYPE.test(file.type) ? file : new Blob([file], { type: "application/octet-stream" }));
+
 function withUrls(image: KeptImage): OwnImage {
-  return { id: image.id, file: image.file, url: URL.createObjectURL(image.file), tile: image.tile, tileUrl: URL.createObjectURL(image.tile), w: image.width, h: image.height };
+  const file = asPicture(image.file);
+  return { id: image.id, file, url: URL.createObjectURL(file), tile: image.tile, tileUrl: URL.createObjectURL(image.tile), w: image.width, h: image.height };
 }
 
 function letGo(image: OwnImage) {
@@ -116,15 +126,17 @@ export function useOwnImages() {
   const add = useCallback(async (file: Blob): Promise<AddOutcome | null> => {
     if (!ready.current) return null;
     tried.current = true;
-    // the bytes alone: a File would keep its name in this browser's storage
-    const bytes = new Blob([file], { type: file.type });
+    // the bytes alone: a File would keep its name in this browser's storage, and its claimed type means nothing
+    const bytes = new Blob([file]);
     setAdding((n) => n + 1);
     try {
       intake.current ??= createIntake();
       const taken = await intake.current.take(bytes);
       if (!taken.ok) return taken;
       const store = await ready.current;
-      const added = await store.add({ hash: taken.hash, file: bytes, tile: taken.tile, width: taken.width, height: taken.height });
+      // kept with the type the intake read from its bytes, not the one the file claimed
+      const picture = new Blob([bytes], { type: `image/${taken.type}` });
+      const added = await store.add({ hash: taken.hash, file: picture, tile: taken.tile, width: taken.width, height: taken.height });
       sync();
       const image = live.current.get(added.image.id);
       if (!image) return null;

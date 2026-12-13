@@ -59,6 +59,15 @@ export function toolsLimits(viewer: ToolsViewer, site: ToolsSite | null = toolsS
   return canSaveTools(viewer, site) ? PROVISIONAL_LIMITS : null;
 }
 
+/**
+ * The viewer's limits in one tool: null when they can't save designs or make short links, or can't use that tool
+ * (on the launched site, a tool not finished yet). Saving and sharing ask this, so a tool's designs and links are made
+ * only where the tool itself can be used.
+ */
+export function toolLimits(viewer: ToolsViewer, slug: unknown, site: ToolsSite | null = toolsSite(), tools: readonly Tool[] = TOOLS): ToolsLimits | null {
+  return tools.some((tool) => tool.slug === slug) && canUseTool(viewer, slug as ToolSlug, site, tools) ? toolsLimits(viewer, site) : null;
+}
+
 /** The tools the viewer can open, in list order: every tool on Preview, finished ones on the launched site. */
 export function toolsFor(viewer: ToolsViewer, site: ToolsSite | null = toolsSite(), tools: readonly Tool[] = TOOLS): Tool[] {
   if (!canUseTools(viewer, site)) return [];

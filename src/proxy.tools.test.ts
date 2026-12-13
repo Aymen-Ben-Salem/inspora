@@ -85,6 +85,27 @@ describe("short links in the proxy", () => {
     expect(response?.headers.get("x-middleware-rewrite")).toBeNull();
   });
 
+  it("never lets a share header a browser sent reach any tools page, nor a Server Action", async () => {
+    deployTo("preview");
+    const forged = { "x-inspora-tool-share": Buffer.from(JSON.stringify(live.share)).toString("base64url") };
+    for (const path of ["/tools", "/tools/backgrounds", "/tools/effects", "/tools/effects/s/abc/x"]) {
+      const response = await request("GET", path, forged);
+      expect(response?.headers.get("x-middleware-next"), path).toBe("1");
+      expect(handedOn(response), path).toBeNull();
+      expect(response?.headers.get("x-middleware-override-headers")?.split(","), path).not.toContain("x-inspora-tool-share");
+    }
+    // without one, a page passes on as before
+    expect((await request("GET", "/tools/effects"))?.headers.get("x-middleware-override-headers")).toBeNull();
+    // a Server Action that brings one is refused before Clerk; the editor's own pass
+    for (const path of ["/tools/backgrounds", `/tools/backgrounds/s/${id}`]) {
+      expect((await request("POST", path, { ...forged, "next-action": "create-share-link" }))?.status, path).toBe(400);
+    }
+    expect(clerk).not.toHaveBeenCalled();
+    await request("POST", `/tools/backgrounds/s/${id}`, { "next-action": "create-share-link" });
+    expect(clerk).toHaveBeenCalledOnce();
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
   it("answers HEAD like GET", async () => {
     deployTo("preview");
     lookup.mockResolvedValueOnce(live);

@@ -17,8 +17,9 @@ import { type Linked, linkScript, type ModuleManifest } from "./link";
 // (export/link.ts); the fonts it needs travel inside it as data: URLs, each with its licence (user, 2026-12-13:
 // embed the files rather than name them); it loads nothing from Inspora and makes no request (no hosted embed:
 // user, 2026-12-06). Its first comment names the design, its credits and the Terms of use; the licence notices of
-// any open-source code it holds come first in the script itself. Text from the catalog and from people is escaped for
-// wherever it lands (export/escape.ts).
+// any open-source code it holds come first in the script itself. In JS, the credits and the fonts' licences are
+// `/*!` comments, which bundlers keep. Text from the catalog and from people is escaped for wherever it lands
+// (export/escape.ts).
 
 export type CodeKind = ExportChoice["code"];
 
@@ -115,7 +116,7 @@ function aboutLines(parts: CodeDesign, what: string): string[] {
   ];
 }
 
-/** The fonts the script is given, as JS, after a comment naming each and holding its licence. */
+/** The fonts the script is given, as JS, after a kept comment (`/*!`) naming each and holding its licence. */
 function fontsSource(files: CodeFiles, design: StandaloneDesign, mono: boolean): string | null {
   const text = files.text.filter((file) => fontNeeds(design).some((need) => need.key === file.need.key));
   if (!(mono && files.mono) && !text.length) return null;
@@ -130,8 +131,9 @@ function fontsSource(files: CodeFiles, design: StandaloneDesign, mono: boolean):
     const licence = font.licence === "ofl" ? "the SIL Open Font License 1.1" : "the Apache License 2.0";
     said.push(`The text is set in ${font.family} (${FONT_LICENCES[font.id] ?? font.family}), under ${licence}:`, "", ...file.licence.trim().split(/\r?\n/), "");
   }
+  // "/*!": a notice bundlers and minifiers keep, so the licences stay with the fonts in a built site
   return [
-    "/*",
+    "/*!",
     " * The fonts are carried here as files, so nothing loads from elsewhere.",
     " *",
     ...said.map((line) => ` * ${jsCommentText(line)}`.trimEnd()),
@@ -209,7 +211,7 @@ export function reactCode(parts: CodeDesign, files: CodeFiles, show: CodeShow = 
 "use client";
 /* eslint-disable */
 
-/*
+/*!
 ${aboutLines(parts, "as a React component")
   .concat(
     "",

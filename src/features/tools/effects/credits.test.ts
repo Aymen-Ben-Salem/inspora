@@ -79,6 +79,27 @@ describe("a credit's survival", () => {
     expect(kinds([setValue(setValue(preset, "colour", "image"), "detail", 30)])).toEqual([]);
   });
 
+  it("keeps a preset with no colours of its own only while its look is the preset's", () => {
+    // an effect with no colour roles (Lens): nothing but its look is the work's
+    const lensPreset = WORK_PRESETS.find((p) => p.effect === "lens")!;
+    const lens = presetLayer(lensPreset);
+    const lensWorks: Works = { [lensPreset.post]: work(lensPreset.post, "Lens work", "four") };
+    const lensKinds = (layers: Layer[]) => designCredits(design(layers), lensWorks).map((c) => [c.kind, c.post]);
+    expect(lensKinds([lens])).toEqual([["After", lensPreset.post]]);
+    expect(lensKinds([setValue(lens, "refract", 0.1)])).toEqual([]);
+    const defaults = presetLayer({ effect: "lens" });
+    expect(lensKinds([{ ...lens, values: defaults.values, tone: defaults.tone }])).toEqual([]);
+    // a preset on the picture's Original colours: the colours are the picture's, not the work's
+    const originalPreset = WORK_PRESETS.find((p) => p.effect === "halftone" && p.values.colour === "image")!;
+    const original = presetLayer(originalPreset);
+    const originalWorks: Works = { [originalPreset.post]: work(originalPreset.post, "Original work", "five") };
+    const originalKinds = (layers: Layer[]) => designCredits(design(layers), originalWorks).map((c) => [c.kind, c.post]);
+    expect(originalKinds([original])).toEqual([["After", originalPreset.post]]);
+    expect(originalKinds([setValue(original, "detail", Number(original.values.detail) + 20)])).toEqual([]);
+    // its look kept, a colour changed: still Started from
+    expect(originalKinds([{ ...original, values: { ...original.values, paper: "#ff0000" } }])).toEqual([["Started from", originalPreset.post]]);
+  });
+
   it("credits nothing for a preset's layer put back to its effect's defaults", () => {
     const preset = presetLayer(first);
     expect(kinds([{ ...preset, values: presetLayer({ effect: preset.effect }).values, tone: presetLayer({ effect: preset.effect }).tone }])).toEqual([]);

@@ -54,10 +54,12 @@ export async function createShare(deps: ShareDeps, account: ShareAccount, form: 
   const { settings, design } = read;
 
   const now = deps.data.now?.() ?? new Date();
-  // The person is waiting with the link half-copied: the three things that don't depend on each other go at once.
+  // The person is waiting with the link half-copied: the credits load while the allowance is checked. The preview is
+  // decoded and encoded, the costly part, only for an account still within its limits.
+  const allowance = deps.data.read((db) => shareAllowance(db, account.userId, account.limits.shareLinks, now));
   const [allowed, jpeg, works] = await Promise.all([
-    deps.data.read((db) => shareAllowance(db, account.userId, account.limits.shareLinks, now)),
-    image.arrayBuffer().then((bytes) => sharePreviewJpeg(new Uint8Array(bytes))),
+    allowance,
+    allowance.then((ok) => (ok ? image.arrayBuffer().then((bytes) => sharePreviewJpeg(new Uint8Array(bytes))) : null)),
     deps.works([...design.credited]),
   ]);
   if (!allowed) return { ok: false, reason: "limited" };

@@ -76,7 +76,18 @@ export function readDesign(value: unknown, ownImages: readonly string[] = []): D
   if (!ref) return null;
   const framing = isObject(value.framing) ? value.framing : {};
   const origin = isObject(value.origin) ? value.origin : {};
-  const layers = value.layers.slice(0, MAX_LAYERS).map(readLayer).filter((l): l is Layer => l !== null);
+  // each layer's id once, as text blocks' are (readTexts): the editor finds a layer by its id
+  const taken = new Set<string>();
+  const layers = value.layers
+    .slice(0, MAX_LAYERS)
+    .map(readLayer)
+    .filter((l): l is Layer => l !== null)
+    .map((layer) => {
+      let id = layer.id;
+      while (taken.has(id)) id = `${id}x`;
+      taken.add(id);
+      return id === layer.id ? layer : { ...layer, id };
+    });
   // Before mockup round 4 a design named one preset for all its layers: it goes to the first layer on its effect.
   const old = typeof origin.preset === "string" ? presetById(origin.preset) : null;
   if (old?.kind === "work" && !layers.some((l) => l.preset !== null)) {

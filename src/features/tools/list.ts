@@ -24,7 +24,7 @@ export const TOOLS: readonly Tool[] = [
     slug: "effects",
     name: "Image Effects",
     summary: "Print, pixel, glass and material looks for your pictures. Stack them, mask them, add type, then export.",
-    finished: false, // a clickable mockup on stand-in rendering (Image Effects ticket 01)
+    finished: false, // until the user approves it after its quality pass (ticket 18)
   },
 ];
 

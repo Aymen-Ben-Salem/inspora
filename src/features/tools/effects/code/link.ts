@@ -26,7 +26,7 @@ import {
   readValues,
 } from "../design";
 import { PALETTE_MAX } from "../engine/colour";
-import { libraryImage } from "../library";
+import { OPENING_IMAGE, libraryImage } from "../library";
 import { presetById } from "../presets";
 import { type EffectEntry, type Tone, effectById } from "../table";
 import { fontById, snapWeight } from "../text/fonts";
@@ -61,8 +61,11 @@ import { ALIGN_CODES, BAND_CODES, BLEND_CODES, EFFECT_CODES, FONT_CODES, FRAME_C
 //
 // Every field is checked against its bounds, and the code must end exactly where the design does; anything else is
 // no design at all (null), and the editor opens on its default. Settings are named by their keys and choices by
-// their values, so a setting added to an effect later only takes its default in an older code. A preset or palette
-// this version doesn't know only loses its credit.
+// their values, so a setting added to an effect later only takes its default in an older code; a number is read from
+// its setting's lowest value, so that must never change, and its highest value and its choices may only grow (a test
+// fingerprints them all).
+// A preset or palette this version doesn't know only loses its credit; a library picture since taken out of the
+// library opens as the opening picture, centred, with the rest of the design.
 //
 // The code never holds anything about your own picture: not its name, its size or its framing, nor anything worked
 // out from it. It says only that the design was made on a picture of yours.
@@ -115,6 +118,8 @@ const TEXT_NUMBERS = Object.keys(TEXT_RANGES) as (keyof typeof TEXT_RANGES)[];
 const MAX_NAME_BYTES = 64;
 const CELLS = MASK_GRID * MASK_GRID;
 const HEX = /^#[0-9a-f]{6}$/i;
+/** The longest varint: 5 bytes hold 35 bits, far past any field (a painted mask's 4,096 cells, a range's steps). */
+const MAX_VARINT_BYTES = 5;
 
 // ---------- writing ----------
 
@@ -325,23 +330,29 @@ class Reader {
     if (value > max) throw new Unreadable();
     return value;
   }
-  /** A varint in its shortest form, at most `max`. */
+  /**
+   * A varint in its shortest form, at most `max`, in at most MAX_VARINT_BYTES bytes: more could only be a run of
+   * empty continuation bytes, whose scale would reach Infinity and the value NaN, which no bound refuses.
+   */
   varint(max: number) {
     let value = 0;
     let scale = 1;
-    for (let i = 0; ; i++) {
+    for (let i = 0; i < MAX_VARINT_BYTES; i++) {
       const b = this.byte();
       if (i > 0 && b === 0) throw new Unreadable(); // a longer form than needed
       value += (b & 127) * scale;
-      if (value > max) throw new Unreadable();
+      if (!Number.isFinite(value) || value > max) throw new Unreadable();
       if (!(b & 128)) return value;
       scale *= 128;
     }
+    throw new Unreadable();
   }
   num(range: Range) {
     const lo = Math.round(range.min * SCALE);
     const hi = Math.round(range.max * SCALE);
-    return (lo + this.varint(hi - lo)) / SCALE + 0;
+    const value = (lo + this.varint(hi - lo)) / SCALE + 0;
+    if (!Number.isFinite(value)) throw new Unreadable();
+    return value;
   }
   text(maxBytes: number) {
     const length = this.varint(maxBytes);
@@ -484,14 +495,19 @@ function decodeVersion1(bytes: readonly number[]): CodeDesign {
   r.byte(); // the version
   const flags = r.byte(1);
   let picture: CodePicture = { kind: "own" };
+  // a library picture taken out of the library since: the design opens on the opening picture, centred
+  let gone = false;
   if (!(flags & 1)) {
     const id = LIBRARY_CODES[r.u16(LIBRARY_CODES.length - 1)];
-    if (!libraryImage(id)) throw new Unreadable();
-    picture = { kind: "library", id };
+    gone = !libraryImage(id);
+    picture = { kind: "library", id: gone ? OPENING_IMAGE : id };
   }
   const frame: Frame = FRAME_CODES[r.byte(FRAME_CODES.length - 1)];
   let framing: Framing = CENTRED;
-  if (picture.kind === "library") framing = clampFraming({ zoom: r.num(FRAMING.zoom), x: r.num(FRAMING.x), y: r.num(FRAMING.y) });
+  if (picture.kind === "library") {
+    const read = clampFraming({ zoom: r.num(FRAMING.zoom), x: r.num(FRAMING.x), y: r.num(FRAMING.y) });
+    if (!gone) framing = read;
+  }
   const layers = Array.from({ length: r.byte(MAX_LAYERS) }, (_, i) => readLayer(r, i));
   const texts = Array.from({ length: r.byte(MAX_TEXTS) }, (_, i) => readText(r, i));
   if (!r.end()) throw new Unreadable();

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
+import { cache } from "react";
 import { isClerkConfigured } from "@/auth/config";
 import { SiteNavbar } from "@/components/site-navbar";
 import { EffectsEditor } from "@/components/tools/effects/effects-editor";
@@ -24,8 +25,11 @@ import { getR2PublicUrl } from "@/storage/r2";
 
 const DESCRIPTION = "A picture made with Inspora’s Image Effects. Open it to make it yours.";
 
+/** The link the proxy passed on, looked up once a request: the metadata and the page share the lookup. */
+const lookUpShare = cache((header: string | null) => shareFromRequest(header, "effects", EFFECTS_FORMAT, lookUpShareNow));
+
 async function requestedShare() {
-  return shareFromRequest((await headers()).get(SHARE_HEADER), "effects", EFFECTS_FORMAT, lookUpShareNow);
+  return lookUpShare((await headers()).get(SHARE_HEADER));
 }
 
 export async function generateMetadata(): Promise<Metadata> {

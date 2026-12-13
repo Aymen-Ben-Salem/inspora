@@ -57,7 +57,10 @@ export async function saveDesign(data: ToolsData, account: DesignsAccount, input
     if (Number.isNaN(createdAt.getTime()) || createdAt.getTime() > now.getTime()) return { ok: false, reason: "invalid" };
   }
   if (!clean || !settings) return { ok: false, reason: "invalid" };
-  const outcome = await data.write((tx) => insertDesign(tx, { userId: account.userId, tool, name: clean, settings, createdAt: createdAt ?? now }, account.limits.savedDesigns));
+  // a kept row that no longer reads is never listed, so it can't be deleted: it doesn't count toward the cap
+  const outcome = await data.write((tx) =>
+    insertDesign(tx, { userId: account.userId, tool, name: clean, settings, createdAt: createdAt ?? now }, account.limits.savedDesigns, (kept) => readSettings(format, kept) !== null),
+  );
   if (outcome.kind === "full") return { ok: false, reason: "full" };
   const design = toSaved(format, outcome.design);
   return design ? { ok: true, design, existing: outcome.kind === "existing" } : { ok: false, reason: "unavailable" };

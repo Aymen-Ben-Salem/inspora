@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anyone, canOpenToolsPath, canSaveTools, canUseTool, canUseToolDevPages, canUseTools, toolsFor, toolsLimits, toolsSite } from "./access";
+import { anyone, canOpenToolsPath, canSaveTools, canUseTool, canUseToolDevPages, canUseTools, toolLimits, toolsFor, toolsLimits, toolsSite } from "./access";
 import { TOOLS } from "./list";
 
 const signedIn = { userId: "user_123" };
@@ -34,6 +34,16 @@ describe("where the tools are served", () => {
     expect(toolsLimits(signedIn, "preview")).toEqual({ savedDesigns: 500, shareLinks: { perHour: 30, perDay: 200 } });
     expect(toolsLimits(anyone, "preview")).toBeNull();
     expect(toolsLimits(signedIn, null)).toBeNull();
+  });
+
+  it("lets an account save and share in a tool only where it can use that tool", () => {
+    expect(toolLimits(signedIn, "backgrounds", "preview")).toEqual(toolsLimits(signedIn, "preview"));
+    expect(toolLimits(signedIn, "backgrounds", "launched", [finishedBackgrounds])).toEqual(toolsLimits(signedIn, "launched"));
+    // a tool not finished yet, on the launched site; a tool that doesn't exist; anyone signed out
+    expect(toolLimits(signedIn, "backgrounds", "launched", [unfinishedBackgrounds])).toBeNull();
+    expect(toolLimits(signedIn, "nothing", "preview")).toBeNull();
+    expect(toolLimits(anyone, "backgrounds", "preview")).toBeNull();
+    expect(toolLimits(signedIn, "backgrounds", null)).toBeNull();
   });
 });
 

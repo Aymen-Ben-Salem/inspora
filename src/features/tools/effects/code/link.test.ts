@@ -1,16 +1,23 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PALETTE_CODES } from "../../color/palette-codes";
 import { PALETTE_POOL } from "../../color/palette-pool";
 import { fromBase64Url, toBase64Url } from "../../code/base64url";
 import { designCredits } from "../credits";
-import { type Design, type Layer, BLENDS, DEFAULT_MASK, FRAMES, MASK_KINDS, SPLITS, initialDesign, newLayer, newText, paintMask, presetLayer, setValue } from "../design";
+import { type Design, type Layer, BLENDS, CENTRED, DEFAULT_MASK, FRAMES, MASK_KINDS, SPLITS, allSettings, initialDesign, newLayer, newText, paintMask, presetLayer, setValue } from "../design";
 import { LIBRARY, OPENING_IMAGE } from "../library";
 import { WORK_PRESETS } from "../presets";
 import { EFFECTS, effectById } from "../table";
 import { FONTS, weightsOf } from "../text/fonts";
 import { type CodeDesign, CODE_VERSION, MAX_CODE_LENGTH, decodeDesign, encodeDesign } from "./link";
 import { ALIGN_CODES, BAND_CODES, BLEND_CODES, EFFECT_CODES, FONT_CODES, FRAME_CODES, LIBRARY_CODES, MASK_CODES, PLACEMENT_CODES, PRESET_CODES } from "./tables";
+
+// A library picture taken out of the library, for the test of a link that names one.
+const dropped = vi.hoisted(() => ({ id: null as string | null }));
+vi.mock("../library", async (original) => {
+  const library = await original<typeof import("../library")>();
+  return { ...library, libraryImage: (id: string) => (id === dropped.id ? undefined : library.libraryImage(id)) };
+});
 
 // The code a link, a saved design and a short link carry: every field comes back as it went, anything out of its
 // bounds, cut short or too long is no design at all, and nothing about your own picture is ever in it.
@@ -311,6 +318,37 @@ describe("a code that isn't a design", () => {
     expect(decodeDesign(toBase64Url(painted.map((b, i) => (i === lastRun ? b - 1 : b))))).toBeNull();
   });
 
+  it("opens a design whose library picture was taken out on the opening picture, centred, with the rest of it", () => {
+    const design = busyDesign();
+    expect(design.picture).not.toEqual({ kind: "library", id: OPENING_IMAGE });
+    const code = encodeDesign(design);
+    dropped.id = design.picture.kind === "library" ? design.picture.id : null;
+    try {
+      const read = decodeDesign(code)!;
+      expect(read.picture).toEqual({ kind: "library", id: OPENING_IMAGE });
+      expect(read.framing).toEqual(CENTRED);
+      expect({ ...read, picture: null, framing: null }).toEqual({ ...asDecoded(design), picture: null, framing: null });
+      expect(decodeDesign(encodeDesign(read))).toEqual(read);
+    } finally {
+      dropped.id = null;
+    }
+  });
+
+  it("is refused with a number longer than five bytes, which could only be a run toward NaN", () => {
+    const plain: CodeDesign = { ...initialDesign(), picture: { kind: "own" }, layers: [{ ...newLayer("halftone", "l0"), opacity: 0 }], texts: [] };
+    const bytes = fromBase64Url(encodeDesign(plain))!;
+    // the version, flags, frame, layer count, its effect, its flags and its blend; then its opacity, 0 in one byte
+    const at = 7;
+    expect(bytes[at]).toBe(0);
+    expect(decodeDesign(toBase64Url(bytes))?.layers[0].opacity).toBe(0);
+    const opacity = (varint: number[]) => decodeDesign(toBase64Url([...bytes.slice(0, at), ...varint, ...bytes.slice(at + 1)]));
+    // ~150 empty continuation bytes take the scale to Infinity and the value to NaN, which no bound refuses
+    expect(opacity([...Array<number>(150).fill(0x80), 0x01])).toBeNull();
+    expect(opacity([0x80, 0x80, 0x80, 0x80, 0x80, 0x01])).toBeNull();
+    // a value in bounds, in its shortest form, still reads
+    expect(opacity([0x90, 0x4e])?.layers[0].opacity).toBe(1);
+  });
+
   it("never throws, and reads every changed byte as nothing or as a design in bounds", () => {
     // one layer and one text block with every field set, and a painted mask: every kind of field the code has
     const busy = busyDesign();
@@ -364,5 +402,109 @@ describe("the code's tables", () => {
       expect(createHash("sha256").update(JSON.stringify(table.slice(0, length))).digest("hex").slice(0, 16), table.slice(0, 3).join(", ")).toBe(fingerprint);
     }
     expect(LIBRARY_CODES).toContain(OPENING_IMAGE);
+  });
+
+  it("keep every shipped effect's settings as old codes read them: a test of only ever adding to them", () => {
+    // A number is written from its setting's lowest value, a choice by its value, a colour by its role, and a code
+    // naming a key or a choice the effect doesn't have is no design at all. So changing a setting's min, lowering its
+    // max, or renaming or removing a key, a choice or a colour role would shift or break every old link and saved
+    // design that holds it. Each shipped effect's shapes, by fingerprint:
+    const shipped: Record<string, string> = {
+      halftone: "fc45bd95956e",
+      barrier: "cec5ca8b82c9",
+      gooey: "3869f774d993",
+      newsprint: "9f38802fa5cc",
+      typewriter: "09e2be24a782",
+      riso: "5f4996c8cfd4",
+      screenprint: "d8358bf3d5a2",
+      duotone: "a93c4c784d8d",
+      comic: "7f34e3334d5f",
+      receipt: "8426d5127f28",
+      letterpress: "8ab55ad1d347",
+      stamp: "df7fa8e00738",
+      banknote: "a1f0b1a6dbb6",
+      linocut: "d143e58c2267",
+      mezzotint: "9673b06ea4dd",
+      ascii: "fedc1d360bea",
+      pixel: "1be38548e512",
+      dither: "8064e01ba485",
+      flipdot: "652e3389ab2b",
+      led: "0a12160ca7d7",
+      rain: "0cd2e874caee",
+      crt: "b1493c9b9510",
+      voxel: "0b8722c810f3",
+      tracker: "d3589e762cfd",
+      glitch: "8dd9999d38a0",
+      jpeg: "772d0e60979d",
+      vhs: "8432ce755f2c",
+      stretch: "6e5847bae7ba",
+      photocopy: "68e0a7fed845",
+      dust: "f86378174101",
+      burn: "234a74216e39",
+      lineart: "d31dbf20420d",
+      filings: "3ca889b50c1b",
+      stringart: "dfc3da6fe795",
+      sketch: "e873c963cba5",
+      crosshatch: "6d30236f473d",
+      lines: "a5157fb2fb0f",
+      stipple: "d90e2d90545a",
+      pointillism: "d56f9d45b619",
+      contour: "2c0f22fca310",
+      ridges: "5fc4353e83fb",
+      oneline: "ed22fdf0b2b0",
+      paint: "826552149f0e",
+      stained: "03538930ff41",
+      reeded: "1305796fb30a",
+      fogpane: "83bbc2dd9dcb",
+      lens: "0595992f8106",
+      dome: "5fe586899009",
+      prism: "a542d7996e94",
+      shatter: "5887b330915c",
+      water: "65f5c6eed59b",
+      distort: "d9ce4ab39c70",
+      kaleido: "d8e967b885fd",
+      focus: "941d05c5a4a3",
+      motion: "a8db2d3c1b17",
+      depthscan: "b6ac5afa4701",
+      heatglow: "3f571556415d",
+      film: "8d323f383d07",
+      plate: "fb5ebed61fbb",
+      photogram: "66b142b85160",
+      infrared: "d3c86b4ca081",
+      thermal: "a731a304d140",
+      light: "656a1f3570fe",
+      wind: "333bf2f4e258",
+      fog: "1a2a8a1c9cbe",
+      veil: "c6765f4a0f1f",
+      palette: "77df05938b0f",
+      sequin: "77841c61333e",
+      chrome: "85788fd54a0c",
+      perler: "0bb9f5b7477f",
+      holo: "5673cf1dd86f",
+      felt: "db552fb8b37e",
+      knit: "b03c9148b47e",
+      embroidery: "acab22fd9092",
+      stitch: "33c47ab3d30a",
+      bricks: "84103fc41089",
+      mosaic: "158e42276afe",
+      cutout: "9f0dfe5542e4",
+      paper: "b3db1cfe3774",
+      flow: "78b501653ae1",
+    };
+    const shapes = (id: string) => {
+      const effect = effectById(id)!;
+      return {
+        settings: allSettings(effect).map((s) => (s.type === "number" ? [s.key, s.type, s.min, s.max, s.step] : s.type === "choice" ? [s.key, s.type, s.options.map((o) => o.value)] : [s.key, s.type, s.maxLength])),
+        colours: effect.colours.roles.map((r) => [r.key, Boolean(r.optional)]),
+        original: effect.colours.original?.custom.value ?? null,
+        palette: Boolean(effect.colours.palette),
+      };
+    };
+    expect(Object.keys(shipped)).toEqual(EFFECT_CODES.slice(0, 80));
+    const changed = Object.entries(shipped).filter(([id, fingerprint]) => createHash("sha256").update(JSON.stringify(shapes(id))).digest("hex").slice(0, 12) !== fingerprint);
+    expect(
+      changed.map(([id]) => id),
+      "Links and saved designs depend on these effects' settings. Only ever add a setting, a choice, a colour role or a higher max, then update the fingerprint here; never change a min, lower a max, or rename or remove a key or a choice.",
+    ).toEqual([]);
   });
 });

@@ -189,6 +189,21 @@ describe("saved designs", () => {
     expect(listed).toEqual({ ok: true, designs: [] });
   });
 
+  it("doesn't count designs that no longer read toward the cap, nor as the design already kept", async () => {
+    const capped = { ...ana, limits: limits(2) };
+    await save(capped, {});
+    await save(capped, { code: codeOf(1) });
+    expect(await save(capped, { code: codeOf(2) })).toEqual({ ok: false, reason: "full" });
+    // both kept designs stop reading: they aren't listed, so they can't be deleted, and they no longer fill the cap
+    await db.sql(`update tool_designs set settings = settings || '{"extra": 1}'::jsonb`);
+    expect(await save(capped, { code: codeOf(2) })).toMatchObject({ ok: true, existing: false });
+    // the same design as an unreadable one is kept again, readable
+    expect(await save(capped, {})).toMatchObject({ ok: true, existing: false, design: { code: folio } });
+    expect(await save(capped, { code: codeOf(3) })).toEqual({ ok: false, reason: "full" });
+    const listed = await savedDesigns(db.data, ana, "backgrounds", designFormat);
+    expect(listed.ok && listed.designs.map((d) => d.code).sort()).toEqual([folio, codeOf(2)].sort());
+  });
+
   it("removes every design of a deleted account", async () => {
     await save(ana, {});
     await save(ana, { code: codeOf(1) });

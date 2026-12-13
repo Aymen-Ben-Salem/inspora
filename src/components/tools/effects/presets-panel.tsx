@@ -1,25 +1,22 @@
 "use client";
 
-import { type RefObject, useCallback, useEffect, useSyncExternalStore } from "react";
+import { type RefObject, useCallback, useEffect } from "react";
 import type { Route } from "next";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { Works } from "@/features/tools/credits/works";
 import { workHref } from "@/features/tools/credits/works";
 import { offeredWorkPresets } from "@/features/tools/effects/built";
-import { type Design, type Layer, presetLayer } from "@/features/tools/effects/design";
-import { OPENING_IMAGE } from "@/features/tools/effects/library";
-import { type PresetId, presetById, presetName } from "@/features/tools/effects/presets";
-import { readDesign } from "@/features/tools/effects/stored";
+import { type Layer, presetLayer } from "@/features/tools/effects/design";
+import { type PresetId, layerName, presetById, presetName } from "@/features/tools/effects/presets";
 import { fold } from "@/features/tools/search";
-import { keptValue } from "../browser-storage";
 import { effectById } from "@/features/tools/effects/table";
 import styles from "../tools.module.css";
 import type { EditorApi } from "./editor-api";
 import { Tile } from "./tiles";
 import fx from "./effects.module.css";
 
-// The presets after works on Inspora, each shown on a picture of its own; your saved designs; and the viewer that
+// The presets after works on Inspora, each shown on a picture of its own, and the viewer that
 // shows a work beside your picture in its preset. The sidebar (sidebar.tsx) lists them. A preset is one of the
 // effects with the settings that echo a work: it has a name of its own (names.ts), Adjust lists its layer by its
 // effect with that name under it, and the work is its credit.
@@ -45,7 +42,7 @@ export type PresetItem = {
 /** A layer's effect's name: Adjust lists every layer by it, a preset's too (with the preset's name under it). */
 export const effectName = (layer: { effect: string }) => effectById(layer.effect)?.name ?? layer.effect;
 /** A layer as the messages and saved designs name it: its preset's name when it came from one, else its effect's. */
-export const layerName = (layer: { effect: string; preset?: PresetId | null }) => presetName(layer.preset ?? null) ?? effectName(layer);
+export { layerName };
 
 // One layer per preset for its tiles, made once: a new layer id would draw the tile again.
 const presetTiles = new Map<string, Layer[]>();
@@ -80,63 +77,6 @@ export function presetItems(works: Works): PresetItem[] {
   });
 }
 
-// ---------- saved designs (the mockup keeps them in this browser; the real tool, in the account) ----------
-
-export type SavedDesign = { key: string; name: string; design: Design };
-const SAVED_KEY = "inspora.effects.saved.v1";
-const NONE: SavedDesign[] = [];
-
-function readSaved(raw: string | null): SavedDesign[] {
-  if (!raw) return NONE;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return NONE;
-    return parsed.slice(0, 200).flatMap((entry) => {
-      if (typeof entry !== "object" || entry === null) return [];
-      const { key, name, design } = entry as Record<string, unknown>;
-      // A design made on one of your images opens on the library's picture when that image isn't here.
-      const read = readDesign(design) ?? readDesign(typeof design === "object" && design ? { ...design, picture: { kind: "library", id: OPENING_IMAGE } } : null);
-      if (!read || typeof key !== "string" || typeof name !== "string") return [];
-      return [{ key: key.slice(0, 40), name: [...name].slice(0, 60).join(""), design: read }];
-    });
-  } catch {
-    return NONE;
-  }
-}
-
-/** Your saved designs, kept in this browser, and followed across its tabs. */
-const savedList = keptValue<SavedDesign[]>(SAVED_KEY, { parse: readSaved, format: (items) => JSON.stringify(items), acrossTabs: true });
-
-/** Your saved designs, newest first. */
-export function useSavedDesigns() {
-  const items = useSyncExternalStore(savedList.subscribe, savedList.read, () => NONE);
-  const save = useCallback((name: string, design: Design, at = 0) => {
-    const item = { key: `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name, design };
-    const list = [...savedList.read()];
-    list.splice(Math.min(at, list.length), 0, item);
-    savedList.write(list);
-    return item;
-  }, []);
-  const remove = useCallback((key: string) => savedList.write(savedList.read().filter((item) => item.key !== key)), []);
-  const rename = useCallback((key: string, name: string) => savedList.write(savedList.read().map((item) => (item.key === key ? { ...item, name } : item))), []);
-  return { items, save, remove, rename };
-}
-
-/** What a saved design or a link compares by: what its layers draw, not its picture or ids. */
-export function designKey(design: Design) {
-  return JSON.stringify([design.frame, design.layers.map((l) => [l.effect, l.values, l.tone, l.blend, l.opacity, l.mask, l.hidden]), design.texts.map((t) => ({ ...t, id: 0 }))]);
-}
-
-/** A saved design is named after its top layer, as layerName says: "Blueprint", "Halftone", "Halftone 2". */
-export function savedName(design: Design, saved: readonly SavedDesign[]) {
-  const top = design.layers.at(-1);
-  const base = top ? layerName(top) : "No effect";
-  const taken = new Set(saved.map((s) => s.name));
-  if (!taken.has(base)) return base;
-  let n = 2;
-  while (taken.has(`${base} ${n}`)) n++;
-  return `${base} ${n}`;
-}
 
 // ---------- the viewer: a work beside your picture in its preset ----------
 

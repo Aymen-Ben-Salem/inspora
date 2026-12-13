@@ -7,9 +7,17 @@ import type { ShareLookup } from "./open";
 export const SHARE_HEADER = "x-inspora-tool-share";
 export const NO_SHARE = "missing";
 
+/**
+ * The longest code the header carries: with the longest title it stays under the 4 KB the page reads. An Image
+ * Effects code can be far longer (painted masks, text), so the header names that link without it, and the page reads
+ * its code from the database (request.ts).
+ */
+export const INLINE_CODE = 1536;
+
 /** The header's value for what the proxy found (a live link or nothing). */
 export function shareHeader(lookup: Exclude<ShareLookup, { kind: "not-found" }>): string {
   if (lookup.kind === "missing") return NO_SHARE;
   const { id, code, title, previewKey } = lookup.share;
-  return Buffer.from(JSON.stringify({ id, code, title, previewKey }), "utf8").toString("base64url");
+  const fields = code.length <= INLINE_CODE ? { id, code, title, previewKey } : { id, title, previewKey };
+  return Buffer.from(JSON.stringify(fields), "utf8").toString("base64url");
 }

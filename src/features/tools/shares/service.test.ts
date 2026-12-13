@@ -6,6 +6,9 @@ import { HOUSE_PRESETS, WORK_PRESETS, presetDesign } from "../backgrounds/preset
 import type { ToolsLimits } from "../access";
 import type { DesignFormat, DesignFormats } from "../designs/format";
 import { designFormat } from "../formats";
+import { decodeDesign as decodeEffects, encodeDesign as encodeEffects } from "../effects/code/link";
+import { initialDesign as initialEffectsDesign, newText, presetLayer } from "../effects/design";
+import { WORK_PRESETS as EFFECTS_WORK_PRESETS, presetName } from "../effects/presets";
 import { createToolsTestDatabase } from "../test-database";
 import { SHARE_ID } from "./ids";
 import { forgetShareCreator, sharesBy, takeDownShare } from "./repository";
@@ -176,8 +179,10 @@ describe("short links", () => {
     for (const segment of [id.toUpperCase(), "", "a".repeat(65), "a_b", "a.b", "%2e%2e", "ab cd"]) expect(await lookUpShare(db.data, "backgrounds", segment, designFormat), segment).toEqual({ kind: "not-found" });
     const broken = { ...db.data, read: async () => Promise.reject(new Error("database down")) };
     await expect(lookUpShare(broken, "backgrounds", id, designFormat)).rejects.toThrow("database down");
-    // Image Effects has no short links yet: its /s/ addresses are the site's 404, and the database isn't asked.
-    expect(await lookUpShare(broken, "effects", id, designFormat)).toEqual({ kind: "not-found" });
+    // A tool with no short links has no /s/ addresses: the site's 404, and the database isn't asked.
+    expect(await lookUpShare(broken, "effects", id, () => null)).toEqual({ kind: "not-found" });
+    // Image Effects has them: a link of another tool's isn't one of its own
+    expect(await lookUpShare(db.data, "effects", id, designFormat)).toEqual({ kind: "missing" });
   });
 
   it("keeps a deleted account's links working without saying who made them", async () => {
@@ -213,6 +218,29 @@ describe("short links", () => {
     const kept = (await rows()).find((row) => row.id === (long.ok ? long.id : ""))?.title as string;
     expect([...kept]).toHaveLength(300);
     expect(kept).toMatch(/Glass…$/);
+  });
+
+  it("makes Image Effects links whose title is the tool's words, never a text block's, and nothing of your own picture", async () => {
+    const preset = EFFECTS_WORK_PRESETS[0];
+    const effectsWorks: Works = { [preset.post]: { post: preset.post, title: "Data Cards", creator: { name: "Studio", username: "studio" }, avatar: null, media: null } };
+    const base = initialEffectsDesign();
+    const design = {
+      ...base,
+      picture: { kind: "own" as const, id: "own-5eb63bbbe0" },
+      layers: [presetLayer(preset, "l0")],
+      texts: [{ ...newText(base), id: "t0", text: "<script>alert('hi')</script> Free money" }],
+    };
+    const code = encodeEffects(design);
+    const made = await createShare({ ...deps, works: async () => effectsWorks }, ana, form({ tool: "effects", code, image: blob(picture) }));
+    expect(made.ok).toBe(true);
+    const id = made.ok ? made.id : "";
+    const [row] = await rows();
+    expect(row.title).toBe(`${presetName(preset.post)} · After Data Cards by @studio`);
+    expect(JSON.stringify(row)).not.toMatch(/5eb63bbbe0|Free money/);
+    const opened = await lookUpShare(db.data, "effects", id, designFormat);
+    expect(opened.kind === "live" && decodeEffects(opened.share.code)).toMatchObject({ picture: { kind: "own" }, texts: [{ text: design.texts[0].text }] });
+    // a code the decoder refuses is refused here too
+    for (const bad of [code.slice(0, -1), `${code}A`, house(0)]) expect(await createShare(deps, ana, form({ tool: "effects", code: bad, image: blob(picture) }))).toEqual({ ok: false, reason: "invalid" });
   });
 
   it("is held to its rules by the database too", async () => {

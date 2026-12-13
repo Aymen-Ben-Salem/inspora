@@ -7,9 +7,9 @@ import { ID, isObject, num } from "./read";
 import { effectById } from "./table";
 import { readTexts } from "./text/words";
 
-// A design kept in this browser (the working design, saved designs in the mockup) is read back as strictly as a link
-// will be: anything unknown, out of bounds or of the wrong type is dropped or put back to its default. Ticket 17
-// replaces this with the versioned link codec.
+// A design this browser kept as JSON before designs became codes (code/link.ts): the old draft, and the mockup's saved
+// designs as they move into the account. Read strictly: anything unknown, out of bounds or of the wrong type is
+// dropped or put back to its default.
 
 
 function readMask(value: unknown): Mask {

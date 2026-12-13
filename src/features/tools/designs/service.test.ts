@@ -3,6 +3,9 @@ import { encodeDesign } from "../backgrounds/code/link";
 import { DEFAULT_PRESET, HOUSE_PRESETS, presetDesign } from "../backgrounds/presets";
 import type { ToolsLimits } from "../access";
 import { createToolsTestDatabase } from "../test-database";
+import { decodeDesign as decodeEffects, encodeDesign as encodeEffects } from "../effects/code/link";
+import { initialDesign } from "../effects/design";
+import { EFFECTS_FORMAT } from "../effects/format";
 import { designFormat } from "../formats";
 import type { DesignFormat, DesignFormats } from "./format";
 import { deleteAccountDesigns } from "./repository";
@@ -43,9 +46,38 @@ describe("saved designs", () => {
     expect(listed.ok && listed.designs.map((d) => d.code)).toEqual(["glass-ffffff-000000"]);
     const id = kept.ok ? kept.design.id : "";
     expect(await renameSavedDesign(db.data, ana, { tool: "effects", id, name: "Clear glass" }, formats)).toMatchObject({ ok: true, design: { id, name: "Clear glass" } });
-    // A tool without a format keeps nothing: Image Effects on the site, until its codes are settled.
-    expect(await savedDesigns(db.data, ana, "effects", designFormat)).toEqual({ ok: true, designs: [] });
-    expect(await saveDesign(db.data, ana, { tool: "effects", name: "Glass", code: "glass-ffffff" }, designFormat)).toEqual({ ok: false, reason: "invalid" });
+    // A tool without a format keeps nothing.
+    const none: DesignFormats = () => null;
+    expect(await savedDesigns(db.data, ana, "effects", none)).toEqual({ ok: true, designs: [] });
+    expect(await saveDesign(db.data, ana, { tool: "effects", name: "Glass", code: "glass-ffffff" }, none)).toEqual({ ok: false, reason: "invalid" });
+  });
+
+  it("keeps Image Effects designs as its decoder reads them, and refuses any code it refuses", async () => {
+    const design = { ...initialDesign(), framing: { x: 0.123456, y: 0, zoom: 1.5 } };
+    const kept = await saveDesign(db.data, ana, { tool: "effects", name: "Halftone", code: encodeEffects(design) }, designFormat);
+    // stored as the encoder writes it back: here, the framing to four places
+    const canonical = encodeEffects(decodeEffects(encodeEffects(design))!);
+    expect(kept).toMatchObject({ ok: true, design: { name: "Halftone", code: canonical, locks: null } });
+    expect((await rows())[0].settings).toEqual({ v: 1, code: canonical });
+    const code = encodeEffects(design);
+    for (const bad of [code.slice(0, -2), `${code}AA`, folio, "A".repeat(EFFECTS_FORMAT.maxCodeLength + 1), "<script>"]) {
+      expect(await saveDesign(db.data, ana, { tool: "effects", name: "Bad", code: bad }, designFormat), bad.slice(0, 20)).toEqual({ ok: false, reason: "invalid" });
+    }
+    // Image Effects keeps no colour locks
+    expect(await saveDesign(db.data, ana, { tool: "effects", name: "Locked", code, locks: [true] }, designFormat)).toEqual({ ok: false, reason: "invalid" });
+    const listed = await savedDesigns(db.data, ana, "effects", designFormat);
+    expect(listed.ok && listed.designs.map((d) => d.code)).toEqual([canonical]);
+  });
+
+  it("never keeps anything of a picture of someone's own", async () => {
+    const own = { ...initialDesign(), picture: { kind: "own" as const, id: "own-5eb63bbbe0" }, framing: { x: 0.3, y: -0.2, zoom: 3 } };
+    const kept = await saveDesign(db.data, ana, { tool: "effects", name: "Mine", code: encodeEffects(own) }, designFormat);
+    expect(kept.ok).toBe(true);
+    const stored = JSON.stringify((await rows())[0]);
+    expect(stored).not.toContain("5eb63bbbe0");
+    // the same design on another picture of your own is the same design
+    expect(await saveDesign(db.data, ana, { tool: "effects", name: "Mine", code: encodeEffects({ ...own, picture: { kind: "own", id: "own-other" }, framing: { x: 0, y: 0, zoom: 1 } }) }, designFormat)).toMatchObject({ ok: true, existing: true });
+    expect(decodeEffects(kept.ok ? kept.design.code : "")?.picture).toEqual({ kind: "own" });
   });
 
   it("keeps a design's settings in the account and lists them newest first, only to their owner", async () => {

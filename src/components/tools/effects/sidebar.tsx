@@ -13,7 +13,8 @@ import { SearchField } from "../panel";
 import type { EditorApi } from "./editor-api";
 import type { EnginePicture } from "./pictures";
 import { Tile } from "./tiles";
-import { type SavedDesign, presetItems, useSavedDesigns } from "./presets-panel";
+import type { SavedDesign, SavedDesigns } from "./design-storage";
+import { presetItems } from "./presets-panel";
 import fx from "./effects.module.css";
 
 // The sidebar, titled Effects: on a computer from 1200px it sits left of the picture, and below that it is the rail's
@@ -25,7 +26,7 @@ import fx from "./effects.module.css";
 // - Presets: the presets after works on Inspora, each on its own picture. A preset is an effect with a work's settings,
 //   with a name of its own and the work's creator under it; its layer counts for that effect's tile
 //   too. They go in and come out as the effects do.
-// - Saved: your saved designs.
+// - Saved: your saved designs, kept in the account: signed out, it offers sign-in instead.
 
 export type SidebarView = "effects" | "presets" | "saved";
 type Filter = "all" | "favourites" | EffectCategory;
@@ -167,8 +168,13 @@ type Props = {
   /** Hovering an effect's or a preset's tile, and picking it: in, or out when the design has it. */
   onTry: (source: LayerSource) => void;
   onPick: (source: LayerSource) => void;
-  saved: ReturnType<typeof useSavedDesigns>;
+  saved: SavedDesigns;
   savedMatch: SavedDesign | undefined;
+  /** Opens sign-in over the page; null where the site has none. */
+  signIn: (() => void) | null;
+  /** How many designs the mockup saved in this browser, which move into the account at sign-in. */
+  browserSaves: number;
+  onRename: (item: SavedDesign, name: string) => void;
   /** The tile picture of a saved design: its own picture while this device has it, else the design's now. */
   savedPicture: (design: Design) => EnginePicture | null;
   onSave: () => void;
@@ -180,7 +186,7 @@ type Props = {
 
 /** The sidebar's switch, search and filters (`top`, kept in view), and its three views (`body`, all kept mounted). */
 export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
-  const { api, media, view, onView, favouriteIds, recent, onFavourite, onTry, onPick, saved, savedMatch, savedPicture, onSave, onRemoveSaved, onLoadSaved, onViewPreset, searchRef } = props;
+  const { api, media, view, onView, favouriteIds, recent, onFavourite, onTry, onPick, saved, savedMatch, signIn, browserSaves, onRename, savedPicture, onSave, onRemoveSaved, onLoadSaved, onViewPreset, searchRef } = props;
   const id = useId();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -246,6 +252,16 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
   const presetStop = presetsShown.find((p) => chosenPresets.has(p.id))?.id ?? presetsShown[0]?.id;
   const savedShown = searching ? saved.items.filter((s) => words.every((w) => fold(s.name).includes(w))) : saved.items;
 
+  // Saved designs are the account's: signed out, the view offers sign-in; the mockup's saves move in at sign-in.
+  const savedNote = (title: string, text: string, action: ReactNode, busy?: boolean) => (
+    <div className={styles.savedEmpty} aria-busy={busy || undefined}>
+      <span className={styles.savedEmptyIcon}><Bookmark size={18} strokeWidth={1.75} aria-hidden="true" /></span>
+      <p><b>{title}</b>{text}</p>
+      {action}
+    </div>
+  );
+  const fromBrowser = browserSaves ? ` ${browserSaves === 1 ? "The design saved in this browser moves" : `The ${browserSaves} designs saved in this browser move`} there when you sign in.` : "";
+
   const switchView = (next: SidebarView) => {
     api.endTrial();
     setQuery("");
@@ -266,9 +282,9 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
         label="Show"
         value={view}
         onChange={switchView}
-        options={[{ value: "effects", label: "Effects" }, { value: "presets", label: "Presets" }, { value: "saved", label: "Saved", count: saved.items.length || undefined }]}
+        options={[{ value: "effects", label: "Effects" }, { value: "presets", label: "Presets" }, { value: "saved", label: "Saved", count: (saved.status === "ready" && saved.items.length) || undefined }]}
       />
-      {view !== "saved" || saved.items.length ? (
+      {view !== "saved" || (saved.status === "ready" && saved.items.length) ? (
         <div
           className={fx.find}
           onFocus={() => {
@@ -401,7 +417,13 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
       </div>
 
       <div id="sidebar-view-saved-panel" role="tabpanel" aria-labelledby="sidebar-view-saved" className={styles.view} hidden={view !== "saved"} onPointerDownCapture={notePress}>
-        {saved.items.length ? (
+        {saved.status === "signed-out" ? (
+          savedNote("Save designs to your account", `Sign in to keep the designs you save and open them on any device.${fromBrowser}`, signIn ? <button type="button" className={styles.secondary} onClick={signIn}>Sign in</button> : null)
+        ) : saved.status === "loading" ? (
+          savedNote("Saved designs", "Loading your saved designs…", null, true)
+        ) : saved.status === "failed" ? (
+          savedNote("Couldn’t load your saved designs", "Check your connection and try again.", <button type="button" className={styles.secondary} onClick={saved.retry}>Try again</button>)
+        ) : saved.items.length ? (
           <>
             <ul className={`${styles.savedGrid} ${fx.savedGrid}`} aria-label="Saved designs" onPointerLeave={leaveTrial}>
               {saved.items.map((item) => (
@@ -422,7 +444,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
                         onKeyDown={(event) => {
                           if (event.key === "Enter") {
                             const name = event.currentTarget.value.replace(/\s+/g, " ").trim();
-                            if (name) saved.rename(item.key, name);
+                            if (name && name !== item.name) onRename(item, name);
                             setRenaming(null);
                           } else if (event.key === "Escape") {
                             event.stopPropagation();
@@ -431,7 +453,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
                         }}
                         onBlur={(event) => {
                           const name = event.currentTarget.value.replace(/\s+/g, " ").trim();
-                          if (name && name !== item.name) saved.rename(item.key, name);
+                          if (name && name !== item.name) onRename(item, name);
                           setRenaming(null);
                         }}
                       />
@@ -464,11 +486,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
             {searching && !savedShown.length ? noMatch : null}
           </>
         ) : (
-          <div className={styles.savedEmpty}>
-            <span className={styles.savedEmptyIcon}><Bookmark size={18} strokeWidth={1.75} aria-hidden="true" /></span>
-            <p><b>No saved designs yet</b></p>
-            <button type="button" className={styles.secondary} onClick={onSave}>Save this design</button>
-          </div>
+          savedNote("No saved designs yet", "", <button type="button" className={styles.secondary} onClick={onSave}>Save this design</button>)
         )}
       </div>
       <p className={styles.srOnly} aria-live="polite">

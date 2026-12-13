@@ -63,11 +63,14 @@ import { scaledNote } from "@/features/tools/effects/pictures/intake";
 import { presetName } from "@/features/tools/effects/presets";
 import { type Aim, defaultAim } from "@/features/tools/effects/export/zoom";
 import { fitFraming } from "@/features/tools/effects/stage";
-import { readDesign } from "@/features/tools/effects/stored";
 import { remix, variations } from "@/features/tools/effects/takes";
 import { effectById } from "@/features/tools/effects/table";
+import { codeFromHash } from "@/features/tools/code/base64url";
+import { encodeDesign } from "@/features/tools/effects/code/link";
+import { createShareLink } from "@/features/tools/shares/actions";
+import type { ShareFailure } from "@/features/tools/shares/service";
 import { moveRadio, Option, OptionGroup, Picker, usePhone, useWide } from "../picker";
-import { keep, keptValue, readKept, useWriteBehind } from "../browser-storage";
+import { keptValue, useWriteBehind } from "../browser-storage";
 import { ExportKinds } from "../export-frame";
 import { useApple, useEditorKeys, useTipsOff } from "../keys";
 import { Panel, Rail, Sidebar, useSections, useSidebarState } from "../panel";
@@ -83,7 +86,11 @@ import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportMore, ExportOpt
 import { ImagePanel, LibrarySheet, ViewAllFoot } from "./image-panel";
 import { useOwnImages } from "./own-images";
 import { enginePicture, pictureColours, pictureSource } from "./pictures";
-import { PresetViewer, type SavedDesign, designKey, layerName, presetItems, savedName, useSavedDesigns } from "./presets-panel";
+import { PresetViewer, layerName, presetItems } from "./presets-panel";
+import { type SavedDesign, TOOL_PATH, clearAddressDesign, designKey, holdSaveForSignIn, keepDraft, mockupSaveCount, openCode, readDraft, savedName, storeCode, takeHeldSave, useSavedDesigns } from "./design-storage";
+import { sharePreview } from "./share-preview";
+import { useToolsAccount } from "../tools-account";
+import type { SaveFailure } from "../use-account-designs";
 import { type SidebarView, useSidebar } from "./sidebar";
 import { Stage, type StageTool } from "./stage";
 import { TextPanel } from "./text-panel";
@@ -134,8 +141,7 @@ function storedList(key: string, max: number) {
 const FAVOURITES = storedList("inspora.effects.favourites.v1", 80);
 const RECENT = storedList("inspora.effects.recent.v1", 12);
 const NO_IDS: string[] = [];
-const DRAFT_KEY = "inspora.effects.draft.v1";
-const keepDraft = (design: Design) => keep(DRAFT_KEY, JSON.stringify(design));
+const noSubscription = () => () => {};
 const LAST_TAB = keptValue<string | null>("inspora.effects.tab.v1", { parse: (raw) => raw || null, format: (tab) => tab ?? "" });
 const useLastTab = () => useSyncExternalStore(LAST_TAB.subscribe, LAST_TAB.read, () => null);
 const writeTab = (tab: string) => LAST_TAB.write(tab);
@@ -168,10 +174,34 @@ function keyRows(apple: boolean): { title: string; rows: [string, string][] }[] 
   ];
 }
 
-type Props = { works: Works; media: string };
+/** Why a change to the saved designs didn't go through. */
+function savedFailureText(failure: SaveFailure, doing: string): string {
+  if (failure === "full") return "Your account holds as many saved designs as it can. Remove some to save more.";
+  if (failure === "signed-out") return "Sign in again to keep saving designs.";
+  return `Couldn’t ${doing} just now. Try again.`;
+}
 
-export function EffectsEditor({ works, media }: Props) {
-  const [steps, dispatch] = useReducer(editorReducer, null, () => startEditor(initialDesign()));
+/** Why Copy link gave the long link instead of a short one. */
+function shortLinkFailureText(failure: ShareFailure): string {
+  if (failure === "limited") return "Short links are paused on this account for a while, so the long link is copied.";
+  if (failure === "taken-down") return "This design can’t have a short link, so the long link is copied.";
+  if (failure === "signed-out") return "Sign in again for a short link. The long link is copied.";
+  return "Couldn’t make a short link just now, so the long link is copied.";
+}
+
+/** Copy link waits this long for a short link, then copies the long one. */
+const SHORT_LINK_WAIT_MS = 8000;
+/** A link's design made on someone's own picture shows on the opening picture, and says so. */
+const ON_OUR_PICTURE = "This design was made on someone’s own picture, so it’s on an Inspora picture. Add yours to see it there.";
+
+/** A short link the page opened: its id and design code, or "missing" (an unknown or taken-down link). */
+export type OpenedShare = { id: string; code: string } | "missing";
+
+type Props = { works: Works; media: string; share?: OpenedShare };
+
+export function EffectsEditor({ works, media, share }: Props) {
+  // A short link's design is known on the server, so the page renders it from the start.
+  const [steps, dispatch] = useReducer(editorReducer, share, (opened) => startEditor((opened !== "missing" && openCode(opened?.code)?.design) || initialDesign()));
   const design = steps.present;
   const latest = useRef(design);
   useLayoutEffect(() => {
@@ -223,7 +253,8 @@ export function EffectsEditor({ works, media }: Props) {
   const toastRef = useRef<HTMLDivElement>(null);
   const favouriteIds = useSyncExternalStore(FAVOURITES.subscribe, FAVOURITES.read, () => NO_IDS);
   const recent = useSyncExternalStore(RECENT.subscribe, RECENT.read, () => NO_IDS);
-  const saved = useSavedDesigns();
+  // Saved designs live in the account: signed out, the Saved view offers sign-in instead.
+  const account = useToolsAccount();
 
   // ---- trying, editing, history ----
   const run = useCallback((action: Action) => {
@@ -236,7 +267,7 @@ export function EffectsEditor({ works, media }: Props) {
   const commit = useCallback(() => dispatch({ type: "commit" }), []);
   const cancel = useCallback(() => dispatch({ type: "cancel" }), []);
   const step = useCallback((type: "undo" | "redo") => run({ type }), [run]);
-  // Code, Prompt and Copy link, until their tickets
+  // Code and Prompt, until their ticket
   const comesLater = useCallback((what: string) => say(`Mockup: ${what} comes later.`), [say]);
   // The picked layer: the one chosen, else the top one.
   const layer = design.layers.find((l) => l.id === pickedId) ?? design.layers.at(-1) ?? null;
@@ -252,34 +283,93 @@ export function EffectsEditor({ works, media }: Props) {
   const stageSource = draftOpen ? enginePicture(orOpening(shown.picture), media, own, "full") : null;
   const tilePicture = enginePicture(orOpening(design.picture), media, own, "tile");
 
-  // ---- the working design is kept in this browser, and so are your images: a reload, or a phone reloading a tab
-  // left in the background, opens where you were. The draft opens once your images are read, as it may be on one. ----
+  // ---- links, the draft: a link (#<code>) opens its design; a short link's design is on the stage already; without
+  // either the editor opens where it was left (the draft this browser keeps), once your images are read, as it may be
+  // on one. The address keeps a link's code until the design changes, then drops it. A link pasted into the open tab
+  // applies as a step Undo takes back. A code that can't be read leaves the design as it was, with a message. ----
   const opened = useRef(false);
-  const openDraft = useEffectEvent(() => {
-    let raw: unknown = null;
-    try {
-      raw = JSON.parse(readKept(DRAFT_KEY) ?? "null");
-    } catch {
-      raw = null;
+  // The code the address holds, the code of its design as opened, and whether the stage has shown that design yet.
+  const linkCode = useRef<string | null>(null);
+  const link = useRef<{ key: string; seen: boolean } | null>(null);
+  /** A design made on someone's own picture: say so, and offer yours. */
+  const offerOwn = useEffectEvent(() => showToast({ text: ON_OUR_PICTURE, action: { label: "Add a picture", run: () => imageInput.current?.click() } }));
+  const applyLink = useEffectEvent((code: string, first: boolean) => {
+    const read = openCode(code);
+    if (!read) {
+      clearAddressDesign();
+      linkCode.current = null;
+      link.current = null;
+      say(first ? "That link’s design couldn’t be read, so the editor opens as usual." : "That link’s design couldn’t be read. Your design is as it was.");
+      return false;
     }
-    if (!raw) return;
-    const kept = readDesign(raw, own.map((o) => o.id));
-    if (kept) return dispatch({ type: "load", design: kept });
-    const onLibrary = typeof raw === "object" ? readDesign({ ...raw, picture: { kind: "library", id: OPENING_IMAGE } }) : null;
-    if (onLibrary) {
-      dispatch({ type: "load", design: { ...onLibrary, framing: CENTRED } });
+    endTrial();
+    setPickedId(null);
+    if (first) dispatch({ type: "load", design: read.design });
+    else {
+      const before = latest.current;
+      set(read.design);
+      if (!read.own) say("Opened the design from the link.", () => set(before));
+    }
+    if (read.own) offerOwn();
+    linkCode.current = code;
+    link.current = { key: encodeDesign(read.design), seen: false };
+    return true;
+  });
+  const openFirst = useEffectEvent((code: string | null) => {
+    // Someone's link, opened from outside the site (not a reload): the design is theirs to start from.
+    const welcome = (own: boolean) => {
+      if (own) return offerOwn();
+      const visit = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+      if (visit?.type !== "reload" && !document.referrer.startsWith(window.location.origin)) say("Shared with you. Make it yours.");
+    };
+    const shared = share && share !== "missing" ? openCode(share.code) : null;
+    if (shared) {
+      link.current = { key: encodeDesign(shared.design), seen: false };
+      welcome(shared.own);
+    } else if (share === "missing") {
+      clearAddressDesign();
+      say("That link’s design isn’t available any more, so the editor opens as usual.");
+    } else if (code) {
+      if (applyLink(code, true) && !openCode(code)?.own) welcome(false);
+    } else {
+      const draft = readDraft(own.map((o) => o.id));
+      if (!draft) return;
+      dispatch({ type: "load", design: draft.design });
       // the browser let your picture go (cleared storage, or none to keep it in), or was too slow to hand it back: say
       // so, and offer the pictures here
-      const text = ownLate ? "This browser was slow to hand back your picture, so the design is on an Inspora picture." : "This browser no longer has your picture, so the design is on an Inspora picture.";
-      showToast({ text, action: { label: "Choose a picture", run: () => openSection("image") } });
+      if (draft.lost) {
+        const text = ownLate ? "This browser was slow to hand back your picture, so the design is on an Inspora picture." : "This browser no longer has your picture, so the design is on an Inspora picture.";
+        showToast({ text, action: { label: "Choose a picture", run: () => openSection("image") } });
+      }
     }
   });
   useEffect(() => {
     if (opened.current || !ownOpened) return;
     opened.current = true;
-    openDraft();
+    openFirst(codeFromHash(window.location.hash));
     setDraftOpen(true);
   }, [ownOpened]);
+  useEffect(() => {
+    // a link pasted into this tab's address, or the page shown again (Next keeps it) with another link
+    const onHashChange = () => {
+      const code = codeFromHash(window.location.hash);
+      if (opened.current && code && code !== linkCode.current) applyLink(code, false);
+    };
+    onHashChange();
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+  // The address drops the link's code (or the short link) once the design, having been the link's, changes.
+  useEffect(() => {
+    const shown = link.current;
+    if (!opened.current || !shown) return;
+    if (encodeDesign(design) === shown.key) shown.seen = true;
+    else if (shown.seen) {
+      link.current = null;
+      linkCode.current = null;
+      clearAddressDesign();
+    }
+  }, [design]);
   useWriteBehind(design, keepDraft, opened);
 
   // ---- credits: the stage notes a work coming into the design for a few seconds ----
@@ -325,34 +415,68 @@ export function EffectsEditor({ works, media }: Props) {
     requestAnimationFrame(() => document.querySelectorAll("#sidebar-view-presets-panel [role=option]")[index]?.scrollIntoView({ block: "nearest" }));
   };
 
-  // ---- saving ----
-  const savedMatch = useMemo(() => {
-    const key = designKey(design);
-    return saved.items.find((s) => designKey(s.design) === key);
-  }, [design, saved.items]);
+  // ---- saving: Save keeps the design under the sidebar's Saved, in the account; the bookmark fills while what's on
+  // the stage is saved, and pressing it then takes it out again (with Undo), as saving a post does on Inspora ----
+  const onMoved = useCallback((count: number) => say(count === 1 ? "Moved the design saved in this browser into your account." : `Moved ${count} designs saved in this browser into your account.`), [say]);
+  const saved = useSavedDesigns(account, onMoved);
+  const browserSaves = useSyncExternalStore(noSubscription, mockupSaveCount, () => 0);
+  // each saved design's key once a list, so a drag reads only the stage's
+  const savedKeys = useMemo(() => new Map([...saved.items].reverse().map((s) => [designKey(s.design), s])), [saved.items]);
+  const savedMatch = useMemo(() => savedKeys.get(designKey(design)), [design, savedKeys]);
+  const keepSaved = useCallback((name: string, next: Design) => {
+    say(`Saved as “${name}”`);
+    void saved.save(name, next).then((failure) => failure && say(savedFailureText(failure, `save “${name}”`)));
+  }, [saved, say]);
   const removeSaved = useCallback((item: SavedDesign) => {
+    if (!item.id) return say(`Still saving “${item.name}”. Try again in a moment.`);
     const at = Math.max(0, saved.items.findIndex((s) => s.key === item.key));
-    saved.remove(item.key);
+    void saved.remove(item).then((failure) => failure && failure !== "missing" && say(savedFailureText(failure, `remove “${item.name}”`)));
     showToast({
       text: `Removed “${item.name}”`,
       undo: () => {
-        saved.save(item.name, item.design, at);
+        void saved.save(item.name, item.design, { preset: item, at }).then((failure) => failure && say(savedFailureText(failure, `restore “${item.name}”`)));
         showToast({ text: `Restored “${item.name}”` });
       },
     });
-  }, [saved, showToast]);
+  }, [saved, say, showToast]);
+  const renameSaved = useCallback((item: SavedDesign, name: string) => {
+    if (!item.id) return say(`Still saving “${item.name}”. Try again in a moment.`);
+    void saved.rename(item, name).then((failure) => failure && say(savedFailureText(failure, `rename “${item.name}”`)));
+  }, [saved, say]);
   const saveDesign = useCallback(() => {
     if (savedMatch) return removeSaved(savedMatch);
-    const name = savedName(design, saved.items);
-    saved.save(name, design);
-    say(`Saved as “${name}”`);
-  }, [design, removeSaved, saved, savedMatch, say]);
+    if (!account.userId) {
+      // Signed out: sign in over the page, then the design is saved on coming back (held for this tab, and the draft).
+      if (!account.loaded) return say("Checking your sign-in. Try again in a moment.");
+      if (!account.signIn) return say("Saving designs needs an Inspora sign-in, which this site doesn’t have.");
+      holdSaveForSignIn(design);
+      keepDraft(design);
+      account.signIn();
+      return;
+    }
+    keepSaved(savedName(design, saved.items), design);
+  }, [account, design, keepSaved, removeSaved, saved.items, savedMatch, say]);
+  // A design held for saving while its owner signed in is saved once their saved designs have loaded.
+  const saveHeld = useEffectEvent(() => {
+    const held = takeHeldSave();
+    if (!held) return;
+    const already = savedKeys.get(designKey(held));
+    if (already) return say(`Already saved as “${already.name}”`);
+    keepSaved(savedName(held, saved.items), held);
+  });
+  useEffect(() => {
+    // The held design waits in this tab's storage, outside React; it's taken once the account's list is here.
+    if (account.userId && saved.status === "ready") saveHeld();
+  }, [account.userId, saved.status]);
   const loadSaved = useCallback((item: SavedDesign) => {
-    // A saved design goes on the picture you have now.
-    const same = item.design.picture.kind === latest.current.picture.kind && item.design.picture.id === latest.current.picture.id;
-    set({ ...item.design, picture: latest.current.picture, framing: same ? item.design.framing : CENTRED });
+    // A saved design goes on the picture you have now; one made on a picture of yours comes back on it while this
+    // browser still has it.
+    const now = latest.current.picture;
+    const back = item.design.picture.kind === "own" && own.some((o) => o.id === item.design.picture.id);
+    const same = item.design.picture.kind === now.kind && item.design.picture.id === now.id;
+    set(back ? item.design : { ...item.design, picture: now, framing: same ? item.design.framing : CENTRED });
     setPickedId(null);
-  }, [set]);
+  }, [own, set]);
 
   // ---- sections and sidebars ----
   const library = useSidebarState({ id: "sidebar", name: "effects", onHide: endTrial, focusOnShow: () => searchRef.current });
@@ -604,6 +728,9 @@ export function EffectsEditor({ works, media }: Props) {
     onPick: pickSource,
     saved,
     savedMatch,
+    signIn: account.signIn,
+    browserSaves,
+    onRename: renameSaved,
     savedPicture,
     onSave: saveDesign,
     onRemoveSaved: removeSaved,
@@ -611,6 +738,60 @@ export function EffectsEditor({ works, media }: Props) {
     onViewPreset: (id) => openViewer(Math.max(0, presets.findIndex((p) => p.id === id))),
     searchRef,
   });
+
+  // ---- Copy link. Signed in: a short link (/s/<id>) whose preview shows the design on X, WhatsApp and Slack, made on
+  // the server from a picture drawn here from the design's code; while it's made the clipboard waits (Safari copies
+  // only straight from the click), and if it can't be made the long link goes in its place. Signed out: the long link
+  // (#<code>), which opens this design for anyone. A design on a picture of yours links to the design alone: the code
+  // never names your picture. Where the clipboard is refused, the link goes in the address bar to copy from there. ----
+  const [linkBusy, setLinkBusy] = useState(false);
+  // Short links made in this visit, by design code: copying the same design again gives the same link at once.
+  const [shortLinks] = useState(() => new Map<string, string>(share && share !== "missing" ? [[share.code, `${TOOL_PATH}/s/${share.id}`]] : []));
+  const copyLink = useCallback(async () => {
+    if (linkBusy) return;
+    const code = storeCode(latest.current);
+    const longPath = `${TOOL_PATH}#${code}`;
+    const known = shortLinks.get(code);
+    const making: Promise<{ path: string; failure: ShareFailure | null }> =
+      !account.userId || known
+        ? Promise.resolve({ path: known ?? longPath, failure: null })
+        : Promise.race([(async () => {
+            try {
+              const form = new FormData();
+              form.set("tool", "effects");
+              form.set("code", code);
+              form.set("image", await sharePreview(code, media), "preview.jpg");
+              const made = await createShareLink(form);
+              if (!made.ok) return { path: longPath, failure: made.reason };
+              shortLinks.set(code, made.path);
+              return { path: made.path, failure: null };
+            } catch {
+              return { path: longPath, failure: "unavailable" as const };
+            }
+          })(),
+          // a slow server: the long link now (a short one made meanwhile is there for the next copy)
+          new Promise<{ path: string; failure: ShareFailure }>((done) => setTimeout(() => done({ path: longPath, failure: "unavailable" }), SHORT_LINK_WAIT_MS)),
+        ]);
+    const short = Boolean(account.userId);
+    if (short && !known) setLinkBusy(true);
+    let copied = false;
+    try {
+      const text = making.then(({ path }) => new Blob([window.location.origin + path], { type: "text/plain" }));
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
+      else await navigator.clipboard.writeText(await text.then((blob) => blob.text()));
+      copied = true;
+    } catch {
+      copied = false;
+    }
+    const { path, failure } = await making;
+    setLinkBusy(false);
+    if (copied) return say(failure ? shortLinkFailureText(failure) : short ? "Link copied. Its preview shows this design." : "Link copied. It opens this design for anyone.");
+    // The address holds the link until the design changes.
+    window.history.replaceState(window.history.state, "", path);
+    linkCode.current = path.includes("#") ? code : null;
+    link.current = { key: encodeDesign(latest.current), seen: true };
+    say("Couldn’t copy here, so the link is in the address bar.");
+  }, [account.userId, linkBusy, media, say, shortLinks]);
 
   // ---- export ----
   const code = useMemo(() => codeText(design, exportChoice.code), [design, exportChoice.code]);
@@ -683,7 +864,7 @@ export function EffectsEditor({ works, media }: Props) {
           playing={stillPlaying}
           onPlay={() => setPlaying(!stillPlaying)}
         />
-        {phone ? <ExportMore choice={exportChoice} exporter={exporter} phone onMockup={comesLater} /> : null}
+        {phone ? <ExportMore choice={exportChoice} exporter={exporter} phone onMockup={comesLater} onCopyLink={copyLink} copyingLink={linkBusy} /> : null}
       </>
     ),
   };
@@ -913,7 +1094,7 @@ export function EffectsEditor({ works, media }: Props) {
         exportKind={exportChoice.kind}
         foot={
           <>
-            {section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} phone={phone} summary={summary} more={!phone} onMockup={comesLater} /> : null}
+            {section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} phone={phone} summary={summary} more={!phone} onMockup={comesLater} onCopyLink={copyLink} copyingLink={linkBusy} /> : null}
             {section === "image" && !phone ? <ViewAllFoot onViewAll={() => setSheetOpen(true)} /> : null}
           </>
         }

@@ -13,10 +13,10 @@ beforeAll(async () => {
 afterAll(async () => db?.close());
 
 describe("deleting an account", () => {
-  it("removes its saved designs and keeps its short links working without its id", async () => {
-    await db.sql(`insert into tool_designs (user_id, tool, name, settings) values ('user_ana', 'backgrounds', 'Folio', '{"v":1,"code":"x"}'), ('user_ana', 'backgrounds', 'Silk', '{"v":1,"code":"y"}'), ('user_ben', 'backgrounds', 'Folio', '{"v":1,"code":"x"}')`);
+  it("removes its saved designs, of every tool, and keeps its short links working without its id", async () => {
+    await db.sql(`insert into tool_designs (user_id, tool, name, settings) values ('user_ana', 'backgrounds', 'Folio', '{"v":1,"code":"x"}'), ('user_ana', 'backgrounds', 'Silk', '{"v":1,"code":"y"}'), ('user_ana', 'effects', 'Halftone', '{"v":1,"code":"z"}'), ('user_ben', 'backgrounds', 'Folio', '{"v":1,"code":"x"}')`);
     await db.sql(`insert into tool_shares (id, tool, settings, title, preview_key, created_by) values ('abcdefghijklmnop', 'backgrounds', '{"v":1,"code":"x"}', 'Folio', 'tools/backgrounds/shares/abcdefghijklmnop.jpg', 'user_ana'), ('bbcdefghijklmnop', 'backgrounds', '{"v":1,"code":"y"}', 'Silk', 'tools/backgrounds/shares/bbcdefghijklmnop.jpg', 'user_ben')`);
-    expect(await db.data.write((tx) => forgetToolsAccount(tx, "user_ana"))).toEqual({ designs: 2, shares: 1 });
+    expect(await db.data.write((tx) => forgetToolsAccount(tx, "user_ana"))).toEqual({ designs: 3, shares: 1 });
     expect((await db.sql("select user_id from tool_designs")).rows).toEqual([{ user_id: "user_ben" }]);
     expect((await db.sql("select id, created_by, title from tool_shares order by id")).rows).toEqual([
       { id: "abcdefghijklmnop", created_by: null, title: "Folio" },

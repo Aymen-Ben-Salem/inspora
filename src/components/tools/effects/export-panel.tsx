@@ -17,8 +17,8 @@ import { Slider } from "./controls";
 import type { EffectsExporter } from "./use-export";
 
 // Export, the rail's last tab: Image, Video, Code or Prompt at the top, the choices under them, and at the panel's
-// foot a line saying what you'll get and the main action (rule 3). Image and Video export for real (ticket 15); Code
-// and Prompt, and Copy link, stay as the mockup left them until their tickets.
+// foot a line saying what you'll get and the main action (rule 3). Image and Video export for real (ticket 15), and
+// Copy link makes a link (ticket 17); Code and Prompt stay as the mockup left them until their ticket.
 
 export { EXPORT_DEFAULT, type ExportChoice };
 
@@ -206,10 +206,10 @@ export function mockupSummary(choice: ExportChoice, design: Design, prompt: stri
   return `About ${prompt.length.toLocaleString("en")} characters · the .md adds every setting`;
 }
 
-type MoreProps = { choice: ExportChoice; exporter: EffectsExporter; phone?: boolean; onMockup: (what: string) => void };
+type MoreProps = { choice: ExportChoice; exporter: EffectsExporter; phone?: boolean; onMockup: (what: string) => void; onCopyLink: () => void; copyingLink: boolean };
 
 /** The second action and Copy link: under the main action, or on phones after the choices. */
-export function ExportMore({ choice, exporter, phone = false, onMockup }: MoreProps) {
+export function ExportMore({ choice, exporter, phone = false, onMockup, onCopyLink, copyingLink }: MoreProps) {
   const busy = exporter.job.state === "working";
   const raster = exporter.image?.kind === "raster" ? exporter.image : null;
   // Copy image: one raster picture (a Split for X has several)
@@ -223,7 +223,7 @@ export function ExportMore({ choice, exporter, phone = false, onMockup }: MorePr
     <button type="button" className={styles.textButton} onClick={() => onMockup(file)}>{file}</button>
   ) : copy || null;
   return (
-    <ExportMoreRow second={second} onCopyLink={() => onMockup("Copy link")}>
+    <ExportMoreRow second={second} onCopyLink={onCopyLink} copyingLink={copyingLink}>
       {/* on phones the picture goes to the share sheet, where X takes it */}
       {phone && choice.kind === "image" && raster ? (
         <button type="button" className={styles.textButton} {...OWN_DISABLED_STATE} disabled={busy || exporter.blocked !== null} onClick={exporter.postToX}>Post to X</button>
@@ -238,14 +238,14 @@ type ActionsProps = MoreProps & { more: boolean; summary: string };
  * The panel's foot: what you'll get, the main action, then (on larger screens) the second action and Copy link.
  * While an export runs, its progress and Cancel take their place; once saved, "Save again".
  */
-export function ExportActions({ choice, exporter, phone = false, more, summary, onMockup }: ActionsProps) {
+export function ExportActions({ choice, exporter, phone = false, more, summary, onMockup, onCopyLink, copyingLink }: ActionsProps) {
   const { job } = exporter;
   const exportable = choice.kind === "image" || choice.kind === "video";
   const format: ImageFileFormat | "mp4" | "webm" = choice.kind === "video" ? (exporter.clip?.format ?? "mp4") : (exporter.image?.format ?? "png");
   const action = mainAction(choice.kind, format);
   // a phone keeps a picture or a clip: on an iPhone the share sheet's Save to Photos
   const main = phone && exportable ? { ...action, label: choice.kind === "video" ? "Save video" : format === "svg" || format === "txt" ? `Save ${formatName(format)}` : "Save image" } : action;
-  const moreRow = more ? <ExportMore choice={choice} exporter={exporter} onMockup={onMockup} /> : null;
+  const moreRow = more ? <ExportMore choice={choice} exporter={exporter} onMockup={onMockup} onCopyLink={onCopyLink} copyingLink={copyingLink} /> : null;
 
   if (exportable && job.state === "working") {
     return <ExportProgressFoot label={job.label} progress={job.progress} onCancel={exporter.cancel} more={moreRow} />;

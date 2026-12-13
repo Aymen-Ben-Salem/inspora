@@ -29,3 +29,6 @@ export const presetName = (id: PresetId | null): string | null => (id && Object.
 
 /** Every post the presets credit, for the page to load from the catalog. */
 export const PRESET_POSTS: readonly string[] = WORK_PRESETS.map((preset) => preset.post);
+
+/** A layer as messages, saved designs and short links name it: its preset's own name when it came from one, else its effect's. */
+export const layerName = (layer: { effect: string; preset?: PresetId | null }) => presetName(layer.preset ?? null) ?? effectById(layer.effect)?.name ?? layer.effect;

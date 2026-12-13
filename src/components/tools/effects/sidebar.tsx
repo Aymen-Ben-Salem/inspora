@@ -354,7 +354,7 @@ export function useSidebar(props: Props): { top: ReactNode; body: ReactNode } {
         {searching && !found ? noMatch : null}
       </div>
 
-      <div id="sidebar-view-presets-panel" role="tabpanel" aria-labelledby="sidebar-view-presets" className={styles.view} hidden={view !== "presets"} onPointerDownCapture={notePress}>
+      <div id="sidebar-view-presets-panel" role="tabpanel" aria-labelledby="sidebar-view-presets" className={`${styles.view} ${fx.presetsView}`} hidden={view !== "presets"} onPointerDownCapture={notePress}>
         <OptionGroup label="After works on Inspora" multiple hidden={!presetsShown.length} onPreviewEnd={leaveTrial}>
           {presets.map((item) => (
             <Option

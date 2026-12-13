@@ -1,4 +1,5 @@
-import { type Blend, MASK_GRID, type Mask } from "../../design";
+import type { Blend, Mask } from "../../design";
+import { MASK_GRID } from "../mask-grid";
 import type { Gpu, Surface } from "./gpu";
 
 // The compositor: a layer put over what is under it with one of the 10 blend modes (the W3C compositing formulas,

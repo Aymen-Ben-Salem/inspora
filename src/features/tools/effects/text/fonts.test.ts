@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { termsPolicy } from "@/lib/site-policies";
 import { FONT_LICENCES } from "./font-licences";
 import { FONT_GROUPS, FONTS, fontById, fontFileFor, fontFiles, fontLicenceKey, fontPreviewKey, snapWeight, weightsOf } from "./fonts";
 
@@ -70,5 +71,16 @@ describe("the font table", () => {
     for (const font of FONTS) expect(FONT_LICENCES[font.id]).toMatch(/copyright|©/i);
     expect(fontLicenceKey(fontById("rocksalt")!)).toBe("tools/effects/text-fonts/v1/rocksalt/LICENSE.txt");
     expect(fontLicenceKey(fontById("anton")!)).toBe("tools/effects/text-fonts/v1/anton/OFL.txt");
+  });
+});
+
+describe("the Terms page's open-source notices", () => {
+  it("name every text font under its own licence", () => {
+    const notices = termsPolicy.sections.find((section) => section.id === "open-source")!.paragraphs.join("\n");
+    const list = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+    const families = (licence: "ofl" | "apache") => FONTS.filter((f) => f.licence === licence).map((f) => f.family);
+    expect(notices).toContain(`${FONTS.length} families`);
+    expect(notices).toContain(`Under the SIL Open Font License 1.1: ${list(families("ofl"))}.`);
+    expect(notices).toContain(`Under the Apache License 2.0: ${list(families("apache"))}.`);
   });
 });

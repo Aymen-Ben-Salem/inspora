@@ -4,6 +4,7 @@ import { OPENING_IMAGE, libraryImage } from "./library";
 import { type EffectPreset, type LayerValues, type PresetId, presetById } from "./presets";
 import { FONTS, fontById, snapWeight } from "./text/fonts";
 import { LOOK_DEFAULTS, readLook, type TextLook } from "./text/look";
+import { MASK_GRID, MASK_LEVELS } from "./engine/mask-grid";
 
 // The Image Effects tool design: the picture, how it is framed, up to four effect layers and up to four text blocks.
 // Everything here is plain data and pure functions; the editor keeps the design in its undo history.
@@ -13,8 +14,7 @@ export const MAX_TEXTS = 4;
 export const MAX_TEXT_LENGTH = 200;
 export const MAX_ZOOM = 4;
 /** A painted mask: 64 × 64 cells of 16 levels. */
-export const MASK_GRID = 64;
-export const MASK_LEVELS = 16;
+export { MASK_GRID, MASK_LEVELS };
 
 export const BLENDS = [
   { id: "source-over", label: "Normal" },
@@ -99,6 +99,8 @@ export type Frame = (typeof FRAMES)[number]["id"] | (typeof SPLITS)[number]["id"
 /** Split for X: parts of 1:2 in a row, with the gap X leaves between them (6 px for a part 336 px wide). */
 export const SPLIT_GAP = 6 / 336;
 export const splitParts = (frame: Frame) => SPLITS.find((s) => s.id === frame)?.parts ?? 0;
+/** Whether a frame has a shape of its own: not Fill or Original, and not Split for X, whose parts each take one. */
+export const fixedFrame = (frame: Frame) => frame !== "fill" && frame !== "original" && !splitParts(frame);
 
 /** A frame's width over its height; null for Fill, which takes the stage's shape. */
 export function frameRatio(frame: Frame, picture: { w: number; h: number }): number | null {

@@ -1,71 +1,30 @@
 "use client";
 
 import { Pause, Play } from "lucide-react";
-import { allSettings, BLENDS, type Design, isShown, optionLabel, type TextPlacement } from "@/features/tools/effects/design";
+import type { Design } from "@/features/tools/effects/design";
 import { vectorCheck } from "@/features/tools/effects/export/files";
 import { EXPORT_DEFAULT, type ExportChoice, type ImageFileFormat, imageFormats, isSplit } from "@/features/tools/effects/export/plan";
 import { imageSizes, SIZE_NAME, splitOf } from "@/features/tools/effects/export/sizes";
 import { aimZoom, CLIP_SECONDS, type Aim, ZOOM_MOVES } from "@/features/tools/effects/export/zoom";
 import { effectById } from "@/features/tools/effects/table";
-import { fontById } from "@/features/tools/effects/text/fonts";
 import { inAppBrowser, isAppleTouch } from "@/features/tools/export/deliver";
 import { useBrowserValue } from "../browser-value";
 import { ExportFoot, ExportMoreRow, ExportProgressFoot, ExportTapFoot, Segmented, formatName, mainAction } from "../export-frame";
 import { chooseRadio, Group, OWN_DISABLED_STATE } from "../picker";
 import styles from "../tools.module.css";
 import { Slider } from "./controls";
+import type { CodeExporter } from "./use-code-export";
 import type { EffectsExporter } from "./use-export";
 
 // Export, the rail's last tab: Image, Video, Code or Prompt at the top, the choices under them, and at the panel's
-// foot a line saying what you'll get and the main action (rule 3). Image and Video export for real (ticket 15), and
-// Copy link makes a link (ticket 17); Code and Prompt stay as the mockup left them until their ticket.
+// foot a line saying what you'll get and the main action (rule 3). Image and Video (ticket 15), Code and Prompt
+// (ticket 16), and Copy link makes a link (ticket 17).
 
 export { EXPORT_DEFAULT, type ExportChoice };
 
-const PLACED: Record<TextPlacement, string> = {
-  over: "over the effect",
-  in: "in the picture, so the effect works on it too",
-  inside: "with the effect showing only inside its letters",
-};
-
-/** The design as words, for the Prompt tab's preview. */
-export function promptText(design: Design, credits: string): string {
-  const layers = design.layers.filter((l) => !l.hidden);
-  const lines = [
-    "Apply this image effect to the picture in the hero.",
-    "",
-    layers.length ? "Layers, bottom first:" : "No effects: the picture as it is.",
-    ...layers.map((layer, i) => {
-      const effect = effectById(layer.effect);
-      // the settings the panel shows for these values, by their names
-      const values = (effect ? allSettings(effect) : [])
-        .filter((s) => isShown(s.when, layer.values) && s.key in layer.values)
-        .slice(0, 6)
-        .map((s) => `${s.label.toLowerCase()} ${s.type === "choice" ? optionLabel(s, layer.values[s.key]).toLowerCase() : s.type === "word" ? `“${layer.values[s.key]}”` : layer.values[s.key]}`)
-        .join(", ");
-      const mask = layer.mask.kind === "none" ? "" : `, ${layer.mask.kind} mask${layer.mask.invert ? " (inverted)" : ""}`;
-      return `${i + 1}. ${effect?.name ?? layer.effect} (${effect?.description.toLowerCase().replace(/\.$/, "") ?? ""}): ${values || "its defaults"}. Blend ${BLENDS.find((b) => b.id === layer.blend)?.label.toLowerCase() ?? layer.blend}, ${Math.round(layer.opacity * 100)}% opacity${mask}.`;
-    }),
-    ...(design.texts.length ? ["", "Text:", ...design.texts.map((t) => `- “${t.text}” in ${fontById(t.font)?.family ?? t.font} ${t.weight}, ${PLACED[t.placement]}.`)] : []),
-    "",
-    "Keep the page fast: render once per resize, off the main thread where possible.",
-    credits ? `Credit: ${credits}.` : "",
-  ];
-  return lines.filter((line, i, all) => line || all[i - 1]).join("\n");
-}
-
-/** A glimpse of the code file, for the Code tab's preview. */
-export function codeText(design: Design, kind: ExportChoice["code"]): string {
-  const layers = design.layers.filter((l) => !l.hidden).map((l) => ({ effect: l.effect, values: l.values, blend: l.blend, opacity: l.opacity, mask: l.mask.kind }));
-  const json = JSON.stringify(layers, null, 2).split("\n").slice(0, 14).join("\n");
-  return kind === "html"
-    ? `<!-- Inspora Image Effects · Terms of use: https://www.inspora.design/terms#policy-tool-exports -->\n<img src="your-picture.jpg" data-inspora-effect alt="">\n<script type="module">\n  const design = ${json}\n  // … the effects in use, nothing loaded from Inspora\n</script>`
-    : `// Inspora Image Effects · Terms of use: https://www.inspora.design/terms#policy-tool-exports\nexport function InsporaEffect({ src, alt }) {\n  const design = ${json}\n  // … the effects in use, nothing loaded from Inspora\n}`;
-}
-
 const CODE_NOTE: Record<ExportChoice["code"], string> = {
-  html: "One script that applies this look to any image on your site. It holds only the effects in use and loads nothing from Inspora.",
-  react: "A component that draws your image with this look. It holds only the effects in use and loads nothing from Inspora.",
+  html: "A page with one script that applies this look to any image marked for it. It holds only the effects in use and loads nothing from Inspora.",
+  react: "A component that shows your picture with this look, drawn on the device. It holds only the effects in use and loads nothing from Inspora.",
 };
 
 type OptionsProps = {
@@ -76,15 +35,14 @@ type OptionsProps = {
   onChange: (choice: ExportChoice) => void;
   exporter: EffectsExporter;
   credits: string;
-  code: string;
-  prompt: string;
+  code: CodeExporter;
   aim: Aim;
   playing: boolean;
   onPlay: () => void;
 };
 
 /** The choices for the chosen kind of export. */
-export function ExportOptions({ design, picture, stageRatio, choice, onChange, exporter, credits, code, prompt, aim, playing, onPlay }: OptionsProps) {
+export function ExportOptions({ design, picture, stageRatio, choice, onChange, exporter, credits, code, aim, playing, onPlay }: OptionsProps) {
   const set = (patch: Partial<ExportChoice>) => onChange({ ...choice, ...patch });
   const app = useBrowserValue(inAppBrowser, null);
   const formats = imageFormats(design);
@@ -177,19 +135,19 @@ export function ExportOptions({ design, picture, stageRatio, choice, onChange, e
         <>
           <Group title="Format">
             <Segmented bare label="Format" value={choice.code} options={[["html", "HTML"], ["react", "React"]]} onChange={(c) => set({ code: c })} />
-            <p className={styles.note}>{CODE_NOTE[choice.code]}{design.texts.length ? " Text blocks name their font and where to get it." : ""}</p>
+            <p className={styles.note}>{CODE_NOTE[choice.code]}{design.texts.some((t) => t.text.trim()) ? " Your text’s fonts travel inside it, with their licences." : ""}</p>
           </Group>
           <Group title="Preview">
-            <pre className={styles.code} tabIndex={0} aria-label="Code preview"><code>{code}</code></pre>
+            <pre className={styles.code} tabIndex={0} aria-label="Code preview"><code>{code.preview}</code></pre>
           </Group>
         </>
       ) : null}
       {choice.kind === "prompt" ? (
         <>
           <Group title="Preview">
-            <pre className={styles.code} tabIndex={0} aria-label="Prompt preview"><code>{prompt}</code></pre>
+            <pre className={styles.code} tabIndex={0} aria-label="Prompt preview"><code>{code.preview}</code></pre>
           </Group>
-          <p className={styles.note}>For a coding agent: the look in words. The .md file adds every setting.</p>
+          <p className={styles.note}>For a coding agent: the look in words. The .md file adds every setting and the fonts.</p>
         </>
       ) : null}
       <p className={styles.note}>{credits ? `Credits travel with the file: ${credits}.` : "Made with Inspora Image Effects."}</p>
@@ -197,19 +155,10 @@ export function ExportOptions({ design, picture, stageRatio, choice, onChange, e
   );
 }
 
-/** What Code and Prompt come to, for the foot, until their tickets. */
-export function mockupSummary(choice: ExportChoice, design: Design, prompt: string): string {
-  if (choice.kind === "code") {
-    const effects = new Set(design.layers.filter((l) => !l.hidden).map((l) => l.effect)).size;
-    return `${choice.code === "html" ? "HTML" : "React"} · one file · ${effects} ${effects === 1 ? "effect" : "effects"}`;
-  }
-  return `About ${prompt.length.toLocaleString("en")} characters · the .md adds every setting`;
-}
-
-type MoreProps = { choice: ExportChoice; exporter: EffectsExporter; phone?: boolean; onMockup: (what: string) => void; onCopyLink: () => void; copyingLink: boolean };
+type MoreProps = { choice: ExportChoice; exporter: EffectsExporter; code: CodeExporter; phone?: boolean; onCopyLink: () => void; copyingLink: boolean };
 
 /** The second action and Copy link: under the main action, or on phones after the choices. */
-export function ExportMore({ choice, exporter, phone = false, onMockup, onCopyLink, copyingLink }: MoreProps) {
+export function ExportMore({ choice, exporter, code, phone = false, onCopyLink, copyingLink }: MoreProps) {
   const busy = exporter.job.state === "working";
   const raster = exporter.image?.kind === "raster" ? exporter.image : null;
   // Copy image: one raster picture (a Split for X has several)
@@ -218,9 +167,9 @@ export function ExportMore({ choice, exporter, phone = false, onMockup, onCopyLi
       {exporter.copying ? "Copying…" : "Copy image"}
     </button>
   );
-  const file = choice.kind === "code" ? `Download .${choice.code === "html" ? "html" : "jsx"}` : choice.kind === "prompt" ? "Download .md" : null;
-  const second = file ? (
-    <button type="button" className={styles.textButton} onClick={() => onMockup(file)}>{file}</button>
+  const coding = choice.kind === "code" || choice.kind === "prompt";
+  const second = coding ? (
+    <button type="button" className={styles.textButton} {...OWN_DISABLED_STATE} disabled={!code.ready} onClick={code.more}>{code.second}</button>
   ) : copy || null;
   return (
     <ExportMoreRow second={second} onCopyLink={onCopyLink} copyingLink={copyingLink}>
@@ -232,20 +181,20 @@ export function ExportMore({ choice, exporter, phone = false, onMockup, onCopyLi
   );
 }
 
-type ActionsProps = MoreProps & { more: boolean; summary: string };
+type ActionsProps = MoreProps & { more: boolean };
 
 /**
  * The panel's foot: what you'll get, the main action, then (on larger screens) the second action and Copy link.
  * While an export runs, its progress and Cancel take their place; once saved, "Save again".
  */
-export function ExportActions({ choice, exporter, phone = false, more, summary, onMockup, onCopyLink, copyingLink }: ActionsProps) {
+export function ExportActions({ choice, exporter, code, phone = false, more, onCopyLink, copyingLink }: ActionsProps) {
   const { job } = exporter;
   const exportable = choice.kind === "image" || choice.kind === "video";
   const format: ImageFileFormat | "mp4" | "webm" = choice.kind === "video" ? (exporter.clip?.format ?? "mp4") : (exporter.image?.format ?? "png");
   const action = mainAction(choice.kind, format);
   // a phone keeps a picture or a clip: on an iPhone the share sheet's Save to Photos
   const main = phone && exportable ? { ...action, label: choice.kind === "video" ? "Save video" : format === "svg" || format === "txt" ? `Save ${formatName(format)}` : "Save image" } : action;
-  const moreRow = more ? <ExportMore choice={choice} exporter={exporter} onMockup={onMockup} onCopyLink={onCopyLink} copyingLink={copyingLink} /> : null;
+  const moreRow = more ? <ExportMore choice={choice} exporter={exporter} code={code} onCopyLink={onCopyLink} copyingLink={copyingLink} /> : null;
 
   if (exportable && job.state === "working") {
     return <ExportProgressFoot label={job.label} progress={job.progress} onCancel={exporter.cancel} more={moreRow} />;
@@ -255,7 +204,7 @@ export function ExportActions({ choice, exporter, phone = false, more, summary, 
     return <ExportTapFoot format={format} onSave={exporter.saveAgain} more={moreRow} />;
   }
 
-  if (!exportable) return <ExportFoot summary={summary} main={main} onMain={() => onMockup(main.label)} more={moreRow} />;
+  if (!exportable) return <ExportFoot summary={code.blocked ?? code.summary} problem={code.blocked !== null} main={main} disabled={!code.ready} onMain={code.copy} more={moreRow} />;
 
   const line = exporter.blocked ?? (job.state === "failed" ? job.message : (exporter.failure ?? exporter.summary));
   const saved = job.state === "done" ? (job.outcome === "dismissed" ? "Not saved yet" : job.outcome === "shared" ? "Shared" : job.files.length > 1 ? `Saved ${job.files.length} images` : `Saved ${job.files[0].name}`) : null;

@@ -11,8 +11,11 @@ import { FONT_FALLBACK as FALLBACK, fontById, fontFileFor, fontUrl, type TextFon
 // the design is drawn again; a failed one is asked for again after a rest. Characters a family lacks (other
 // scripts) come from the device's fonts too.
 
+/** The name a family's file goes in under (the exported script loads its files under the same). */
+export const faceName = (fontId: string) => `Inspora Text ${fontId}`;
+
 /** The CSS family list a block is set in: its family's own name in the worker, then the device's fonts. */
-export const familyOf = (font: TextFont) => `"Inspora Text ${font.id}", ${FALLBACK[font.group]}`;
+export const familyOf = (font: TextFont) => `"${faceName(font.id)}", ${FALLBACK[font.group]}`;
 
 /**
  * How long a render waits for the files it needs: a family's file is 10 to 75 KB, so on most connections it is in by
@@ -47,7 +50,7 @@ export function createTextFonts(base: string, options: { wait?: number; rest?: n
 
   function start(font: TextFont, key: string, weight: string): Load {
     const load: Load = { state: "loading", done: Promise.resolve(), failedAt: 0, missed: false };
-    const face = new FontFace(`Inspora Text ${font.id}`, `url(${JSON.stringify(fontUrl(base, key))})`, { weight });
+    const face = new FontFace(faceName(font.id), `url(${JSON.stringify(fontUrl(base, key))})`, { weight });
     load.done = face.load().then(
       (loaded) => {
         fontSet()?.add(loaded);

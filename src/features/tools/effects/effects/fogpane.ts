@@ -6,7 +6,6 @@ import { subjectGrid } from "../engine/helpers/subject";
 import { softened } from "../engine/helpers/soft";
 import { TONED_SHADERS, tonedPicture } from "../engine/helpers/toned";
 import { mulberry32, valueNoise as N } from "../engine/random";
-import { effectById, type NumberSetting } from "../table";
 
 // Foggy window: a pane misted over and wiped clear by hand. The mist is the picture softened (Fog sets how far) and
 // lifted toward a cool haze lit by the scene round it, so a night street keeps its glow. The wipe is three
@@ -31,15 +30,18 @@ const MAX_SEGS = 3;
 const MAX_DRIPS = 20;
 const DROPS_WIDE = 128;
 const LIST_WIDE = 1024;
-/** Wipe size, its range and default as its row in the effects table gives them. */
-const SIZE = effectById("fogpane")!.settings.find((s): s is NumberSetting => s.key === "size" && s.type === "number")!;
+/**
+ * Wipe size's range and default, as its row in the effects table gives them (table.test.ts holds the two
+ * together): written here so the effect, and the script the Code export carries, need none of the table.
+ */
+export const WIPE_SIZE = { min: 0.1, max: 0.6, value: 0.3 } as const;
 
 /**
  * Wipe size under Place › Auto: the subject's own size (`fit`) at the slider's default, the slider's ends at its ends,
  * and evenly between, so every step of the slider moves the wipe.
  */
 function autoSize(size: number, fit: number): number {
-  const { min, max, value } = SIZE;
+  const { min, max, value } = WIPE_SIZE;
   return size <= value ? min + ((size - min) * (fit - min)) / (value - min) : fit + ((size - value) * (max - fit)) / (max - value);
 }
 

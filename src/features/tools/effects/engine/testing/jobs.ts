@@ -1,4 +1,4 @@
-import { type Blend, CENTRED, DEFAULT_MASK, type Mask, newLayer, type TextBlock } from "../../design";
+import { type Blend, CENTRED, DEFAULT_MASK, type Framing, type Mask, newLayer, type TextBlock } from "../../design";
 import type { RenderJob } from "../protocol";
 import type { Quality } from "../schedule";
 import { CARD } from "./card";
@@ -8,7 +8,7 @@ import { LOOK_DEFAULTS } from "../../text/look";
 // the GPU tests' page and the Safari check's page, so both draw exactly the same jobs.
 
 export type LayerSpec = { effect: string; values?: Record<string, number | string>; blend?: Blend; opacity?: number; hidden?: boolean; mask?: Partial<Mask> };
-export type JobSpec = { layers: LayerSpec[]; width: number; height: number; quality?: Quality; pixels?: boolean; timed?: boolean; texts?: Partial<TextBlock>[] };
+export type JobSpec = { layers: LayerSpec[]; width: number; height: number; quality?: Quality; pixels?: boolean; timed?: boolean; texts?: Partial<TextBlock>[]; framing?: Framing };
 
 /** A text block for a test: centred, in the text fonts' DM Mono, and what differs. */
 export const textOf = (text: Partial<TextBlock>, i: number): TextBlock => ({
@@ -35,7 +35,7 @@ export const jobOf = (spec: JobSpec): RenderJob => ({
   quality: spec.quality ?? "full",
   width: spec.width,
   height: spec.height,
-  framing: CENTRED,
+  framing: spec.framing ?? CENTRED,
   pixels: spec.pixels,
   timed: spec.timed,
   texts: spec.texts?.map(textOf),

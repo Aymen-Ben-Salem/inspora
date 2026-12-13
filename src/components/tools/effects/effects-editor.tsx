@@ -80,7 +80,8 @@ import { AdjustPanel } from "./adjust-panel";
 import { ColoursPanel, shuffleChange } from "./colours-panel";
 import type { EditorApi } from "./editor-api";
 import { AimBox, startingAim } from "./aim-box";
-import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportMore, ExportOptions, codeText, mockupSummary, promptText } from "./export-panel";
+import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportMore, ExportOptions } from "./export-panel";
+import { useCodeExport } from "./use-code-export";
 import { ImagePanel, LibrarySheet, ViewAllFoot } from "./image-panel";
 import { useOwnImages } from "./own-images";
 import { enginePicture, pictureColours, pictureSource } from "./pictures";
@@ -253,8 +254,6 @@ export function EffectsEditor({ works, media, share }: Props) {
   const commit = useCallback(() => dispatch({ type: "commit" }), []);
   const cancel = useCallback(() => dispatch({ type: "cancel" }), []);
   const step = useCallback((type: "undo" | "redo") => run({ type }), [run]);
-  // Code and Prompt, until their ticket
-  const comesLater = useCallback((what: string) => say(`Mockup: ${what} comes later.`), [say]);
   // The picked layer: the one chosen, else the top one.
   const layer = design.layers.find((l) => l.id === pickedId) ?? design.layers.at(-1) ?? null;
   const pickLayer = useCallback((id: string | null) => setPickedId(id), []);
@@ -759,9 +758,6 @@ export function EffectsEditor({ works, media, share }: Props) {
   }, [account.userId, linkBusy, media, say, shortLinks]);
 
   // ---- export ----
-  const code = useMemo(() => codeText(design, exportChoice.code), [design, exportChoice.code]);
-  const prompt = useMemo(() => promptText(design, creditLine), [design, creditLine]);
-  const summary = mockupSummary(exportChoice, design, prompt);
   // the export draws the design as it is kept, never one being tried
   const exportRef = orOpening(design.picture);
   const exportSize = pictureSource(exportRef, media, own, "full") ?? { w: pictureSize.w, h: pictureSize.h };
@@ -782,6 +778,7 @@ export function EffectsEditor({ works, media, share }: Props) {
     aim,
     say,
   });
+  const code = useCodeExport({ design, credits, choice: exportChoice, open: exportOpen && (exportChoice.kind === "code" || exportChoice.kind === "prompt"), picture: exportPicture, media, say });
   // a new picture's box starts around its detail, as the frame shows it
   const tileUrl = pictureSource(exportRef, media, own, "tile")?.url ?? null;
   const aimFrom = useRef({ design, stageRatio, size: exportSize });
@@ -824,12 +821,11 @@ export function EffectsEditor({ works, media, share }: Props) {
           exporter={exporter}
           credits={creditLine}
           code={code}
-          prompt={prompt}
           aim={aim}
           playing={stillPlaying}
           onPlay={() => setPlaying(!stillPlaying)}
         />
-        {phone ? <ExportMore choice={exportChoice} exporter={exporter} phone onMockup={comesLater} onCopyLink={copyLinkNow} copyingLink={linkBusy} /> : null}
+        {phone ? <ExportMore choice={exportChoice} exporter={exporter} code={code} phone onCopyLink={copyLinkNow} copyingLink={linkBusy} /> : null}
       </>
     ),
   };
@@ -1059,7 +1055,7 @@ export function EffectsEditor({ works, media, share }: Props) {
         exportKind={exportChoice.kind}
         foot={
           <>
-            {section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} phone={phone} summary={summary} more={!phone} onMockup={comesLater} onCopyLink={copyLinkNow} copyingLink={linkBusy} /> : null}
+            {section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} code={code} phone={phone} more={!phone} onCopyLink={copyLinkNow} copyingLink={linkBusy} /> : null}
             {section === "image" && !phone ? <ViewAllFoot onViewAll={() => setSheetOpen(true)} /> : null}
           </>
         }

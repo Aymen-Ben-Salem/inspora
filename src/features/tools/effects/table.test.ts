@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { WIPE_SIZE } from "./effects/fogpane";
 import { EFFECT_CATEGORIES, EFFECTS, type EffectEntry, effectById, effectsIn } from "./table";
 
 // The spec's list of the 80 effects (`.scratch/image-effects/spec.md`, "Effects"), in its order.
@@ -98,5 +99,10 @@ describe("the effects table", () => {
       if (effect.kind) expect(keys.has(effect.kind), `${effect.id} kind`).toBe(true);
       expect(effect.ownColours && effect.colours.roles.length, `${effect.id} keeps the picture's colours`).toBeFalsy();
     }
+  });
+
+  it("gives Foggy window's wipe size the range the effect works it out with", () => {
+    const size = effectById("fogpane")!.settings.find((s) => s.key === "size");
+    expect(size?.type === "number" && { min: size.min, max: size.max, value: size.value }).toEqual(WIPE_SIZE);
   });
 });

@@ -1,4 +1,4 @@
-/*
+/*!
  * Heat glow's heat and colour ramp are derived from the heatmap shader of Paper Shaders
  * (https://github.com/paper-design/shaders, packages/shaders/src/shaders/heatmap.ts), licensed under the Apache License,
  * Version 2.0. Its NOTICE reads:

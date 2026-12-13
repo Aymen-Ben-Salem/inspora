@@ -9,6 +9,20 @@ import { RenderError } from "../errors";
 
 /** The font files, by weight. */
 export const MONO_FILES = { 400: "/tools/effects/fonts/dm-mono-400.woff2", 500: "/tools/effects/fonts/dm-mono-500.woff2" } as const;
+export type MonoFiles = Readonly<Record<keyof typeof MONO_FILES, string>>;
+
+/** Where the files are read from: the site's, or the data: URLs exported code carries them in (setMonoFiles). */
+let files: MonoFiles = MONO_FILES;
+
+/**
+ * Reads the files from elsewhere: the script the Code export carries holds them as data: URLs, so it loads nothing
+ * from Inspora. Called before any effect sets type.
+ */
+export function setMonoFiles(next: MonoFiles) {
+  if (next[400] === files[400] && next[500] === files[500]) return;
+  files = next;
+  load = null;
+}
 
 const FAMILY = "Inspora Effects Mono";
 /** Draws what DM Mono's Latin cut doesn't hold: text in other scripts uses the device's own font. */
@@ -29,7 +43,7 @@ function start(): Load | null {
   const fonts = fontSet();
   if (typeof FontFace === "undefined" || !fonts) return null;
   const entry: Load = { state: "loading", done: Promise.resolve() };
-  const faces = Object.entries(MONO_FILES).map(([weight, url]) => new FontFace(FAMILY, `url(${JSON.stringify(url)})`, { weight }));
+  const faces = Object.entries(files).map(([weight, url]) => new FontFace(FAMILY, `url(${JSON.stringify(url)})`, { weight }));
   entry.done = Promise.all(faces.map((face) => face.load())).then(
     (loaded) => {
       for (const face of loaded) fonts.add(face);
@@ -60,7 +74,7 @@ export async function monoFamily(wait = WAIT_MS): Promise<string> {
 /** A weight's file as bytes, for a file that carries its own type (ASCII's SVG). */
 export async function monoBytes(weight: keyof typeof MONO_FILES): Promise<Uint8Array> {
   try {
-    const response = await fetch(MONO_FILES[weight]);
+    const response = await fetch(files[weight]);
     if (!response.ok) throw new Error(String(response.status));
     return new Uint8Array(await response.arrayBuffer());
   } catch {

@@ -4,6 +4,7 @@ import { EFFECTS } from "../effects";
 import { lookById } from "../looks";
 import { type EffectProgram, type LookProgram, effectProgram, lookProgram } from "../renderer/catalog";
 import type { BackgroundDesign } from "../renderer/design";
+import { attribute, htmlCommentText, jsCommentText, jsValue, scriptText, templateLiteral } from "../../export/escape";
 import { cssStill } from "./css-still";
 
 // The Code export: a design as a page of its own (HTML), a React component, or a still in CSS. HTML and React carry
@@ -48,36 +49,9 @@ export function needsGlyphFont(design: Pick<BackgroundDesign, "effects">): boole
   return EFFECTS.some((effect) => effect.glyphs && on.has(effect.id));
 }
 
-// ---- escaping ---------------------------------------------------------------------------------------------
+// ---- escaping (shared with every tool's exports) -----------------------------------------------------------
 
-/** Text for inside an HTML comment: no "--", so nothing in it can end the comment or open another. */
-export const htmlCommentText = (text: string) => text.replace(/-(?=-)/g, "- ");
-
-/** Text for inside a JS block comment. */
-export const jsCommentText = (text: string) => text.replace(/\*\//g, "* /");
-
-/** A value as JS (JSON), safe inside a <script> element too. */
-/** U+2028 and U+2029: line breaks to old JS engines inside a string. */
-const LINE_BREAKS = new RegExp(`[${String.fromCharCode(0x2028, 0x2029)}]`, "g");
-
-export const jsValue = (value: unknown, indent = 2) => JSON.stringify(value, null, indent).replace(/</g, "\\u003c").replace(LINE_BREAKS, (ch) => `\\u${ch.charCodeAt(0).toString(16)}`);
-
-/** Text as a JS template literal, safe inside a <script> element too. */
-export function templateLiteral(text: string): string {
-  const body = text
-    .replace(/\\/g, "\\\\")
-    .replace(/`/g, "\\`")
-    .replace(/\$\{/g, "\\${")
-    .replace(/<\/(script)/gi, "<\\/$1")
-    .replace(/<!--/g, "<\\!--");
-  return `\`${body}\``;
-}
-
-/** Script text safe inside a <script> element. */
-const scriptText = (text: string) => text.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
-
-/** An attribute value. */
-const attribute = (text: string) => text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export { htmlCommentText, jsCommentText, jsValue, templateLiteral };
 
 // ---- what every kind says ----------------------------------------------------------------------------------
 

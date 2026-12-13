@@ -5,6 +5,7 @@ import type { Frame } from "../frames";
 import { lookById } from "../looks";
 import { LOOP_SECONDS, type BackgroundDesign } from "../renderer/design";
 import { type CodeDesign, type CodeRuntime, designUrl, jsValue, needsGlyphFont, shadersSource, toolUrl } from "./code";
+import { fenced, markdownText } from "../../export/escape";
 import { cssStill } from "./css-still";
 
 // The Prompt export: the design in words for a coding agent, with where it goes on the page and that place's
@@ -103,15 +104,7 @@ export function promptText(parts: PromptParts, escape: (text: string) => string 
   ].join("\n");
 }
 
-/** Markdown's specials in text from the catalog, so a title can't become a link, an image or HTML. */
-export const markdownText = (text: string) => text.replace(/[\\`*_[\]<>!]/g, (ch) => `\\${ch}`);
-
-/** A fenced block that no run of backticks inside it can close. */
-function fenced(language: string, body: string): string {
-  const longest = Math.max(0, ...(body.match(/`+/g) ?? []).map((run) => run.length));
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}${language}\n${body.trimEnd()}\n${fence}`;
-}
+export { markdownText };
 
 /** The .md file: the prompt, then the exact settings, the CSS still, the shaders and the renderer. */
 export function promptFile(parts: PromptParts, files: CodeRuntime): string {

@@ -9,9 +9,9 @@ const portIndex = args.findIndex(arg => arg === "--port" || arg === "-p");
 const port = Number(portIndex >= 0 ? args[portIndex + 1] :
   args.find(arg => arg.startsWith("--port="))?.slice(7) ?? process.env.PORT ?? 3000);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("A valid development port is required.");
-// Moving Backgrounds' standalone scripts (the renderer exported code carries), rebuilt whenever their sources change.
+// The tools' standalone scripts (what exported code carries), rebuilt whenever their sources change.
 const stopBundles = await buildToolsBundles({ watch: true }).catch(error => {
-  console.warn(`Moving Backgrounds bundles weren't built: ${error.message}`);
+  console.warn(`The tools' standalone bundles weren't built: ${error.message}`);
   return () => {};
 });
 // Pin the selected port so a busy server cannot silently create another one.

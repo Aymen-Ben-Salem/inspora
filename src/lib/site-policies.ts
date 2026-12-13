@@ -135,9 +135,21 @@ export const termsPolicy: SitePolicy = {
       "id": "tool-exports",
       "title": "Tool exports",
       "paragraphs": [
-        "You may use what you export from Inspora Tools (images, videos, code and prompts) in your own and your clients' sites, apps and other projects, commercial ones included.",
-        "Exported code includes Inspora's renderer and shaders. You may change it and ship it inside your projects. You may not sell or share it on its own, or as part of a background tool, template, library or service.",
-        "Parts made by others, such as code under the MIT License or a font under the SIL Open Font License, keep their own licences, which are named in the files."
+        "You may use what you export from Inspora Tools (images, videos, SVG and text files, zoom clips, code and prompts) in your own and your clients' sites, apps and other projects, commercial ones included.",
+        "Exported code includes Inspora's renderer, effects and shaders. You may change it and ship it inside your projects. You may not sell or share it on its own, or as part of a tool, template, library or service for making backgrounds or image effects.",
+        "Parts made by others, such as code under the MIT or Apache License or a font under the SIL Open Font License, keep their own licences. Exported files name them, and they are listed under Open-source notices."
+      ]
+    },
+    {
+      "id": "open-source",
+      "title": "Open-source notices",
+      "paragraphs": [
+        "Inspora Tools are built with work that others share under open licences. Each keeps its licence, and its notice travels inside any exported code that holds it.",
+        "Image Effects' text fonts are 82 families from the Google Fonts collection, each kept with its copyright notice and licence file. Under the SIL Open Font License 1.1: Archivo Black, Syne, Unbounded, Anton, Bebas Neue, Oswald, Dela Gothic One, Climate Crisis, Bowlby One, Rubik Mono One, Monoton, Bungee, Righteous, Krona One, Michroma, Shrikhand, Abril Fatface, Bagel Fat One, Orbitron, Audiowide, Alfa Slab One, Chakra Petch, Lobster, Space Grotesk, Inter, Manrope, DM Sans, Plus Jakarta Sans, Outfit, Sora, Geist, Figtree, Onest, Bricolage Grotesque, Instrument Sans, Hanken Grotesk, Schibsted Grotesk, Montserrat, Poppins, Archivo, Familjen Grotesk, Instrument Serif, Playfair Display, Fraunces, DM Serif Display, EB Garamond, Cormorant Garamond, Libre Caslon Text, Young Serif, Bodoni Moda, Gloock, Italiana, Newsreader, Libre Baskerville, Crimson Pro, DM Serif Text, Silkscreen, Press Start 2P, VT323, Pixelify Sans, Jersey 10, Tiny5, DotGothic16, Workbench, Doto, Sixtyfour, Micro 5, Space Mono, JetBrains Mono, IBM Plex Mono, Geist Mono, DM Mono, Major Mono Display, Fira Code, Martian Mono, Caveat, Pacifico, Dancing Script and Nothing You Could Do. Under the Apache License 2.0: Permanent Marker, Homemade Apple and Rock Salt.",
+        "Image Effects' Typewriter, Receipt, Stamp and other effects set type in DM Mono, Copyright 2020 The DM Mono Project Authors, and Moving Backgrounds' ASCII effect draws in Inter, Copyright 2016 The Inter Project Authors, both under the SIL Open Font License 1.1.",
+        "Image Effects' Heat glow is derived from the heatmap shader of Paper Shaders, Copyright 2026 Paper, under the Apache License 2.0 (Powered by Paper Shaders: https://shaders.paper.design). Fuse beads' colours come from beadcolors, Copyright (c) 2020 maxcleme, under the MIT License. Dither's Sweetie 16 palette is by GrafxKid.",
+        "Moving Backgrounds' renderer uses the Hash without Sine functions, Copyright (c) 2014 David Hoskins, under the MIT License.",
+        "Video and image files are made with mp4-muxer, Copyright (c) 2023 Vanilagy, webm-muxer, Copyright (c) 2022 Vanilagy, and gifenc, Copyright (c) 2017 Matt DesLauriers, each under the MIT License, and with jSquash's WebP encoder, under the Apache License 2.0, which is built on libwebp, Copyright (c) 2010 Google Inc., under the BSD 3-Clause License."
       ]
     },
     {

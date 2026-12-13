@@ -18,6 +18,8 @@ import { fieldOf, readGrid } from "../engine/helpers/read";
  */
 type Retro = { readonly ramp?: true; readonly colours: readonly string[]; readonly decide?: readonly string[]; readonly rgb?: true };
 
+/*! Dither's Sweetie 16 palette is by GrafxKid: https://lospec.com/palette-list/sweetie-16 */
+
 /** The machines' own colours. A ramp is matched by tone, as the hardware did; the others by colour. */
 export const RETRO: Readonly<Record<string, Retro>> = {
   gameboy: { ramp: true, colours: ["#0f380f", "#306230", "#8bac0f", "#9bbc0f"] },

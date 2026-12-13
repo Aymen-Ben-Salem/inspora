@@ -62,6 +62,12 @@ export const SAFARI_CASES: readonly { name: string; layers: LayerSpec[] }[] = [
   { name: "glass-frosted", layers: [{ effect: "reeded", values: { glass: "frosted", ribs: 12, depth: 0.6 } }] },
   { name: "focus", layers: [{ effect: "focus" }] },
   { name: "focus-radial", layers: [{ effect: "focus", values: { shape: "radial", amount: 1 } }] },
+  // ticket 18: these upload their drawings as canvases (straight alpha), where Safari has read bitmaps back differently
+  { name: "plate", layers: [{ effect: "plate" }] },
+  { name: "photogram", layers: [{ effect: "photogram" }] },
+  { name: "palette", layers: [{ effect: "palette" }] },
+  { name: "vhs", layers: [{ effect: "vhs" }] },
+  { name: "tracker", layers: [{ effect: "tracker" }] },
   { name: "stack", layers: [{ effect: "dither", values: { detail: 50 } }, { effect: "reeded", values: { ribs: 12 }, blend: "multiply", opacity: 0.8 }, { effect: "halftone", blend: "screen", mask: { kind: "spot" } }] },
 ];
 

@@ -11,6 +11,7 @@ on:
     paths:
       - .github/workflows/safari-check.yml
       - scripts/safari-check/**
+      - src/features/tools/effects/engine/testing/jobs.ts
 
 permissions:
   contents: read

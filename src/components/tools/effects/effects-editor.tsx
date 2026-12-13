@@ -61,6 +61,8 @@ import type { TextBox } from "@/features/tools/effects/engine";
 import { OPENING_IMAGE } from "@/features/tools/effects/library";
 import { scaledNote } from "@/features/tools/effects/pictures/intake";
 import { presetName } from "@/features/tools/effects/presets";
+import { type Aim, defaultAim } from "@/features/tools/effects/export/zoom";
+import { fitFraming } from "@/features/tools/effects/stage";
 import { readDesign } from "@/features/tools/effects/stored";
 import { remix, variations } from "@/features/tools/effects/takes";
 import { effectById } from "@/features/tools/effects/table";
@@ -76,7 +78,8 @@ import styles from "../tools.module.css";
 import { AdjustPanel } from "./adjust-panel";
 import { ColoursPanel, shuffleChange } from "./colours-panel";
 import type { EditorApi } from "./editor-api";
-import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportMore, ExportOptions, codeText, exportSummary, imageFormat, promptText } from "./export-panel";
+import { AimBox, startingAim } from "./aim-box";
+import { EXPORT_DEFAULT, type ExportChoice, ExportActions, ExportMore, ExportOptions, codeText, mockupSummary, promptText } from "./export-panel";
 import { ImagePanel, LibrarySheet, ViewAllFoot } from "./image-panel";
 import { useOwnImages } from "./own-images";
 import { enginePicture, pictureColours, pictureSource } from "./pictures";
@@ -85,6 +88,7 @@ import { type SidebarView, useSidebar } from "./sidebar";
 import { Stage, type StageTool } from "./stage";
 import { TextPanel } from "./text-panel";
 import { Tile } from "./tiles";
+import { useEffectsExport } from "./use-export";
 import fx from "./effects.module.css";
 
 // The Image Effects editor (ticket 05): the reviewed mockup's layout and controls on the real engine. The design and its
@@ -201,6 +205,9 @@ export function EffectsEditor({ works, media }: Props) {
   const [draftOpen, setDraftOpen] = useState(false);
   const [exportChoice, setExportChoice] = useState<ExportChoice>(EXPORT_DEFAULT);
   const [stageRatio, setStageRatio] = useState(16 / 9);
+  // the zoom clip: where its camera ends, for the picture it was set on, and whether Play shows the move
+  const [aimed, setAimed] = useState<{ key: string; aim: Aim } | null>(null);
+  const [playing, setPlaying] = useState(false);
   // how the engine laid the text blocks out on the stage: the Text panel's positions place them by it
   const [textBoxes, setTextBoxes] = useState<readonly TextBox[]>([]);
   const [viewer, setViewer] = useState<number | null>(null);
@@ -229,7 +236,7 @@ export function EffectsEditor({ works, media }: Props) {
   const commit = useCallback(() => dispatch({ type: "commit" }), []);
   const cancel = useCallback(() => dispatch({ type: "cancel" }), []);
   const step = useCallback((type: "undo" | "redo") => run({ type }), [run]);
-  // the export's buttons, until ticket 15 wires them
+  // Code, Prompt and Copy link, until their tickets
   const comesLater = useCallback((what: string) => say(`Mockup: ${what} comes later.`), [say]);
   // The picked layer: the one chosen, else the top one.
   const layer = design.layers.find((l) => l.id === pickedId) ?? design.layers.at(-1) ?? null;
@@ -608,7 +615,48 @@ export function EffectsEditor({ works, media }: Props) {
   // ---- export ----
   const code = useMemo(() => codeText(design, exportChoice.code), [design, exportChoice.code]);
   const prompt = useMemo(() => promptText(design, creditLine), [design, creditLine]);
-  const summary = exportSummary(exportChoice, design, pictureSize, stageRatio, prompt);
+  const summary = mockupSummary(exportChoice, design, prompt);
+  // the export draws the design as it is kept, never one being tried
+  const exportRef = orOpening(design.picture);
+  const exportSize = pictureSource(exportRef, media, own, "full") ?? { w: pictureSize.w, h: pictureSize.h };
+  const exportPicture = enginePicture(exportRef, media, own, "full");
+  const exportOpen = section === "export" && panelShown;
+  const videoOpen = exportOpen && exportChoice.kind === "video" && viewer === null;
+  const aimKey = exportPicture?.key ?? "";
+  const aim = aimed?.key === aimKey ? aimed.aim : defaultAim({ x: 0.5, y: 0.5 });
+  const exporter = useEffectsExport({
+    design,
+    choice: exportChoice,
+    credits,
+    open: exportOpen,
+    picture: exportPicture,
+    pictureSize: { w: exportSize.w, h: exportSize.h },
+    stageRatio,
+    media,
+    aim,
+    say,
+  });
+  // a new picture's box starts around its detail, as the frame shows it
+  const tileUrl = pictureSource(exportRef, media, own, "tile")?.url ?? null;
+  const aimFrom = useRef({ design, stageRatio, size: exportSize });
+  useLayoutEffect(() => {
+    aimFrom.current = { design, stageRatio, size: exportSize };
+  });
+  const needsAim = videoOpen && aimed?.key !== aimKey && tileUrl !== null;
+  useEffect(() => {
+    if (!needsAim || !tileUrl) return;
+    let live = true;
+    const { design, stageRatio, size } = aimFrom.current;
+    const box = { w: stageRatio, h: 1 };
+    void startingAim(tileUrl, size, box, fitFraming(design.framing, box, size)).then((found) => {
+      if (live) setAimed({ key: aimKey, aim: found ?? defaultAim({ x: 0.5, y: 0.5 }) });
+    });
+    return () => {
+      live = false;
+    };
+  }, [needsAim, tileUrl, aimKey]);
+  // Play stops when Video closes
+  const stillPlaying = playing && videoOpen;
 
   // ---- what each tab shows ----
   const panelTop: ReactNode =
@@ -621,8 +669,21 @@ export function EffectsEditor({ works, media }: Props) {
     text: () => <TextPanel api={api} selected={selectedText} onSelect={setSelectedText} textArea={textArea} onAdd={addTextBlock} onDelete={deleteText} boxes={textBoxes} aspect={stageRatio} media={media} />,
     export: () => (
       <>
-        <ExportOptions design={design} picture={pictureSize} stageRatio={stageRatio} choice={exportChoice} onChange={setExportChoice} credits={creditLine} code={code} prompt={prompt} />
-        {phone ? <ExportMore choice={exportChoice} phone onMockup={comesLater} /> : null}
+        <ExportOptions
+          design={design}
+          picture={exportSize}
+          stageRatio={stageRatio}
+          choice={exportChoice}
+          onChange={setExportChoice}
+          exporter={exporter}
+          credits={creditLine}
+          code={code}
+          prompt={prompt}
+          aim={aim}
+          playing={stillPlaying}
+          onPlay={() => setPlaying(!stillPlaying)}
+        />
+        {phone ? <ExportMore choice={exportChoice} exporter={exporter} phone onMockup={comesLater} /> : null}
       </>
     ),
   };
@@ -789,7 +850,11 @@ export function EffectsEditor({ works, media }: Props) {
               onCommit={commit}
               onCancel={cancel}
               onShape={setStageRatio}
-            />
+            >
+              {videoOpen && !comparing && !trial ? (
+                <AimBox aim={aim} onAim={(next) => setAimed({ key: aimKey, aim: next })} playing={stillPlaying} move={exportChoice.move} seconds={exportChoice.seconds} onPlayed={() => setPlaying(false)} />
+              ) : null}
+            </Stage>
           }
         >
           {trial && !fullscreen ? (
@@ -848,7 +913,7 @@ export function EffectsEditor({ works, media }: Props) {
         exportKind={exportChoice.kind}
         foot={
           <>
-            {section === "export" ? <ExportActions choice={exportChoice} summary={summary} format={imageFormat(exportChoice, design)} more={!phone} onMockup={comesLater} /> : null}
+            {section === "export" ? <ExportActions choice={exportChoice} exporter={exporter} phone={phone} summary={summary} more={!phone} onMockup={comesLater} /> : null}
             {section === "image" && !phone ? <ViewAllFoot onViewAll={() => setSheetOpen(true)} /> : null}
           </>
         }

@@ -180,6 +180,13 @@
 .loading { position: absolute; inset: 0; background: linear-gradient(100deg, var(--well) 30%, #fafafa 50%, var(--well) 70%) 0 0 / 200% 100%; animation: fx-shimmer 1.2s linear infinite; }
 @keyframes fx-shimmer { to { background-position: -200% 0; } }
 /* Split for X: X's gap between the parts. */
+/* The zoom clip's end, while Video shows: dragged to move, by its corner to size (aim-box.tsx). */
+.aimBox { position: absolute; z-index: 3; border: 1.5px solid #fff; border-radius: 4px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35); cursor: move; touch-action: none; }
+.aimBox:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.aimBox[data-playing] { visibility: hidden; }
+.aimZoom { position: absolute; top: 6px; left: 6px; padding: 1px 6px; color: #fff; font-size: 11px; font-weight: 550; font-variant-numeric: tabular-nums; background: rgb(0 0 0 / 0.55); border-radius: 4px; pointer-events: none; }
+.aimCorner { position: absolute; right: -9px; bottom: -9px; width: 18px; height: 18px; background: #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35); cursor: nwse-resize; touch-action: none; }
+@media (pointer: coarse) { .aimCorner { right: -14px; bottom: -14px; width: 28px; height: 28px; } }
 .seam { position: absolute; top: 0; bottom: 0; z-index: 1; background: var(--desk); pointer-events: none; }
 /* A text block crossing the frame's middle snaps to it, and a line says so. */
 .guide { position: absolute; z-index: 2; background: #fff; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.4); pointer-events: none; }

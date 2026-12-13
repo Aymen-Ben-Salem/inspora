@@ -8,6 +8,7 @@ import {
 } from "@/features/tools/backgrounds/effects";
 import { LOOKS, isLookId, lookById, type LookId } from "@/features/tools/backgrounds/looks";
 import { LOOP_SECONDS, lookDesign, queueStill, type BackgroundDesign } from "@/features/tools/backgrounds/renderer";
+import { MenuSelect } from "../menu-select";
 import { LiveCanvas, cssStill, type LiveCanvasHandle } from "./live-canvas";
 import own from "./effects-sheet.module.css";
 import s from "./looks-sheet.module.css";
@@ -90,23 +91,14 @@ export function EffectsSheet() {
         <div className={s.controls}>
           <div className={s.group}>
             <h3>Sample</h3>
-            <label className={own.select}>
-              <span>Look</span>
-              <select value={look.id} onChange={(event) => show({ look: event.target.value as LookId, stack: shown.stack })}>
-                {LOOKS.map((candidate) => (
-                  <option key={candidate.id} value={candidate.id}>{candidate.name}</option>
-                ))}
-              </select>
-            </label>
-            <label className={own.select}>
-              <span>Tiles on</span>
-              <select value={tilesOn} onChange={(event) => setTilesOn(event.target.value as TilesOn)}>
-                <option value="picture">The picture’s look</option>
-                {LOOKS.map((candidate) => (
-                  <option key={candidate.id} value={candidate.id}>{candidate.name}</option>
-                ))}
-              </select>
-            </label>
+            <div className={own.select}>
+              <span aria-hidden="true">Look</span>
+              <MenuSelect label="Look" value={look.id} options={LOOKS.map((candidate) => ({ value: candidate.id, label: candidate.name }))} onChange={(id) => show({ look: id, stack: shown.stack })} />
+            </div>
+            <div className={own.select}>
+              <span aria-hidden="true">Tiles on</span>
+              <MenuSelect<TilesOn> label="Tiles on" value={tilesOn} options={[{ value: "picture", label: "The picture’s look" }, ...LOOKS.map((candidate) => ({ value: candidate.id, label: candidate.name }))]} onChange={setTilesOn} />
+            </div>
             <Slider label="Speed" min={0} max={2} value={speed} onChange={setSpeed} />
             <div className={s.row}>
               <button type="button" className={s.button} aria-pressed={mirror[0]} onClick={() => setMirror([!mirror[0], mirror[1]])}>Mirror left–right</button>

@@ -1082,7 +1082,7 @@
 @media (prefers-reduced-motion: reduce) { .popover { animation: none; } .blobs { transition: none; } }
 
 /* Under the centred frame button, centred on the toolbar ("translate" leaves "transform" to the pop-in). */
-.popFrame { top: calc(100% + 6px); left: 50%; width: min(452px, 100%); max-height: calc(100dvh - 140px); overflow-y: auto; translate: -50% 0; }
+.popFrame { top: calc(100% + 6px); left: 50%; width: min(500px, 100%); max-height: calc(100dvh - 140px); overflow-y: auto; translate: -50% 0; }
 /* The shape menu drops over the panel (never the stage) and scrolls inside itself. */
 .popShapes { top: calc(100% - 2px); left: 12px; right: 12px; max-height: min(640px, calc(100dvh - 236px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .popShapes .optionGroup h3 { margin: 0; padding: 6px 8px 8px; font-weight: 400; }
@@ -1094,7 +1094,7 @@
   font-size: var(--archive-menu-size, 14px);
   letter-spacing: 0.2px;
   background: #fafafa;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--hairline, #ebebeb);
   border-radius: var(--archive-menu-radius, 3px);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.05);
   animation-duration: 150ms;
@@ -1135,6 +1135,36 @@
 .menuList .optionGrid[data-columns="list"] .option::after { content: "✓"; flex: none; width: 10px; visibility: hidden; }
 .menuList .optionGrid[data-columns="list"] .option[aria-selected="true"]::after { visibility: visible; }
 
+/* A setting's menu (menu-select.tsx): its button shows the choice now; the menu drops under it, across its width, or
+   over it where the panel has no room below. */
+.menuSelect { position: relative; display: block; min-width: 0; }
+.menuSelectButton {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px 0 10px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.06);
+  cursor: pointer;
+}
+.menuSelectButton > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menuSelectButton > svg { color: var(--muted); transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.menuSelectButton[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--ink); }
+.menuSelectButton[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.menuSelectButton:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.popSelect { top: calc(100% + 6px); right: 0; width: max-content; min-width: 100%; max-width: min(320px, calc(100vw - 32px)); max-height: min(360px, calc(100dvh - 200px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.popSelectUp { top: auto; bottom: calc(100% + 6px); transform-origin: bottom center; }
+.popSelect .listName { font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .menuSelectButton > svg { transition: none; } }
+
 .optionGrid[data-columns="menu"] { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .optionGrid[data-columns="menu"] .option {
   display: grid;
@@ -1148,6 +1178,9 @@
 }
 .optionGrid[data-columns="menu"] .option:hover { background: var(--surface); }
 .optionGrid[data-columns="menu"] .option[aria-selected="true"] { background: #f4f4f4; }
+/* Backgrounds' Shape menu in Inspora's menu look: flat rows over the sliding highlight. */
+.popMenu .optionGrid[data-columns="menu"] .option { border-radius: var(--archive-menu-radius, 3px); }
+.popMenu .optionGrid[data-columns="menu"] .option:hover, .popMenu .optionGrid[data-columns="menu"] .option[aria-selected="true"] { background: transparent; }
 .menuThumb { display: block; width: 48px; height: 34px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06); }
 .menuText { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .menuText b { font-size: 13px; font-weight: 500; }
@@ -1157,26 +1190,31 @@
 .option[aria-selected="true"] .menuCheck { opacity: 1; }
 
 .frameMenu { display: flex; flex-direction: column; }
-.frameCols { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 8px; }
-.frameCol { display: flex; flex-direction: column; }
-.frameHead { margin: 0; padding: 6px 8px 6px; color: var(--muted); font-size: 12px; font-weight: 500; }
+/* The frames as Inspora's menu rows (popMenu): plain rows, the grey highlight sliding under them (menu-highlight.tsx),
+   a check on the chosen one. */
+.frameCols { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 0 4px; }
+.frameCol { position: relative; z-index: 1; display: flex; flex-direction: column; }
+.frameHead { margin: 0; padding: 8px 10px 4px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .frameCol button {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 8px;
-  color: var(--ink);
+  min-height: var(--archive-menu-item-height, 41px);
+  padding: 5px 12px 5px 10px;
+  color: rgb(38 38 38 / 0.8);
   text-align: left;
   background: transparent;
-  border-radius: 8px;
+  border-radius: var(--archive-menu-radius, 3px);
   cursor: pointer;
+  transition: color 150ms ease;
 }
-.frameCol button:hover { background: var(--surface); }
-.frameCol button[aria-checked="true"] { background: var(--surface); box-shadow: inset 0 0 0 1px var(--ink); }
-.frameCol button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.frameCol button::after { content: "✓"; flex: none; width: 10px; margin-left: auto; visibility: hidden; }
+.frameCol button:hover, .frameCol button[aria-checked="true"] { color: #262626; }
+.frameCol button[aria-checked="true"]::after { visibility: visible; }
+.frameCol button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .frameCol .glyphBox { color: var(--muted); }
 .frameCol button[aria-checked="true"] .glyphBox, .frameCol button:hover .glyphBox { color: var(--ink); }
-.frameText { display: flex; flex-direction: column; font-size: 13px; font-weight: 500; line-height: 1.3; }
+.frameText { display: flex; flex-direction: column; font-size: 13px; font-weight: 400; line-height: 1.3; white-space: nowrap; }
 .frameText small { color: var(--muted); font-size: 12px; font-weight: 400; }
 
 .popoverHead { display: flex; align-items: flex-start; gap: 12px; padding: 16px 16px 10px 20px; }
@@ -1318,12 +1356,11 @@
 /* ---------- feel: presses, tooltips, reduced motion ---------- */
 /* Everything you press gives a little under your finger, then springs back. */
 .toolButton, .primary, .textButton, .iconButton, .segmented button, .swatch, .shapeSelect,
-.stageControls button, .headAction, .frameCol button, .optionGroup h3 button {
+.stageControls button, .headAction, .optionGroup h3 button {
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .toolButton:active:not(:disabled), .primary:active, .textButton:active:not(:disabled), .iconButton:active:not(:disabled),
 .segmented button:active, .swatch:active, .stageControls button:active, .headAction:active:not(:disabled),
-.frameCol button:active { transform: scale(0.95); }
 .shapeSelect:active { transform: scale(0.985); }
 .option .tileThumb, .option .paletteStrip { transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 120ms ease; }
 .option:active .tileThumb, .option:active .paletteStrip { transform: scale(0.96); }
@@ -1467,6 +1504,8 @@
   .optionGrid[data-columns="names"] { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
   .optionGrid[data-columns="names"] .option, .optionGrid[data-columns="list"] .option { min-height: 44px; justify-content: center; }
   .menuList .optionGrid[data-columns="list"] .option { min-height: 48px; padding: 0 12px; justify-content: space-between; }
+  .menuSelectButton { height: 44px; font-size: 16px; }
+  .popSelect .listName { font-size: 16px; }
   .tileName { font-size: 13px; }
   .tileMeta { font-size: 12px; }
   .optionGrid[data-columns="small"] .tileName { font-size: 12px; }
@@ -1477,6 +1516,7 @@
   .frameCols { padding: 0; gap: 8px; }
   .frameHead { padding-left: 0; }
   .frameCol button { min-height: 52px; padding: 6px; }
+  .frameText { white-space: normal; }
   .customSize { flex-wrap: wrap; padding: 12px 0 0; }
   .customSize .frameHead { flex-basis: 100%; }
   .customSize input { width: 110px; }

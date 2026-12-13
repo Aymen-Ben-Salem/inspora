@@ -162,7 +162,7 @@ export function TextPanel({ api, selected, onSelect, textArea, onAdd, onDelete, 
       <Group title="Type">
         <div className={fx.fontRow}>
           <Row label="Font">
-            <button ref={fontButton} type="button" className={fx.fontButton} aria-haspopup="dialog" aria-expanded={fontOpen} aria-label={`Font: ${font?.family}. Choose another`} onClick={() => (fontOpen ? closeFont() : setFontOpen(true))}>
+            <button ref={fontButton} type="button" className={`${styles.menuSelectButton} ${fx.fontButton}`} aria-haspopup="dialog" aria-expanded={fontOpen} aria-label={`Font: ${font?.family}. Choose another`} onClick={() => (fontOpen ? closeFont() : setFontOpen(true))}>
               {font ? <FontName font={font} media={media} /> : null}
               <ChevronDown size={14} aria-hidden="true" />
             </button>

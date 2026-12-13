@@ -3,6 +3,7 @@
 import { type CSSProperties, type ReactNode, useId, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { choiceControl, valueLabel } from "@/features/tools/effects/settings-form";
+import { MenuSelect } from "../menu-select";
 import { chooseRadio } from "../picker";
 import { useTouchSlider } from "../touch-slider";
 import styles from "../tools.module.css";
@@ -46,7 +47,6 @@ export function WordField({ label, name, tip, value, maxLength, onLive, onCommit
 
 /** Up to three choices as a switch of buttons, more as a menu (or as `menu` says). */
 export function Choice({ label, name, tip, value, options, menu, onChange }: { label: string; name?: string; tip?: string; value: string; options: readonly { value: string; label: string }[]; menu?: boolean; onChange: (value: string) => void }) {
-  const id = useId();
   const tipId = useId();
   if (!(menu ?? choiceControl(options.length) === "menu")) {
     const at = Math.max(0, options.findIndex((o) => o.value === value));
@@ -64,13 +64,8 @@ export function Choice({ label, name, tip, value, options, menu, onChange }: { l
   }
   return (
     <div className={fx.menuRow}>
-      <label htmlFor={id} className={styles.fieldLabel}>{label}</label>
-      <span className={fx.select}>
-        <select id={id} aria-label={name ?? label} aria-describedby={tip ? tipId : undefined} value={value} onChange={(event) => onChange(event.target.value)}>
-          {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
-        <ChevronDown size={14} aria-hidden="true" />
-      </span>
+      <span className={styles.fieldLabel} aria-hidden="true">{label}</span>
+      <MenuSelect label={name ?? label} value={value} options={options} describedBy={tip ? tipId : undefined} onChange={onChange} />
       {tip ? <Tip id={tipId} tip={tip} /> : null}
     </div>
   );

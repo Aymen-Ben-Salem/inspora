@@ -7,10 +7,23 @@ import styles from "./tools.module.css";
 // to the row under the pointer or the focus, and rests on the chosen one. Put it first inside a menu styled
 // `styles.popMenu`; it finds its rows itself.
 
-/** Where `row` sits within the element the highlight is placed in, scrolled content included. */
+/**
+ * Where `row` sits within the element the highlight is placed in, scrolled content included. From layout offsets, not
+ * on-screen boxes: the menu opens with a small scale, which would shift a row far down a long list by a whole row.
+ */
 function placeOf(row: HTMLElement, base: HTMLElement) {
-  const r = row.getBoundingClientRect(), b = base.getBoundingClientRect();
-  return { top: r.top - b.top + base.scrollTop - base.clientTop, left: r.left - b.left + base.scrollLeft - base.clientLeft, width: r.width, height: r.height };
+  let top = 0, left = 0;
+  let at: Element | null = row;
+  while (at instanceof HTMLElement && at !== base) {
+    top += at.offsetTop;
+    left += at.offsetLeft;
+    at = at.offsetParent;
+  }
+  if (at !== base) {
+    const r = row.getBoundingClientRect(), b = base.getBoundingClientRect();
+    return { top: r.top - b.top + base.scrollTop - base.clientTop, left: r.left - b.left + base.scrollLeft - base.clientLeft, width: r.width, height: r.height };
+  }
+  return { top, left, width: row.offsetWidth, height: row.offsetHeight };
 }
 
 /** The sliding highlight of a menu whose rows match `rows`. */

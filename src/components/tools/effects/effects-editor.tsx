@@ -68,6 +68,7 @@ import { effectById } from "@/features/tools/effects/table";
 import { codeFromHash } from "@/features/tools/code/base64url";
 import { encodeDesign } from "@/features/tools/effects/code/link";
 import { moveRadio, Option, OptionGroup, Picker, usePhone, useWide } from "../picker";
+import { MenuHighlight } from "../menu-highlight";
 import { keptValue, useWriteBehind } from "../browser-storage";
 import { ExportKinds } from "../export-frame";
 import { useApple, useEditorKeys, useTipsOff } from "../keys";
@@ -912,9 +913,10 @@ export function EffectsEditor({ works, media, share }: Props) {
             {splitParts(design.frame) ? `Split · ${splitParts(design.frame)}` : frameName(design.frame)}
             <ChevronDown size={14} aria-hidden="true" />
           </button>
-          <Picker open={frameOpen} onClose={closeFrame} title="Frame" description="Export sizes follow the frame." className={styles.popFrame} returnFocus={frameTrigger} bare>
+          <Picker open={frameOpen} onClose={closeFrame} title="Frame" description="Export sizes follow the frame." className={`${styles.popMenu} ${styles.popFrame}`} returnFocus={frameTrigger} bare>
             <div className={styles.frameMenu}>
               <div className={styles.frameCols} role="radiogroup" aria-label="Frame" onKeyDown={moveRadio}>
+                {phone ? null : <MenuHighlight rows='[role="radio"]' />}
                 <div className={styles.frameCol}>
                   <p className={styles.frameHead}>Frame</p>
                   {FRAMES.map((f) => frameOption(f.id, f.label, f.use))}

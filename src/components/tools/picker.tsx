@@ -51,7 +51,8 @@ export function Picker({
   open: boolean;
   onClose: () => void;
   title: string;
-  description: string;
+  /** The line under the title (a phone's sheet, or a desktop popover that isn't `bare`). */
+  description?: string;
   className?: string;
   returnFocus?: RefObject<HTMLElement | null>;
   /** No title block on desktop (the menu explains itself); the title still names the dialog. */
@@ -122,7 +123,7 @@ export function Picker({
       <div className={styles.popoverHead}>
         <div>
           <h2 id={titleId}>{title}</h2>
-          <p>{description}</p>
+          {description ? <p>{description}</p> : null}
         </div>
         <button type="button" data-picker-close aria-label="Close" className={styles.iconButton} onClick={() => { onClose(); returnFocus?.current?.focus(); }}>
           <X size={16} aria-hidden="true" />
@@ -271,6 +272,7 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
  * A named grid of options. With `count`, the name becomes a button that folds the group away. With
  * `onPreviewEnd`, options can be tried by hovering (see `Option`), and leaving the grid ends the try.
  * `forceOpen` shows the options whatever the fold (search results), and `hidden` hides the whole group.
+ * `labelHidden` keeps the name for screen readers only (a menu of one setting, whose button already names it).
  */
 export function OptionGroup({
   label,
@@ -279,6 +281,7 @@ export function OptionGroup({
   count,
   forceOpen,
   hidden,
+  labelHidden,
   onPreviewEnd,
   children,
 }: {
@@ -288,6 +291,7 @@ export function OptionGroup({
   count?: number;
   forceOpen?: boolean;
   hidden?: boolean;
+  labelHidden?: boolean;
   onPreviewEnd?: () => void;
   children: ReactNode;
 }) {
@@ -306,7 +310,7 @@ export function OptionGroup({
           </button>
         </h3>
       ) : (
-        <h3 id={id}>{label}</h3>
+        <h3 id={id} className={labelHidden ? styles.srOnly : undefined}>{label}</h3>
       )}
       {open ? (
         <div id={`${id}-options`} role="listbox" aria-labelledby={id} aria-multiselectable={multiple || undefined} aria-orientation="horizontal" className={styles.optionGrid} data-columns={columns} onKeyDown={moveFocus} onPointerLeave={onPreviewEnd}>

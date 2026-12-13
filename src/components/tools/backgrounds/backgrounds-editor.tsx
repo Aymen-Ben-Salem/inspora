@@ -81,6 +81,7 @@ import { chooseRadio, moveRadio, OWN_DISABLED_STATE, Group, Option, OptionGroup,
 import { useToolsAccount } from "../tools-account";
 import { useTouchSlider } from "../touch-slider";
 import { ColourPicker } from "../colour-picker";
+import { MenuHighlight } from "../menu-highlight";
 import { useDismiss } from "../dismiss";
 import { ExportKinds } from "../export-frame";
 import { useApple, useEditorKeys, useTipsOff } from "../keys";
@@ -957,38 +958,41 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
         </span>
         <ChevronDown size={16} aria-hidden="true" />
       </button>
-      <Picker open={shapeOpen} onClose={closeShape} title="Shapes" description="Every shape keeps your colours and settings." className={styles.popShapes} returnFocus={shapeTrigger} bare>
+      <Picker open={shapeOpen} onClose={closeShape} title="Shapes" description="Every shape keeps your colours and settings." className={`${styles.popMenu} ${styles.popShapes}`} returnFocus={shapeTrigger} bare>
         {shapeOpen ? (
-          <OptionGroup label={phone ? `${LOOKS.length} shapes` : `${LOOKS.length} shapes · hover to try one`} columns="menu" onPreviewEnd={leaveTrial}>
-            {LOOKS.map((l, i) => {
-              const form = l.shapeAfter;
-              const by = form ? (works[form.post]?.creator.name ?? form.creator.name) : undefined;
-              return (
-                <Option
-                  key={l.id}
-                  label={`${l.name}${by ? `, after ${by}` : ""}: ${l.about}`}
-                  selected={design.look === l.id}
-                  focusable={i === firstFocusable(LOOKS, (x) => x.id === design.look)}
-                  onPreview={() => tryOn(l.name, { ...design, ...lookPatch(l.id) })}
-                  onSelect={() => {
-                    edit(lookPatch(l.id));
-                    setOfferFor(l.id);
-                    setShapeOpen(false);
-                    shapeTrigger.current?.focus();
-                  }}
-                >
-                  {/* each shape at its defaults in its own colours (hovering tries it in yours) */}
-                  <Still design={lookDesign(l, 0)} className={styles.menuThumb} width={112} height={80} />
-                  <span className={styles.menuText}>
-                    <b>{l.name}</b>
-                    <span>{l.about}</span>
-                    {by ? <small>Shape after {by}</small> : null}
-                  </span>
-                  <Check size={16} className={styles.menuCheck} aria-hidden="true" />
-                </Option>
-              );
-            })}
-          </OptionGroup>
+          <div className={styles.menuList}>
+            {phone ? null : <MenuHighlight />}
+            <OptionGroup label={phone ? `${LOOKS.length} shapes` : `${LOOKS.length} shapes · hover to try one`} columns="menu" onPreviewEnd={leaveTrial}>
+              {LOOKS.map((l, i) => {
+                const form = l.shapeAfter;
+                const by = form ? (works[form.post]?.creator.name ?? form.creator.name) : undefined;
+                return (
+                  <Option
+                    key={l.id}
+                    label={`${l.name}${by ? `, after ${by}` : ""}: ${l.about}`}
+                    selected={design.look === l.id}
+                    focusable={i === firstFocusable(LOOKS, (x) => x.id === design.look)}
+                    onPreview={() => tryOn(l.name, { ...design, ...lookPatch(l.id) })}
+                    onSelect={() => {
+                      edit(lookPatch(l.id));
+                      setOfferFor(l.id);
+                      setShapeOpen(false);
+                      shapeTrigger.current?.focus();
+                    }}
+                  >
+                    {/* each shape at its defaults in its own colours (hovering tries it in yours) */}
+                    <Still design={lookDesign(l, 0)} className={styles.menuThumb} width={112} height={80} />
+                    <span className={styles.menuText}>
+                      <b>{l.name}</b>
+                      <span>{l.about}</span>
+                      {by ? <small>Shape after {by}</small> : null}
+                    </span>
+                    <Check size={16} className={styles.menuCheck} aria-hidden="true" />
+                  </Option>
+                );
+              })}
+            </OptionGroup>
+          </div>
         ) : null}
       </Picker>
     </div>
@@ -1338,9 +1342,10 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
           <button ref={frameTrigger} type="button" className={styles.toolButton} aria-haspopup="dialog" aria-expanded={frameOpen} aria-label={`Frame: ${frameName(design.frame)}`} onClick={openFrameMenu}>
             <span className={styles.glyphBox}><FrameGlyph frame={design.frame} /></span>{frameName(design.frame)}<ChevronDown size={14} aria-hidden="true" />
           </button>
-          <Picker open={frameOpen} onClose={closeFrame} title="Frame" description="Export sizes follow the frame." className={styles.popFrame} returnFocus={frameTrigger} bare>
+          <Picker open={frameOpen} onClose={closeFrame} title="Frame" description="Export sizes follow the frame." className={`${styles.popMenu} ${styles.popFrame}`} returnFocus={frameTrigger} bare>
             <div className={styles.frameMenu}>
               <div className={styles.frameCols} role="radiogroup" aria-label="Frame" onKeyDown={(event) => moveRadio(event, FRAMES.length)}>
+                {phone ? null : <MenuHighlight rows='[role="radio"]' />}
                 <div className={styles.frameCol}><p className={styles.frameHead}>Frame</p>{FRAMES.map(frameOption)}</div>
                 <div className={styles.frameCol}><p className={styles.frameHead}>In use</p>{PLACEMENT_MENU.map(frameOption)}</div>
               </div>

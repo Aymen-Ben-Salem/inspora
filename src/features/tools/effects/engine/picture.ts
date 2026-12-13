@@ -150,3 +150,38 @@ export function fileTooLarge(size: number, limits: Pick<Limits, "maxFileBytes">)
 
 /** The answer when a file passes its checks but can't be decoded. */
 export const BROKEN: PictureProblem = { code: "broken", message: "This picture couldn’t be read. The file may be damaged." };
+
+/**
+ * How long a picture's download may take before it is given up: 20 s, or 60 s on a 2G or 3G connection, as in his
+ * build. A stalled connection otherwise leaves the stage loading for good.
+ */
+export const pictureTimeout = (effectiveType?: string) => (effectiveType && /(^|-)[23]g$/.test(effectiveType) ? 60_000 : 20_000);
+
+/** What a download that didn't come says, by why. */
+export const FETCH_FAILED = {
+  offline: "You’re offline. Connect and try again.",
+  slow: "This picture took too long to load. Check the connection and try again.",
+  failed: "This picture couldn’t be loaded. Check the connection and try again.",
+} as const;
+
+/**
+ * A picture fetched from an address (a library picture), asked for once more when the first try fails or runs past
+ * `timeout`; an answer that isn't a picture's (a 404) is not asked for again. Rejects with one of FETCH_FAILED's lines.
+ */
+export async function fetchPicture(url: string, options: { timeout: number; online?: () => boolean; get?: typeof fetch }): Promise<Blob> {
+  const get = options.get ?? fetch;
+  const online = options.online ?? (() => true);
+  let slow = false;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!online()) throw new Error(FETCH_FAILED.offline);
+    try {
+      const response = await get(url, { signal: AbortSignal.timeout(options.timeout) });
+      if (!response.ok) throw new Error(FETCH_FAILED.failed); // the address answered: trying again won't change it
+      return await response.blob();
+    } catch (error) {
+      if (error instanceof Error && error.message === FETCH_FAILED.failed) throw error;
+      slow = error instanceof DOMException && error.name === "TimeoutError";
+    }
+  }
+  throw new Error(!online() ? FETCH_FAILED.offline : slow ? FETCH_FAILED.slow : FETCH_FAILED.failed);
+}

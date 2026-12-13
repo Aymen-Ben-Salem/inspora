@@ -14,13 +14,16 @@ import { type FrameRect, frameRect } from "./framing";
 import { createLayerCache } from "./layers";
 import { type DrawLayer, drawLayer, drawStack, FLATTEN, type PlateKind, pictureSurface, type TextDrawing } from "./draw";
 import { type DeviceHints, deviceClass, fitWithin, type Limits, limitsFor } from "./limits";
-import { BROKEN, checkPicture, fileTooLarge, readPictureHeader } from "./picture";
+import { BROKEN, FETCH_FAILED, checkPicture, fetchPicture, fileTooLarge, pictureTimeout, readPictureHeader } from "./picture";
 import type { ClipFrame, ExportMade, ExportRequest, ExportResult, PictureResult, PictureSource, RenderJob, RenderResult, Timings } from "./protocol";
 import { loadEffect } from "./registry";
 import { type Control, createScheduler, draftSize } from "./schedule";
 import { settleLayer } from "./values";
 import { placeText, SHADERS as TEXT_SHADERS, textBoxes, textPlate } from "./text";
 import { createTextFonts, familyOf } from "./text-fonts";
+
+/** The connection's kind where the browser says (Chrome, in a worker too): "4g", "3g", "2g" or "slow-2g". */
+const connectionType = () => (navigator as Navigator & { connection?: { effectiveType?: string } }).connection?.effectiveType;
 
 // The engine itself, as it runs in its worker (ADR 0001): one WebGL2 context on an OffscreenCanvas, the picture as a
 // texture, the layer cache, and one render at a time through the scheduler. The worker file only passes messages.
@@ -134,9 +137,9 @@ export function createRuntime(
     const seq = ++pictureSeq;
     let blob: Blob;
     try {
-      blob = "blob" in source ? source.blob : await fetch(source.url).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(String(r.status)))));
-    } catch {
-      return { ok: false, code: "unloadable", message: "This picture couldn’t be loaded. Check the connection and try again." };
+      blob = "blob" in source ? source.blob : await fetchPicture(source.url, { timeout: pictureTimeout(connectionType()), online: () => navigator.onLine !== false });
+    } catch (error) {
+      return { ok: false, code: "unloadable", message: error instanceof Error && Object.values(FETCH_FAILED).includes(error.message as never) ? error.message : FETCH_FAILED.failed };
     }
     const large = fileTooLarge(blob.size, limits);
     if (large) return { ok: false, ...large };

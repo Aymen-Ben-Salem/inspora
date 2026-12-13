@@ -1,7 +1,7 @@
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { deviceClass, fitWithin, limitsFor, MAX_FILE_BYTES } from "./limits";
-import { checkPicture, pictureType, readPictureHeader } from "./picture";
+import { FETCH_FAILED, checkPicture, fetchPicture, pictureTimeout, pictureType, readPictureHeader } from "./picture";
 
 const make = (format: "png" | "jpeg" | "webp" | "gif" | "avif", width: number, height: number, options: Record<string, unknown> = {}) =>
   sharp({ create: { width, height, channels: 3, background: { r: 200, g: 120, b: 40 } } })
@@ -116,5 +116,47 @@ describe("device limits", () => {
     expect(fitWithin(12000, 9000, 8192)).toEqual({ width: 8192, height: 6144 });
     expect(fitWithin(3000, 4000, 4096)).toEqual({ width: 3000, height: 4000 });
     expect(fitWithin(5000, 1, 4096)).toEqual({ width: 4096, height: 1 });
+  });
+});
+
+describe("a library picture's download", () => {
+  const blob = new Blob([new Uint8Array([1, 2, 3])]);
+  const ok = () => Promise.resolve(new Response(blob));
+  const stall = (_url: string | URL | Request, init?: RequestInit) =>
+    new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+
+  it("waits 20 s, or 60 s on 2G and 3G", () => {
+    expect(pictureTimeout("4g")).toBe(20_000);
+    expect(pictureTimeout(undefined)).toBe(20_000);
+    expect(pictureTimeout("3g")).toBe(60_000);
+    expect(pictureTimeout("slow-2g")).toBe(60_000);
+  });
+
+  it("asks once more after a failure, then gives the picture", async () => {
+    let calls = 0;
+    const get = (() => (++calls === 1 ? Promise.reject(new TypeError("network")) : ok())) as typeof fetch;
+    await expect(fetchPicture("u", { timeout: 1000, get })).resolves.toBeInstanceOf(Blob);
+    expect(calls).toBe(2);
+  });
+
+  it("says it took too long after two stalled tries", async () => {
+    let calls = 0;
+    const get = ((url: string, init?: RequestInit) => (calls++, stall(url, init))) as typeof fetch;
+    await expect(fetchPicture("u", { timeout: 20, get })).rejects.toThrow(FETCH_FAILED.slow);
+    expect(calls).toBe(2);
+  });
+
+  it("doesn't ask again when the address answers with an error", async () => {
+    let calls = 0;
+    const get = (() => (calls++, Promise.resolve(new Response("", { status: 404 })))) as typeof fetch;
+    await expect(fetchPicture("u", { timeout: 1000, get })).rejects.toThrow(FETCH_FAILED.failed);
+    expect(calls).toBe(1);
+  });
+
+  it("says so when offline, without asking", async () => {
+    let calls = 0;
+    const get = (() => (calls++, ok())) as typeof fetch;
+    await expect(fetchPicture("u", { timeout: 1000, get, online: () => false })).rejects.toThrow(FETCH_FAILED.offline);
+    expect(calls).toBe(0);
   });
 });

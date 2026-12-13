@@ -51,8 +51,11 @@ export type Change =
   | { kind: "frame"; frame: Frame }
   /** Kept in bounds: a zoom from 1 to 4, the picture's centre never past its edge. */
   | { kind: "framing"; framing: Framing }
-  /** Another picture, centred again. */
-  | { kind: "picture"; picture: PictureRef }
+  /**
+   * Another picture, centred again. On a phone (`phone`), a picture of your own taken in while the frame is Fill turns it to
+   * Original, as in his build: the phone's stage is a wide band, and Fill would crop a portrait photo to it.
+   */
+  | { kind: "picture"; picture: PictureRef; phone?: boolean }
   /**
    * A tile in the sidebar: its layer in on top, or out when the design has it (nothing when the stack is full). The
    * layer it adds takes `id`, made by the caller: the editor picks it, and the change gives the same design each time.
@@ -143,8 +146,10 @@ function changed(design: Design, change: Change): Design {
       const framing = clampFraming(change.framing);
       return sameData(framing, design.framing) ? design : { ...design, framing };
     }
-    case "picture":
-      return sameData(change.picture, design.picture) && sameData(design.framing, CENTRED) ? design : { ...design, picture: change.picture, framing: CENTRED };
+    case "picture": {
+      const frame = change.phone && change.picture.kind === "own" && design.frame === "fill" ? "original" : design.frame;
+      return sameData(change.picture, design.picture) && sameData(design.framing, CENTRED) && frame === design.frame ? design : { ...design, picture: change.picture, framing: CENTRED, frame };
+    }
     case "source": {
       const { design: next, added, removed } = toggleSource(design, change.source, change.id);
       return added || removed.length ? next : design;

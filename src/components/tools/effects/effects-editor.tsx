@@ -21,6 +21,7 @@ import {
   Columns2,
   Download,
   Image as ImageIcon,
+  ImagePlus,
   Keyboard,
   LayoutGrid,
   LocateFixed,
@@ -623,17 +624,17 @@ export function EffectsEditor({ works, media, share }: Props) {
     if (!outcome) return;
     if (!outcome.ok) return say(outcome.problem.message);
     const { image, duplicate, scaled, problem } = outcome;
-    if (!(latest.current.picture.kind === "own" && latest.current.picture.id === image.id)) change({ kind: "picture", picture: { kind: "own", id: image.id } });
+    if (!(latest.current.picture.kind === "own" && latest.current.picture.id === image.id)) change({ kind: "picture", picture: { kind: "own", id: image.id }, phone });
     // one line: what matters most first
     const lasts = problem === "full" ? "This browser’s storage is full, so your picture lasts only until you leave the page." : problem ? "This browser doesn’t keep pictures, so yours lasts only until you leave the page." : null;
     const said = lasts ?? (scaled ? scaledNote(scaled) : duplicate ? "That picture is already in Your images." : null);
     if (said) say(said);
-  }, [addKept, change, say]);
+  }, [addKept, change, phone, say]);
   const choosePicture = useCallback((ref: PictureRef) => {
     // the picture in use, chosen again, keeps its framing
     if (ref.kind === latest.current.picture.kind && ref.id === latest.current.picture.id) return;
-    change({ kind: "picture", picture: ref });
-  }, [change]);
+    change({ kind: "picture", picture: ref, phone });
+  }, [change, phone]);
   const removeOwn = useCallback((id: string) => {
     if (!own.some((o) => o.id === id)) return;
     if (latest.current.picture.kind === "own" && latest.current.picture.id === id) change({ kind: "picture", picture: { kind: "library", id: OPENING_IMAGE } });
@@ -856,6 +857,11 @@ export function EffectsEditor({ works, media, share }: Props) {
   const exportPicture = enginePicture(exportRef, media, own, "full");
   const exportOpen = section === "export" && panelShown;
   const videoOpen = exportOpen && exportChoice.kind === "video" && viewer === null;
+  // A phone's first job on the first screen, as in his build: "Use your photo" on the stage until a picture of yours is
+  // in; not over a mask being painted, the zoom clip's box, a credit, or a text block in its corner.
+  const textInCorner = design.texts.some((t) => t.text.trim() && t.y > 0.68 && t.x - t.width / 2 < 0.45);
+  const usePhotoShown =
+    phone && ownOpened && !own.length && design.picture.kind !== "own" && !adding && !fullscreen && viewer === null && !comparing && !trial && !videoOpen && !paintsMask && !creditNote.shown && !textInCorner;
   const aimKey = exportPicture?.key ?? "";
   const aim = aimed?.key === aimKey ? aimed.aim : defaultAim({ x: 0.5, y: 0.5 });
   const exporter = useEffectsExport({
@@ -1142,6 +1148,12 @@ export function EffectsEditor({ works, media, share }: Props) {
           ) : null}
           {viewer === null && !fullscreen ? (
             <StageCredit note={creditNote} />
+          ) : null}
+          {usePhotoShown ? (
+            <button type="button" className={fx.usePhoto} onClick={() => imageInput.current?.click()}>
+              <ImagePlus size={16} strokeWidth={1.75} aria-hidden="true" />
+              Use your photo
+            </button>
           ) : null}
           <p className={styles.srOnly} aria-live="polite">{creditLine}</p>
         </StageFrame>

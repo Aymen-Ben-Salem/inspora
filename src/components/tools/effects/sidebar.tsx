@@ -5,6 +5,7 @@ import { Bookmark, Check, Maximize2, Minus, Pencil, Star, X } from "lucide-react
 import { BUILT_EFFECTS, builtEffect } from "@/features/tools/effects/built";
 import { type Design, type Layer, type LayerSource, newLayer } from "@/features/tools/effects/design";
 import { effectPicture, libraryUrl } from "@/features/tools/effects/library";
+import { LOUPE_EFFECTS } from "@/features/tools/effects/loupe";
 import { EFFECT_CATEGORIES, type EffectCategory, type EffectEntry } from "@/features/tools/effects/table";
 import { fold, searchWords } from "@/features/tools/search";
 import { Option, OptionGroup, Switcher } from "../picker";
@@ -136,7 +137,7 @@ const EffectGrid = memo(function EffectGrid({ effects, shown, chosen, media, fav
             onPointerEnter={(event) => event.pointerType === "mouse" && onTry(effect.id)}
           >
             <span className={fx.effectThumb}>
-              <Tile source={picture ? libraryTile(media, picture) : null} layers={tileLayers(effect.id)} className={styles.tileThumb} width={160} height={112} />
+              <Tile source={picture ? libraryTile(media, picture) : null} layers={tileLayers(effect.id)} className={styles.tileThumb} width={160} height={112} loupe={LOUPE_EFFECTS.has(effect.id)} />
               {on ? <InDesign /> : null}
               <span
                 className={fx.star}

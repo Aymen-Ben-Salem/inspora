@@ -27,6 +27,20 @@ describe("the editor's changes", () => {
     expect(state.present.framing).toEqual(CENTRED);
   });
 
+  it("on a phone, turns Fill to Original for a picture of your own, in the same step", () => {
+    const fill = { ...opening(), frame: "fill" as const };
+    let state = run(startEditor(fill), change({ kind: "picture", picture: { kind: "own", id: "i1" }, phone: true }));
+    expect(state.present.frame).toBe("original");
+    expect(state.present.picture).toEqual({ kind: "own", id: "i1" });
+    state = run(state, { type: "undo" });
+    expect(state.present.frame).toBe("fill");
+    expect(state.present.picture).toEqual(fill.picture);
+    // a library picture, a computer, or a frame of its own: the frame stays
+    expect(run(startEditor(fill), change({ kind: "picture", picture: { kind: "library", id: "x" }, phone: true })).present.frame).toBe("fill");
+    expect(run(startEditor(fill), change({ kind: "picture", picture: { kind: "own", id: "i1" } })).present.frame).toBe("fill");
+    expect(run(startEditor({ ...fill, frame: "4:5" }), change({ kind: "picture", picture: { kind: "own", id: "i1" }, phone: true })).present.frame).toBe("4:5");
+  });
+
   it("adds a tile's layer on top, takes it out with a second click, and says nothing past four layers", () => {
     let state = run(startEditor({ ...opening(), layers: [] }), tile({ effect: "dither" }));
     expect(state.present.layers.map((l) => l.effect)).toEqual(["dither"]);

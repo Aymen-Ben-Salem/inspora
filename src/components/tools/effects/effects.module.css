@@ -622,3 +622,30 @@ div.footFade[data-more-below] { --fade-bottom: 16px; }
   .viewerCredit { right: 8px; bottom: 8px; left: 8px; max-width: none; }
   .positions button i { width: 12px; }
 }
+
+/* A phone's "Use your photo" on the stage's free corner until a picture of yours is in (parity A24): the frosted
+   controls' height on a phone, in ink, so the first job reads on the first screen. */
+.usePhoto {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 16px 0 14px;
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--ink);
+  border: 0;
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.16), 0 1px 2px rgb(0 0 0 / 0.1);
+  cursor: pointer;
+  transition: transform 160ms ease;
+}
+.usePhoto:active { transform: scale(0.97); }
+.usePhoto:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }

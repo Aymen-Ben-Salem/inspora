@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { CENTRED, type Layer } from "@/features/tools/effects/design";
 import { type Engine, startEngine } from "@/features/tools/effects/engine";
 import { frameRect } from "@/features/tools/effects/engine/framing";
+import { busiestSpot, CENTRE_SPOT, type LoupeSpot, loupeOffset, loupeRender, SPOT_GRID_WIDTH } from "@/features/tools/effects/loupe";
 import { drawnKey } from "@/features/tools/effects/stage";
 import { type EnginePicture, loadImage } from "./pictures";
 
@@ -16,7 +17,7 @@ import { type EnginePicture, loadImage } from "./pictures";
 // (ADR 0001). The next tile opens it again.
 
 /** A picture to draw tiles on: a library picture by its address, or one of yours, which stays on this device. */
-type TileJob = { key: string; source: EnginePicture; layers: readonly Layer[]; width: number; height: number };
+type TileJob = { key: string; source: EnginePicture; layers: readonly Layer[]; width: number; height: number; loupe: boolean };
 
 /** How many drawn tiles are kept: every effect and preset at two sizes, and more. */
 const KEPT = 320;
@@ -74,6 +75,36 @@ const keepDrawn = (key: string, bitmap: ImageBitmap) => {
     kept.close();
   }
 };
+
+/** Where each picture's close-up goes, by the picture and the tile's shape: worked out once (`features/tools/effects/loupe.ts`). */
+const spots = new Map<string, Promise<LoupeSpot>>();
+
+/** The busiest window of the tile's picture, framed as the tile frames it; the middle where it can't be read. */
+function spotFor(job: TileJob): Promise<LoupeSpot> {
+  const aspect = job.width / job.height, key = `${job.source.key}|${aspect.toFixed(3)}`;
+  let spot = spots.get(key);
+  if (!spot) {
+    spot = (async () => {
+      const image = "url" in job.source ? await loadImage(job.source.url) : await createImageBitmap(job.source.blob);
+      try {
+        const size = image instanceof HTMLImageElement ? { w: image.naturalWidth, h: image.naturalHeight } : { w: image.width, h: image.height };
+        const width = SPOT_GRID_WIDTH, height = Math.max(1, Math.round(width / aspect));
+        const shown = frameRect(size, width, height, CENTRED);
+        const grid = document.createElement("canvas");
+        grid.width = width;
+        grid.height = height;
+        const context = grid.getContext("2d", { willReadFrequently: true });
+        if (!context) return CENTRE_SPOT;
+        context.drawImage(image, shown.x * size.w, shown.y * size.h, shown.w * size.w, shown.h * size.h, 0, 0, width, height);
+        return busiestSpot(context.getImageData(0, 0, width, height).data, width, height);
+      } finally {
+        if (!(image instanceof HTMLImageElement)) image.close();
+      }
+    })().catch(() => CENTRE_SPOT);
+    spots.set(key, spot);
+  }
+  return spot;
+}
 
 /** Paints a picture over the tile's canvas: one of another shape covers it, as the engine frames one. */
 function paint(canvas: HTMLCanvasElement, image: CanvasImageSource, size: { width: number; height: number }, job: TileJob) {
@@ -147,8 +178,17 @@ async function drawOne(job: TileJob) {
     }
     picture = job.source.key;
   }
-  const result = await tiles.render({ quality: "full", width: job.width, height: job.height, framing: CENTRED, layers: job.layers });
-  if (result.status === "done") keepDrawn(job.key, result.bitmap);
+  // a close-up draws the whole frame bigger, then keeps the busiest window at the tile's size
+  const size = job.loupe ? loupeRender(job.width, job.height) : { width: job.width, height: job.height };
+  const result = await tiles.render({ quality: "full", ...size, framing: CENTRED, layers: job.layers });
+  if (result.status === "done" && job.loupe) {
+    const at = loupeOffset(result.bitmap, job.width, job.height, await spotFor(job));
+    try {
+      keepDrawn(job.key, await createImageBitmap(result.bitmap, at.x, at.y, job.width, job.height));
+    } finally {
+      result.bitmap.close();
+    }
+  } else if (result.status === "done") keepDrawn(job.key, result.bitmap);
   else if (result.status === "failed") result.still?.close();
   if (result.status !== "superseded" && result.status !== "cancelled") {
     deliver(job.key);
@@ -194,19 +234,20 @@ function want(canvas: HTMLCanvasElement, job: TileJob) {
 }
 
 /** A tile's key: its picture, its size and what its layers draw (their ids aside). */
-const tileKey = (source: EnginePicture, layers: readonly Layer[], width: number, height: number) => `${source.key}|${width}x${height}|${drawnKey(layers)}`;
+const tileKey = (source: EnginePicture, layers: readonly Layer[], width: number, height: number, loupe: boolean) => `${source.key}|${width}x${height}${loupe ? "|loupe" : ""}|${drawnKey(layers)}`;
 
 /**
  * Layers as a still: `layers` drawn on `source`, `width` × `height` CSS pixels at the screen's sharpness (up to
  * twice). It draws when the engine has a moment, the tiles on screen first, and again when what it shows changes.
+ * With `loupe`, it shows a close-up of the picture's busiest part, so fine marks read.
  */
-export function Tile({ source, layers, className, width, height }: { source: EnginePicture | null; layers: readonly Layer[]; className?: string; width: number; height: number }) {
+export function Tile({ source, layers, className, width, height, loupe = false }: { source: EnginePicture | null; layers: readonly Layer[]; className?: string; width: number; height: number; loupe?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const latest = useRef({ source, layers });
   useEffect(() => {
     latest.current = { source, layers };
   });
-  const key = source ? tileKey(source, layers, width, height) : null;
+  const key = source ? tileKey(source, layers, width, height, loupe) : null;
 
   // whether the tile is on screen (or about to be): those draw first
   useEffect(() => {
@@ -231,11 +272,11 @@ export function Tile({ source, layers, className, width, height }: { source: Eng
     const { source: picture, layers: drawn } = latest.current;
     if (!node || !picture || !key) return;
     const sharp = Math.min(2, window.devicePixelRatio || 1);
-    want(node, { key: `${key}@${sharp}`, source: picture, layers: drawn, width: Math.round(width * sharp), height: Math.round(height * sharp) });
+    want(node, { key: `${key}@${sharp}`, source: picture, layers: drawn, width: Math.round(width * sharp), height: Math.round(height * sharp), loupe });
     return () => {
       waiting.delete(node);
     };
-  }, [key, width, height]);
+  }, [key, width, height, loupe]);
 
   return <canvas ref={canvas} width={width} height={height} className={className} aria-hidden="true" />;
 }

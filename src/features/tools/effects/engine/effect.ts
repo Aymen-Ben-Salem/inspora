@@ -1,3 +1,4 @@
+import type { VectorArt } from "../export/svg";
 import type { LayerValues } from "../presets/types";
 import type { Colours } from "./colour";
 import type { Gpu, Surface } from "./gpu/gpu";
@@ -69,6 +70,13 @@ export type Effect = {
   readonly shaders: readonly string[];
   /** It draws its own grain (Film), from `input.grain`: the tone pass leaves Grain to it. */
   readonly ownGrain?: boolean;
+  /**
+   * The marks it draws as a vector, laid out at `input.full` (which `input.size` equals): the very marks `render`
+   * draws, for the SVG export. Only an effect whose table row lists "svg" among its `files` has one.
+   */
+  vector?(gpu: Gpu, input: EffectInput): Promise<VectorArt> | VectorArt;
+  /** What it types, as plain text a row a line, for the TXT export: only an effect whose row lists "txt" (ASCII). */
+  text?(gpu: Gpu, input: EffectInput): Promise<string> | string;
 };
 
 /** A number setting's value (the engine has checked it against the table). */

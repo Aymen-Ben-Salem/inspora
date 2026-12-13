@@ -25,8 +25,11 @@ const REST_MS = 15_000;
 type Load = { state: "loading" | "ready" | "failed"; done: Promise<void>; failedAt: number; missed: boolean };
 
 export type TextFonts = {
-  /** Loads the files these blocks need and waits for them a while: resolves with the ids of the families not in yet. */
-  ready(blocks: readonly TextBlock[]): Promise<string[]>;
+  /**
+   * Loads the files these blocks need and waits for them a while (`wait` ms, the stage's 1.5 s unless given): resolves
+   * with the ids of the families not in yet.
+   */
+  ready(blocks: readonly TextBlock[], wait?: number): Promise<string[]>;
   /** Called when a file a render drew without has landed since. */
   onLanded(listener: () => void): void;
 };
@@ -60,7 +63,7 @@ export function createTextFonts(base: string, options: { wait?: number; rest?: n
   }
 
   return {
-    async ready(blocks) {
+    async ready(blocks, waitFor = wait) {
       const can = Boolean(base) && typeof FontFace !== "undefined" && fontSet() !== null;
       const needed = new Map<string, { font: TextFont; load: Load | null }>();
       for (const block of blocks) {
@@ -75,7 +78,7 @@ export function createTextFonts(base: string, options: { wait?: number; rest?: n
       const waiting = [...needed.values()].filter((n) => n.load?.state === "loading").map((n) => n.load!.done);
       if (waiting.length) {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([Promise.all(waiting), new Promise<void>((resolve) => (timer = setTimeout(resolve, wait)))]);
+        await Promise.race([Promise.all(waiting), new Promise<void>((resolve) => (timer = setTimeout(resolve, waitFor)))]);
         clearTimeout(timer);
       }
       const missing = new Set<string>();

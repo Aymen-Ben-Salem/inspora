@@ -56,3 +56,14 @@ export async function monoFamily(wait = WAIT_MS): Promise<string> {
   if (load.state === "ready") return `"${FAMILY}", ${BEYOND_LATIN}`;
   throw new RenderError(load.state === "failed" ? "This effect’s font didn’t load. Try again in a moment." : "This effect’s font is still loading. Try again in a moment.");
 }
+
+/** A weight's file as bytes, for a file that carries its own type (ASCII's SVG). */
+export async function monoBytes(weight: keyof typeof MONO_FILES): Promise<Uint8Array> {
+  try {
+    const response = await fetch(MONO_FILES[weight]);
+    if (!response.ok) throw new Error(String(response.status));
+    return new Uint8Array(await response.arrayBuffer());
+  } catch {
+    throw new RenderError("This effect’s font didn’t download for the vector. Check the connection and try again.");
+  }
+}

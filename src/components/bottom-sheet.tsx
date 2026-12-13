@@ -75,7 +75,7 @@ export function BottomSheet({
             {title}
           </h2>
           {description ? (
-            <p id={descriptionId} className="mx-auto mt-3 max-w-[420px] text-[15px] leading-6 text-[#777] sm:text-[16px]">
+            <p id={descriptionId} className="mx-auto mt-3 max-w-[420px] text-[15px] leading-6 text-[#767676] sm:text-[16px]">
               {description}
             </p>
           ) : null}

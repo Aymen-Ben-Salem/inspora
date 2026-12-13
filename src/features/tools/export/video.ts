@@ -38,8 +38,12 @@ export type VideoClip = {
   source: FrameSource;
 };
 
-/** What a clip's encoding depends on: `grain` is new noise every frame, which gets more bits. */
-export type VideoSettings = Pick<VideoClip, "format" | "width" | "height"> & { plan: Pick<ClipFrames, "fps">; quality: Quality; grain: boolean };
+/**
+ * What a clip's encoding depends on: `grain` is new noise every frame, which gets more bits. `uneven`: the clip's
+ * start doesn't show what the rest costs (a zoom that holds still, then moves through fine marks), so the encoder's
+ * own rate control keeps it to the quality's bitrate, where a loop gets a quantizer fitted on its warm-up.
+ */
+export type VideoSettings = Pick<VideoClip, "format" | "width" | "height"> & { plan: Pick<ClipFrames, "fps">; quality: Quality; grain: boolean; uneven?: boolean };
 
 /** Whether this browser has WebCodecs' video encoder. */
 export const hasVideoEncoder = () => typeof VideoEncoder !== "undefined" && typeof VideoFrame !== "undefined";
@@ -56,7 +60,8 @@ export type VideoSetup = { config: VideoEncoderConfig; quantizer: number | null;
  * quantizer where the encoder honours one (Chrome's and Edge's do), so gradients keep their dither (see
  * AVC_QUANTIZER); else at a constant bitrate, which Firefox's encoder spends the most at; VP9 at a variable one (no
  * setting keeps the dither in Chrome's VP9). An H.264 profile whose frames come back out of order (B-frames, as in
- * Firefox's High and Main) gives way to the next: the MP4 muxer takes frames in order only.
+ * Firefox's High and Main) gives way to the next: the MP4 muxer takes frames in order only. An `uneven` clip skips the
+ * quantizer: one fitted on its still start would let its moving middle run far past the bitrate.
  */
 export async function videoSetup(request: VideoSettings): Promise<VideoSetup | null> {
   if (!hasVideoEncoder()) return null;
@@ -65,7 +70,7 @@ export async function videoSetup(request: VideoSettings): Promise<VideoSetup | n
   const vp9 = format === "webm";
   const cap = videoBitrate(quality, width, height, fps, { vp9, grain: request.grain });
   const codecs = vp9 ? vp9Codecs(width, height, fps) : avcCodecs(width, height, fps);
-  const modes: VideoEncoderBitrateMode[] = vp9 ? ["variable"] : ["quantizer", "constant", "variable"];
+  const modes: VideoEncoderBitrateMode[] = vp9 ? ["variable"] : request.uneven ? ["constant", "variable"] : ["quantizer", "constant", "variable"];
   const reordering = new Set<string>(); // H.264 profiles found to use B-frames
   for (const bitrateMode of modes) {
     for (const codec of codecs) {

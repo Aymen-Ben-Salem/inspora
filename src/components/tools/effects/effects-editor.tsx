@@ -54,6 +54,7 @@ import {
   frameRatio,
   initialDesign,
   newId,
+  newTextY,
   restoreLayers,
   restoreText,
   splitParts,
@@ -80,7 +81,7 @@ import { FullscreenButton, StageCredit, StageFrame, TryingNote, canGoFullscreen,
 import { ToastPill, useToast } from "../toast";
 import { SaveButton, ShowSidebarButton, UndoRedo, turnIcon } from "../toolbar";
 import styles from "../tools.module.css";
-import { AdjustPanel } from "./adjust-panel";
+import { AdjustPanel, PAINTING_START, type Painting } from "./adjust-panel";
 import { ColoursPanel, shuffleChange } from "./colours-panel";
 import type { EditorApi } from "./editor-api";
 import { AimBox, startingAim } from "./aim-box";
@@ -166,15 +167,41 @@ function FrameGlyph({ frame, picture }: { frame: Frame; picture: { w: number; h:
   return <i className={styles.glyph} data-frame={frame === "fill" ? "fill" : undefined} style={{ width: size[0], height: size[1] }} aria-hidden="true" />;
 }
 
+/**
+ * How light the picture on the stage is (0 to 1) across the band a new text block takes, at `y` (a share of the frame's
+ * height): read from what the stage shows, as his build reads it, so an effect's own paper counts. Undefined where
+ * there's nothing to read yet, or it can't be read.
+ */
+function stageLight(stage: HTMLElement | null, y: number): number | undefined {
+  const canvas = stage?.querySelector<HTMLCanvasElement>(`canvas.${CSS.escape(fx.stageCanvas)}:not(.${CSS.escape(fx.stageCover)})`);
+  if (!canvas || canvas.width < 2 || canvas.height < 2) return undefined;
+  try {
+    const probe = document.createElement("canvas");
+    probe.width = probe.height = 8;
+    const g = probe.getContext("2d", { willReadFrequently: true });
+    if (!g) return undefined;
+    const top = Math.max(0, y - 0.08);
+    const bottom = Math.min(1, y + 0.08);
+    // the middle 80% across, where the block's words go
+    g.drawImage(canvas, canvas.width * 0.1, canvas.height * top, canvas.width * 0.8, canvas.height * (bottom - top), 0, 0, 8, 8);
+    const d = g.getImageData(0, 0, 8, 8).data;
+    let light = 0;
+    for (let i = 0; i < d.length; i += 4) light += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    return light / 64 / 255;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The keyboard help sheet's rows. */
 function keyRows(apple: boolean): { title: string; rows: [string, string][] }[] {
   const mod = apple ? "⌘" : "Ctrl+";
   const shift = apple ? "⇧" : "Shift+";
   return [
-    { title: "Design", rows: [[`${mod}Z`, "Undo"], [apple ? "⇧⌘Z" : "Ctrl+Shift+Z", "Redo"], [`${mod}S`, "Save"], ["T", "Add text"], ["R", "Shuffle colours"], ["V", "Variations"]] },
+    { title: "Design", rows: [[`${mod}Z`, "Undo"], [apple ? "⇧⌘Z" : "Ctrl+Shift+Z", "Redo"], [`${mod}S`, "Save"], [`${mod}C`, "Copy image"], ["T", "Add text"], ["R", "Shuffle colours"], ["V", "Variations"], ["Z", "Export a zoom clip"]] },
     { title: "Picture", rows: [["Hold C", "Compare with your picture"], ["F", "Full screen"], ["+ −", "Zoom in or out"], ["0", "Centre the picture"], ["Arrows", `On the picture: move it, or a mask’s spot; ${shift}arrows for more`], ["← →", "Previous or next preset"], ["/", "Search the sidebar"]] },
-    { title: "Text blocks and layers", rows: [["Arrows", `Nudge a text block, ${shift}arrows for 10`], ["Enter", "Edit a text block’s words"], ["Delete", "Delete the chosen text block"], [apple ? "⌥↑ ⌥↓" : "Alt+↑ Alt+↓", "Move the focused layer"], ["F", "On an effect: favourite it"]] },
-    { title: "Menus", rows: [["Esc", "Close a menu"], ["?", "This sheet"]] },
+    { title: "Text blocks and layers", rows: [["Arrows", `Nudge a text block, ${shift}arrows for 10`], ["Enter", "Edit a text block’s words"], ["Delete", "Delete the chosen text block"], [apple ? "⌥↑ ⌥↓" : "Alt+↑ Alt+↓", "Move the focused layer"], [apple ? "Hold ⌥" : "Hold Alt", "Painting a mask: erase"], ["F", "On an effect: favourite it"]] },
+    { title: "Menus", rows: [["Esc", "Close a menu, or stop painting a mask"], ["?", "This sheet"]] },
   ];
 }
 
@@ -227,7 +254,7 @@ export function EffectsEditor({ works, media, share }: Props) {
   // The layer just added from the effects: Adjust rings it for a few seconds.
   const [fresh, setFresh] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [painting, setPainting] = useState({ brush: 0.08, erase: false });
+  const [painting, setPainting] = useState<Painting>(PAINTING_START);
   const { own, opened: ownOpened, late: ownLate, adding, add: addKept, remove: removeKept } = useOwnImages();
   const [draftOpen, setDraftOpen] = useState(false);
   const [exportChoice, setExportChoice] = useState<ExportChoice>(EXPORT_DEFAULT);
@@ -552,7 +579,8 @@ export function EffectsEditor({ works, media, share }: Props) {
 
   // ---- text ----
   const addTextBlock = useCallback(() => {
-    const { text } = addText(latest.current);
+    // dark words on a light picture, white on a dark one: read from the picture on the stage where the block goes
+    const { text } = addText(latest.current, stageLight(stageRef.current, newTextY(latest.current)));
     if (!text) return say("Up to 4 text blocks.");
     change({ kind: "add-text", text });
     setSelectedText(text.id);
@@ -655,6 +683,8 @@ export function EffectsEditor({ works, media, share }: Props) {
   const zoomBy = useCallback((factor: number) => change({ kind: "framing", framing: { ...latest.current.framing, zoom: latest.current.framing.zoom * factor } }), [change]);
 
   // ---- the keys ----
+  // While a layer's mask is painted, a press on the picture paints; Move (or Escape) lets it move the picture again.
+  const paintsMask = section === "adjust" && layer !== null && viewer === null && !comparing && layer.mask.kind === "paint" && painting.mode !== "move";
   // Single keys pause while a menu, the pictures sheet or the viewer is open, and while the focus is in a menu (a
   // setting's, the fonts), a dialog or a colour picker, where letters are the menu's own; R also while Export shows,
   // where a shuffle would change what's being exported (as Backgrounds does).
@@ -671,6 +701,11 @@ export function EffectsEditor({ works, media, share }: Props) {
       if (key === "t") addTextBlock();
       else if (key === "r") shuffle();
       else if (key === "v") setVariationsOpen(true);
+      else if (key === "z") {
+        // the zoom clip: Export, on Video
+        setExportChoice((choice) => (choice.kind === "video" ? choice : { ...choice, kind: "video" }));
+        openSection("export");
+      } else if (key === "escape" && paintsMask) setPainting((now) => ({ ...now, mode: "move" }));
       else if (key === "c") setComparing(true);
       else if (key === "f" && canGoFullscreen()) {
         event.preventDefault();
@@ -720,13 +755,11 @@ export function EffectsEditor({ works, media, share }: Props) {
 
   // ---- the stage's tool: paint or place the picked layer's mask while Adjust is open, else frame the picture ----
   const tool: StageTool =
-    section === "adjust" && layer && viewer === null && !comparing
-      ? layer.mask.kind === "paint"
-        ? { kind: "paint", layer: layer.id, brush: painting.brush, erase: painting.erase }
-        : layer.mask.kind === "spot"
-          ? { kind: "spot", layer: layer.id }
-          : FRAME_TOOL
-      : FRAME_TOOL;
+    paintsMask && layer
+      ? { kind: "paint", layer: layer.id, brush: painting.brush, erase: painting.mode === "erase" }
+      : section === "adjust" && layer && viewer === null && !comparing && layer.mask.kind === "spot"
+        ? { kind: "spot", layer: layer.id }
+        : FRAME_TOOL;
   const onSelectText = useCallback((id: string | null) => {
     setSelectedText(id);
     if (id) openSection("text");
@@ -859,6 +892,23 @@ export function EffectsEditor({ works, media, share }: Props) {
   }, [needsAim, tileUrl, aimKey]);
   // Play stops when Video closes
   const stillPlaying = playing && videoOpen;
+
+  // ⌘C or Ctrl+C copies the picture, as Export's Copy image does, while no text is selected and the focus isn't in a
+  // field (selected text still copies as text), and no menu or sheet is open
+  const onCopyKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.repeat || event.key.toLowerCase() !== "c") return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("input:not([type=range]):not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]:not([contenteditable=false])")) return;
+    if (target && keysPaused("c", target)) return;
+    if (String(window.getSelection() ?? "")) return;
+    event.preventDefault();
+    exporter.copyPicture();
+  });
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => onCopyKey(event);
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  }, []);
 
   // ---- what each tab shows ----
   const panelTop: ReactNode =

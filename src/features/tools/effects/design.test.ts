@@ -17,14 +17,20 @@ import {
   MAX_TEXTS,
   moveLayer,
   newLayer,
+  ORIGINAL_MAX_RATIO,
+  overBlend,
   paintMask,
   paintStroke,
   presetLayer,
+  removeLayer,
   resetLayer,
+  restoreLayers,
   setValue,
   SPLIT_GAP,
   swapEffect,
+  startingLook,
   swapPreset,
+  textColourOn,
   toggleSource,
 } from "./design";
 import { settleValues } from "./engine/values";
@@ -43,6 +49,39 @@ describe("a design's layers", () => {
     const top = design.layers[3].id;
     expect(moveLayer(design, top, -3).layers.map((l) => l.effect)).toEqual(["film", "halftone", "dither", "reeded"]);
     expect(moveLayer(design, top, 1)).toBe(design);
+  });
+
+  it("puts a layer over others at Multiply on light paper, Screen on dark, Normal when it keeps the picture's colours", () => {
+    let design: Design = { ...initialDesign(), layers: [] };
+    // halftone on light paper, CRT on a dark bezel, Reeded glass keeping the picture's colours
+    for (const effect of ["halftone", "dither", "crt", "reeded"]) design = addLayer(design, effect).design;
+    expect(design.layers.map((l) => l.blend)).toEqual(["source-over", "multiply", "screen", "source-over"]);
+    expect(overBlend(newLayer("crt"))).toBe("screen");
+    expect(overBlend({ ...newLayer("crt"), values: { ...newLayer("crt").values, paper: "#f5f3ee" } })).toBe("multiply");
+    // a preset carries no blend: over others it goes on as its effect would, and alone it is Normal
+    const preset = WORK_PRESETS[0];
+    expect(addPreset(initialDesign(), preset.post).layer!.blend).toBe(overBlend(presetLayer(preset)));
+    expect(addPreset({ ...initialDesign(), layers: [] }, preset.post).layer!.blend).toBe("source-over");
+    // a tile's layer goes on the same way
+    expect(toggleSource(initialDesign(), { effect: "crt" }).added!.blend).toBe("screen");
+  });
+
+  it("keeps the bottom layer at Normal when another goes there, the old bottom taking its over-blend", () => {
+    let design: Design = { ...initialDesign(), layers: [] };
+    for (const effect of ["halftone", "dither", "crt"]) design = addLayer(design, effect).design;
+    const [a, b, c] = design.layers;
+    expect(moveLayer(design, c.id, -2).layers.map((l) => [l.id, l.blend])).toEqual([[c.id, "source-over"], [a.id, "multiply"], [b.id, "multiply"]]);
+    // a move above the bottom changes no blend
+    expect(moveLayer(design, c.id, -1).layers.map((l) => l.blend)).toEqual(["source-over", "screen", "multiply"]);
+    // the bottom one taken out, by its row or by its tile, the next is on the picture as itself
+    expect(removeLayer(design, a.id).layers.map((l) => [l.id, l.blend])).toEqual([[b.id, "source-over"], [c.id, "screen"]]);
+    expect(toggleSource(design, { effect: "halftone" }).design.layers.map((l) => l.blend)).toEqual(["source-over", "screen"]);
+    expect(removeLayer(design, b.id).layers.map((l) => l.blend)).toEqual(["source-over", "screen"]);
+    // put back at the bottom, it is Normal again and the one it covers stacks over it
+    expect(restoreLayers(removeLayer(design, a.id), [{ layer: a, at: 0 }]).layers).toEqual(design.layers);
+    // a blend chosen for the bottom layer stays while it is there
+    const chosen = { ...design, layers: [{ ...a, blend: "overlay" as const }, b, c] };
+    expect(moveLayer(chosen, c.id, -1).layers[0].blend).toBe("overlay");
   });
 
   it("starts a layer at its effect's defaults, colours included", () => {
@@ -79,6 +118,21 @@ describe("a design's layers", () => {
     const fromPreset = presetLayer(WORK_PRESETS[0]);
     expect(resetLayer(fromPreset).preset).toBe(WORK_PRESETS[0].post);
     expect(swapEffect(fromPreset, "pixel").preset).toBeNull();
+  });
+
+  it("resets a preset's layer to the preset's settings and tone, keeping its colours; any other to its effect's defaults", () => {
+    const preset = WORK_PRESETS.find((p) => p.effect === "halftone" && p.values.colour === "ink")!;
+    const start = presetLayer(preset);
+    const edited = { ...setValue(start, "detail", start.values.detail === 30 ? 31 : 30), tone: { ...start.tone, contrast: 1.9 }, blend: "multiply" as const };
+    const coloured = { ...edited, values: { ...edited.values, ink: "#ff0000", paper: "#00ff00" } };
+    const reset = resetLayer(coloured);
+    expect(reset).toMatchObject({ id: start.id, preset: preset.post, blend: "multiply", tone: start.tone });
+    expect(reset.values).toEqual({ ...start.values, ink: "#ff0000", paper: "#00ff00" });
+    expect(startingLook(coloured)).toEqual({ values: start.values, tone: start.tone });
+    // a layer of the effect's own goes back to its defaults, colours included
+    const plain = { ...newLayer("halftone"), values: { ...newLayer("halftone").values, detail: 30, ink: "#ff0000" } };
+    expect(resetLayer(plain).values).toEqual(defaultValues(effectById("halftone")!));
+    expect(startingLook(plain).values).toEqual(defaultValues(effectById("halftone")!));
   });
 
   it("paints a mask in 64 × 64 cells of 16 levels", () => {
@@ -236,6 +290,15 @@ describe("text blocks and framing", () => {
     expect(block.weight).toBe(400);
   });
 
+  it("starts a block dark on a light picture and white on a dark one", () => {
+    expect(textColourOn(0.8)).toBe("#111111");
+    expect(textColourOn(0.2)).toBe("#ffffff");
+    expect(addText(initialDesign(), 0.9).text!.colour).toBe("#111111");
+    expect(addText(initialDesign(), 0.1).text!.colour).toBe("#ffffff");
+    // not read (no picture on screen yet): white, as before
+    expect(addText(initialDesign()).text!.colour).toBe("#ffffff");
+  });
+
   it("has 82 fonts in the spec's six groups", () => {
     expect(FONTS).toHaveLength(82);
     expect(Object.fromEntries(FONT_GROUPS.map((g) => [g.id, FONTS.filter((f) => f.group === g.id).length]))).toEqual({ display: 23, sans: 18, serif: 15, pixel: 11, mono: 8, hand: 7 });
@@ -252,6 +315,9 @@ describe("text blocks and framing", () => {
     expect(frameRatio("x4", { w: 1, h: 1 })).toBeCloseTo((4 + 3 * SPLIT_GAP) / 2);
     expect(frameRatio("4:5", { w: 1, h: 1 })).toBe(0.8);
     expect(frameRatio("original", { w: 2048, h: 1144 })).toBeCloseTo(2048 / 1144);
+    // Original at most 5:1 either way, as in his build
+    expect(frameRatio("original", { w: 10000, h: 100 })).toBe(ORIGINAL_MAX_RATIO);
+    expect(frameRatio("original", { w: 100, h: 10000 })).toBe(1 / ORIGINAL_MAX_RATIO);
     expect(frameRatio("fill", { w: 1, h: 1 })).toBeNull();
   });
 });

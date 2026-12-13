@@ -60,7 +60,8 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
   const [areaRatio, setAreaRatio] = useState(16 / 9);
   // the lines a dragged text block holds to, as shares of the frame
   const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
-  const [cursor, setCursor] = useState<Point | null>(null);
+  // the brush's ring where the pointer is, and whether Alt is held, which erases as in his build
+  const [cursor, setCursor] = useState<(Point & { alt: boolean }) | null>(null);
   const ratio = frameRatio(design.frame, pictureSize) ?? areaRatio;
   // the framing as this frame's shape shows it: the design keeps what another frame allows
   const framing = fitFraming(design.framing, size, pictureSize);
@@ -108,9 +109,10 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
     const { w, h } = latest.current.size;
     return w && h ? w / h : 1;
   };
-  const paintAt = (from: Point, to: Point) => {
+  /** A stroke of the brush; Alt held erases, whatever the panel says. */
+  const paintAt = (from: Point, to: Point, alt: boolean) => {
     const t = latest.current.tool;
-    if (t.kind === "paint") latest.current.onStroke(t.layer, { from, to, brush: t.brush, erase: t.erase, aspect: aspect() });
+    if (t.kind === "paint") latest.current.onStroke(t.layer, { from, to, brush: t.brush, erase: t.erase || alt, aspect: aspect() });
   };
   const spotAt = (point: Point) => {
     const t = latest.current.tool;
@@ -136,14 +138,14 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
     const point = local(event);
     if (t.kind === "paint") {
       gesture.current = { kind: "paint", start: latest.current.framing, from: point, distance: 0, moved: true };
-      paintAt(point, point);
+      paintAt(point, point, event.altKey);
     } else if (t.kind === "spot") {
       gesture.current = { kind: "spot", start: latest.current.framing, from: point, distance: 0, moved: true };
       spotAt(point);
     } else gesture.current = { kind: "pan", start: latest.current.framing, from: { x: event.clientX, y: event.clientY }, distance: 0, moved: false };
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (latest.current.tool.kind === "paint" && event.pointerType !== "touch") setCursor(local(event));
+    if (latest.current.tool.kind === "paint" && event.pointerType !== "touch") setCursor({ ...local(event), alt: event.altKey });
     if (!pointers.current.has(event.pointerId)) return;
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const g = gesture.current;
@@ -160,7 +162,7 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
       latest.current.onFraming(panFraming(g.start, dx, dy, latest.current.size, pictureSize), true);
     } else if (g.kind === "paint") {
       const point = local(event);
-      paintAt(g.from, point);
+      paintAt(g.from, point, event.altKey);
       g.from = point;
     } else if (g.kind === "spot") spotAt(local(event));
   };
@@ -399,7 +401,7 @@ export function Stage({ design, source, still, pictureSize, media, onBoxes, plai
           : null}
         {picked && spot ? <i className={fx.spot} style={{ left: `${picked.mask.spot.x * 100}%`, top: `${picked.mask.spot.y * 100}%`, width: `${spot}px`, height: `${spot}px` }} aria-hidden="true" /> : null}
         {cursor && tool.kind === "paint" ? (
-          <i className={fx.brush} data-erase={tool.erase || undefined} style={{ left: `${cursor.x * 100}%`, top: `${cursor.y * 100}%`, width: `${brush * Math.max(size.w, size.h) * 2}px`, height: `${brush * Math.max(size.w, size.h) * 2}px` }} aria-hidden="true" />
+          <i className={fx.brush} data-erase={tool.erase || cursor.alt || undefined} style={{ left: `${cursor.x * 100}%`, top: `${cursor.y * 100}%`, width: `${brush * Math.max(size.w, size.h) * 2}px`, height: `${brush * Math.max(size.w, size.h) * 2}px` }} aria-hidden="true" />
         ) : null}
         {message ? <p className={fx.stageProblem} role="status">{message}</p> : null}
         {/* the slow render said as it starts and as it ends, not at every percent */}

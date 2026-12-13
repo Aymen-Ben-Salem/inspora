@@ -69,9 +69,19 @@ export function ColoursPanel({ api, onFromImage }: Props) {
   const current = layerColours(effect, values); // in the hex list's order: the swatches, then the palette's
   const set = (next: Record<string, string>, live?: boolean) => api.change({ kind: "colours", layer: layer.id, values: next }, live);
   const palettes = publicPalettes(works);
+  const fixedOptions = fixed ? builtOptions(fixed) : [];
+  const fixedChange = (key: string, value: string): Change => ({ kind: "value", layer: layer.id, key, value });
   const fixedChoice = fixed && isShown(fixed.when, values) ? (
     <Group title="Palette">
-      <Choice label={fixed.label} value={String(values[fixed.key])} options={builtOptions(fixed)} onChange={(v) => api.change({ kind: "value", layer: layer.id, key: fixed.key, value: v })} />
+      <Choice
+        label={fixed.label}
+        value={String(values[fixed.key])}
+        options={fixedOptions}
+        onChange={(v) => api.change(fixedChange(fixed.key, v))}
+        // a palette the mouse rests on is tried on the stage
+        onPreview={(v) => api.tryOn(fixedOptions.find((o) => o.value === v)?.label ?? v, applyChange(api.design, fixedChange(fixed.key, v)))}
+        onPreviewEnd={api.leaveTrial}
+      />
     </Group>
   ) : null;
 

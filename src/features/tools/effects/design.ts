@@ -1,5 +1,5 @@
 import { type ChoiceSetting, EFFECTS, type EffectEntry, type EffectSetting, effectById, type ShowWhen, type Tone } from "./table";
-import { paletteValue } from "./engine/colour";
+import { layerColours, lum, paletteValue } from "./engine/colour";
 import { OPENING_IMAGE, libraryImage } from "./library";
 import { type EffectPreset, type LayerValues, type PresetId, presetById } from "./presets";
 import { FONTS, fontById, snapWeight } from "./text/fonts";
@@ -102,10 +102,16 @@ export const splitParts = (frame: Frame) => SPLITS.find((s) => s.id === frame)?.
 /** Whether a frame has a shape of its own: not Fill or Original, and not Split for X, whose parts each take one. */
 export const fixedFrame = (frame: Frame) => frame !== "fill" && frame !== "original" && !splitParts(frame);
 
+/**
+ * Original's shape at most 5:1 either way, as in his build: a long strip neither shrinks to a hairline on the stage nor
+ * asks for an export many thousands of pixels long.
+ */
+export const ORIGINAL_MAX_RATIO = 5;
+
 /** A frame's width over its height; null for Fill, which takes the stage's shape. */
 export function frameRatio(frame: Frame, picture: { w: number; h: number }): number | null {
   if (frame === "fill") return null;
-  if (frame === "original") return picture.w / picture.h;
+  if (frame === "original") return Math.min(ORIGINAL_MAX_RATIO, Math.max(1 / ORIGINAL_MAX_RATIO, picture.w / picture.h));
   const parts = splitParts(frame);
   if (parts) return (parts + (parts - 1) * SPLIT_GAP) / 2;
   const [w, h] = frame.split(":").map(Number);
@@ -277,8 +283,44 @@ export function swapEffect(layer: Layer, effectId: string): Layer {
   return { ...layer, effect: fresh.effect, preset: same ? layer.preset : null, palette: same ? layer.palette : null, values: fresh.values, tone: fresh.tone };
 }
 
-/** The layer's effect back at its defaults (its blend, opacity and mask stay). */
-export const resetLayer = (layer: Layer) => swapEffect(layer, layer.effect);
+/** The values that are a layer's colours: its roles, Custom or Original, its fixed palette and the palette it draws along. */
+function colourKeys(effect: EffectEntry): string[] {
+  const keys: string[] = effect.colours.roles.map((role) => role.key);
+  if (effect.colours.original) keys.push("colour");
+  if (effect.colours.fixed) keys.push(effect.colours.fixed.key);
+  if (effect.colours.palette) keys.push("pal");
+  return keys;
+}
+
+/** The preset after a work a layer came from, while the layer is still on its effect; else null. */
+function layerPreset(layer: Layer): EffectPreset | null {
+  const preset = presetById(layer.preset);
+  return preset?.kind === "work" && preset.effect === layer.effect ? preset : null;
+}
+
+/**
+ * What a layer starts from, and Reset puts back: a preset's settings and tone when it came from one, else its
+ * effect's defaults.
+ */
+export function startingLook(layer: Layer): { values: LayerValues; tone: Tone } {
+  const preset = layerPreset(layer);
+  const look = preset ? presetLayer(preset) : newLayer(layer.effect);
+  return { values: look.values, tone: look.tone };
+}
+
+/**
+ * The layer back where it started (its blend, opacity and mask stay). A preset's layer goes back to the preset's
+ * settings and tone and keeps the colours you gave it, as in his build; any other goes back to its effect's defaults.
+ */
+export function resetLayer(layer: Layer): Layer {
+  const preset = layerPreset(layer);
+  const effect = effectById(layer.effect);
+  if (!preset || !effect) return swapEffect(layer, layer.effect);
+  const look = startingLook(layer);
+  const kept: Record<string, number | string> = {};
+  for (const key of colourKeys(effect)) if (Object.hasOwn(layer.values, key)) kept[key] = layer.values[key];
+  return { ...layer, values: { ...look.values, ...kept }, tone: look.tone };
+}
 
 /**
  * A layer made from a preset: the effect's defaults; a preset after a work then brings its values and tone, and its
@@ -290,10 +332,38 @@ export function presetLayer(preset: EffectPreset | { effect: string }, id?: stri
   return { ...layer, preset: preset.post, values: { ...layer.values, ...preset.values }, tone: { ...layer.tone, ...preset.tone } };
 }
 
+/**
+ * How a layer goes on over others, as in his build: Multiply on light paper, so only its marks show and the layers
+ * under it still do; Screen on dark paper, where Multiply would go near black; and Normal for an effect that keeps the
+ * picture's colours, as it already works on the layers below it.
+ */
+export function overBlend(layer: Pick<Layer, "effect" | "values">): Blend {
+  const effect = effectById(layer.effect);
+  if (!effect || effect.ownColours) return "source-over";
+  return lum(layerColours(effect, layer.values).paper) < 0.3 ? "screen" : "multiply";
+}
+
+/** A layer put on top of a stack: over others it takes its over-blend; the first is on the picture as itself. */
+const onTop = (layers: readonly Layer[], layer: Layer): Layer => (layers.length ? { ...layer, blend: overBlend(layer) } : layer);
+
+/**
+ * The bottom layer is on the picture as itself: when a change puts another layer at the bottom (a move, a layer taken
+ * out or put back), the new bottom goes to Normal and the old one, still there, takes its over-blend, as in his build.
+ */
+function floored(before: readonly Layer[], layers: readonly Layer[]): readonly Layer[] {
+  const was = before[0];
+  const now = layers[0];
+  if (!now || now.id === was?.id) return layers;
+  return layers.map((layer, at): Layer => {
+    if (at === 0) return layer.blend === "source-over" ? layer : { ...layer, blend: "source-over" };
+    return layer.id === was?.id ? { ...layer, blend: overBlend(layer) } : layer;
+  });
+}
+
 /** Adds a layer on top (`id` names it); nothing when the stack is full. */
 export function addLayer(design: Design, effectId: string, id?: string): { design: Design; layer: Layer | null } {
   if (design.layers.length >= MAX_LAYERS) return { design, layer: null };
-  const layer = newLayer(effectId, id);
+  const layer = onTop(design.layers, newLayer(effectId, id));
   return { design: { ...design, layers: [...design.layers, layer] }, layer };
 }
 
@@ -313,8 +383,15 @@ export const heldBy = (layer: Layer, source: LayerSource) => ("preset" in source
 export function addPreset(design: Design, presetId: PresetId, layerId?: string): { design: Design; layer: Layer | null } {
   const preset = presetById(presetId);
   if (preset?.kind !== "work" || design.layers.length >= MAX_LAYERS) return { design, layer: null };
-  const layer = presetLayer(preset, layerId);
+  // a preset carries no blend: it goes on as its effect would
+  const layer = onTop(design.layers, presetLayer(preset, layerId));
   return { design: { ...design, layers: [...design.layers, layer] }, layer };
+}
+
+/** The design with a layer taken out; the bottom one gone, the next is on the picture as itself. */
+export function removeLayer(design: Design, id: string): Design {
+  const layers = design.layers.filter((layer) => layer.id !== id);
+  return layers.length === design.layers.length ? design : { ...design, layers: floored(design.layers, layers) };
 }
 
 /**
@@ -323,7 +400,7 @@ export function addPreset(design: Design, presetId: PresetId, layerId?: string):
  */
 export function toggleSource(design: Design, source: LayerSource, id?: string): { design: Design; added: Layer | null; removed: readonly Layer[] } {
   const removed = design.layers.filter((layer) => heldBy(layer, source));
-  if (removed.length) return { design: { ...design, layers: design.layers.filter((layer) => !removed.includes(layer)) }, added: null, removed };
+  if (removed.length) return { design: { ...design, layers: floored(design.layers, design.layers.filter((layer) => !removed.includes(layer))) }, added: null, removed };
   const { design: next, layer } = "preset" in source ? addPreset(design, source.preset, id) : addLayer(design, source.effect, id);
   return { design: next, added: layer, removed };
 }
@@ -336,7 +413,10 @@ export function swapPreset(layer: Layer, id: PresetId): Layer {
   return { ...layer, effect: look.effect, preset: look.preset, palette: null, values: look.values, tone: look.tone };
 }
 
-/** Moves a layer up (toward the top, +1) or down the stack; the list is bottom first. */
+/**
+ * Moves a layer up (toward the top, +1) or down the stack; the list is bottom first. A layer moved to the bottom goes
+ * to Normal, and the one it moved off the bottom takes its over-blend.
+ */
 export function moveLayer(design: Design, id: string, by: number): Design {
   const from = design.layers.findIndex((layer) => layer.id === id);
   const to = clamp(from + by, 0, design.layers.length - 1);
@@ -344,7 +424,7 @@ export function moveLayer(design: Design, id: string, by: number): Design {
   const layers = [...design.layers];
   const [layer] = layers.splice(from, 1);
   layers.splice(to, 0, layer);
-  return { ...design, layers };
+  return { ...design, layers: floored(design.layers, layers) };
 }
 
 /**
@@ -413,15 +493,20 @@ const TEXT_DEFAULTS: Omit<TextBlock, "id" | "y"> = {
   ...LOOK_DEFAULTS,
 };
 
-/** A new text block, placed under the ones already there. */
-export function newText(design: Design): TextBlock {
-  const y = [0.5, 0.72, 0.28, 0.86][design.texts.length % 4];
-  return { ...TEXT_DEFAULTS, id: newId("t"), y };
+/** Where a new text block goes: under the ones already there. */
+export const newTextY = (design: Design) => [0.5, 0.72, 0.28, 0.86][design.texts.length % 4];
+
+/** A new block's colour on a picture this light (0 to 1) under it: dark type on a light picture, white on a dark one, as in his build. */
+export const textColourOn = (light: number) => (light > 0.5 ? "#111111" : "#ffffff");
+
+/** A new text block, placed under the ones already there; dark when the picture under it is light (`light`, 0 to 1), else white. */
+export function newText(design: Design, light?: number): TextBlock {
+  return { ...TEXT_DEFAULTS, colour: light === undefined ? TEXT_DEFAULTS.colour : textColourOn(light), id: newId("t"), y: newTextY(design) };
 }
 
-export function addText(design: Design): { design: Design; text: TextBlock | null } {
+export function addText(design: Design, light?: number): { design: Design; text: TextBlock | null } {
   if (design.texts.length >= MAX_TEXTS) return { design, text: null };
-  const text = newText(design);
+  const text = newText(design, light);
   return { design: { ...design, texts: [...design.texts, text] }, text };
 }
 
@@ -496,7 +581,7 @@ function putBack<T extends { id: string }>(list: readonly T[], removed: readonly
  */
 export function restoreLayers(design: Design, removed: readonly { layer: Layer; at: number }[]): Design {
   const layers = putBack(design.layers, removed.map(({ layer, at }) => ({ item: layer, at })), MAX_LAYERS);
-  return layers === design.layers ? design : { ...design, layers };
+  return layers === design.layers ? design : { ...design, layers: floored(design.layers, layers) };
 }
 
 /** A text block taken out put back at its place (Undo in "Deleted the text block"), keeping every change made since. */

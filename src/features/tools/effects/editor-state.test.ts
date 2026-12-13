@@ -73,6 +73,29 @@ describe("the editor's changes", () => {
     expect(state.present.layers.map((l) => [l.id, l.hidden])).toEqual([[c, false], [a, true]]);
   });
 
+  it("puts a tile's layer over others at its over-blend, and keeps the bottom one at Normal as layers move and go", () => {
+    let state = startEditor({ ...opening(), layers: [] });
+    for (const effect of ["halftone", "dither"]) state = run(state, tile({ effect }));
+    const [a, b] = state.present.layers;
+    expect(state.present.layers.map((l) => l.blend)).toEqual(["source-over", "multiply"]);
+    state = run(state, change({ kind: "move", layer: b.id, by: -1 }));
+    expect(state.present.layers.map((l) => [l.id, l.blend])).toEqual([[b.id, "source-over"], [a.id, "multiply"]]);
+    state = run(state, change({ kind: "remove", layer: b.id }));
+    expect(state.present.layers.map((l) => [l.id, l.blend])).toEqual([[a.id, "source-over"]]);
+    // one step each, which Undo takes back
+    expect(run(state, { type: "undo" }).present.layers.map((l) => [l.id, l.blend])).toEqual([[b.id, "source-over"], [a.id, "multiply"]]);
+  });
+
+  it("resets a preset's layer to the preset, keeping the colours given to it", () => {
+    const preset = WORK_PRESETS.find((p) => p.effect === "halftone" && p.values.colour === "ink")!;
+    let state = run(startEditor({ ...opening(), layers: [] }), tile({ preset: preset.post }));
+    const id = top(state.present).id;
+    const start = top(state.present);
+    state = run(state, change({ kind: "value", layer: id, key: "detail", value: start.values.detail === 30 ? 31 : 30 }), change({ kind: "colours", layer: id, values: { ink: "#ff0000" } }), change({ kind: "reset", layer: id }));
+    expect(top(state.present).values).toEqual({ ...start.values, ink: "#ff0000" });
+    expect(top(state.present).preset).toBe(preset.post);
+  });
+
   it("sets an effect's values: a kind brings its own defaults; Reset puts the effect and tone back", () => {
     let state = run(startEditor({ ...opening(), layers: [] }), tile({ effect: "paint" }));
     const id = top(state.present).id;

@@ -20,6 +20,7 @@ import {
   clampFraming,
   moveLayer,
   paintStroke,
+  removeLayer,
   removeText,
   resetLayer,
   restoreLayers,
@@ -65,7 +66,7 @@ export type Change =
   | { kind: "move"; layer: string; by: number }
   /** One of the effect's settings; a kind brings its own defaults. */
   | { kind: "value"; layer: string; key: string; value: number | string }
-  /** The effect's settings and tone back at its defaults. */
+  /** The effect's settings and tone back at its defaults; a preset's layer back at the preset's, keeping its colours. */
   | { kind: "reset"; layer: string }
   | { kind: "tone"; layer: string; tone: Partial<Tone> }
   | { kind: "blend"; layer: string; blend: Blend }
@@ -150,10 +151,8 @@ function changed(design: Design, change: Change): Design {
     }
     case "swap-preset":
       return onLayer(design, change.layer, (layer) => swapPreset(layer, change.preset));
-    case "remove": {
-      const layers = design.layers.filter((layer) => layer.id !== change.layer);
-      return layers.length === design.layers.length ? design : { ...design, layers };
-    }
+    case "remove":
+      return removeLayer(design, change.layer);
     case "hide":
       return onLayer(design, change.layer, (layer) => ({ ...layer, hidden: change.hidden }));
     case "move":

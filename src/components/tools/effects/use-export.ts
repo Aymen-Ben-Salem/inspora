@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Credit } from "@/features/tools/effects/credits";
-import type { Design } from "@/features/tools/effects/design";
+import { type Design, splitParts } from "@/features/tools/effects/design";
 import { type Engine, startEngine } from "@/features/tools/effects/engine";
 import { deviceHints } from "@/features/tools/effects/engine/client";
 import { deviceClass } from "@/features/tools/effects/engine/limits";
@@ -65,6 +65,11 @@ export type EffectsExporter = {
   cancel: () => void;
   saveAgain: () => void;
   copy: () => void;
+  /**
+   * ⌘C or Ctrl+C: the picture copied as Copy image copies it, Export open or not; closed, it is made at the export's
+   * size on an engine started for it alone.
+   */
+  copyPicture: () => void;
   /** Phones: the files to the share sheet, where X takes them. */
   postToX: () => void;
 };
@@ -173,9 +178,9 @@ export function useEffectsExport({ design, choice, credits, open, picture, pictu
   const clipKey = clip ? JSON.stringify([clip, aim, pictureKey, design.framing, design.layers, design.texts, line]) : null;
   const jobKey = choice.kind === "video" ? clipKey : imageKey;
 
-  const latest = useRef({ design, credits, image, clip, aim, limits, pictureSize, say, engine, imageKey, clipKey });
+  const latest = useRef({ design, credits, image, clip, aim, limits, pictureSize, say, engine, imageKey, clipKey, picture, choice, stageRatio });
   useLayoutEffect(() => {
-    latest.current = { design, credits, image, clip, aim, limits, pictureSize, say, engine, imageKey, clipKey };
+    latest.current = { design, credits, image, clip, aim, limits, pictureSize, say, engine, imageKey, clipKey, picture, choice, stageRatio };
   });
 
   /** A design as the engine draws it at a size: the framing as a frame of that shape shows it. */
@@ -425,18 +430,45 @@ export function useEffectsExport({ design, choice, credits, open, picture, pictu
     setJob({ ...job, outcome: result });
   }, [job]);
 
+  /**
+   * The design as a PNG at the export's size, the effect alone, with Export closed: made on an engine started for it
+   * and closed after, so a ⌘C keeps nothing running.
+   */
+  const pngOnce = useCallback(async (): Promise<Blob> => {
+    const { design, pictureSize, picture, choice, stageRatio } = latest.current;
+    if (!picture) throw new ExportError("The picture isn’t ready yet.");
+    const once = startEngine({ media });
+    try {
+      const ready = await once.ready;
+      const limits = exportLimits({ device: deviceClass(deviceHints()), maxSide: ready.limits.maxSide, safari: safari() });
+      const plan = imagePlan(design, { ...choice, kind: "image", format: "png", show: "effect" }, pictureSize, stageRatio, limits);
+      if (plan.kind !== "raster" || plan.parts) throw new ExportError("This image can’t be copied.");
+      const given = await once.setPicture("url" in picture ? { url: picture.url } : { blob: picture.blob });
+      if (!given.ok) throw new ExportError(given.message);
+      const made = outcome(await once.exportFiles({ kind: "image", quality: "full", render: renderJob(plan.render.width, plan.render.height), image: { format: "png", compare: false, parts: null, credits: null } }));
+      if (made.kind !== "image" || !made.files.length) throw new ExportError("The export came back empty.");
+      return new Blob([made.files[0].bytes as Uint8Array<ArrayBuffer>], { type: "image/png" });
+    } finally {
+      once.dispose();
+    }
+  }, [media, renderJob]);
+
   const copyRunning = useRef(false);
-  const copy = useCallback(async () => {
+  /** Copy image: the image as Export's choices make it, or, given `maker`, the PNG it makes. */
+  const copy = useCallback(async (maker?: () => Promise<Blob>) => {
     if (copyRunning.current) return;
     const { say, image } = latest.current;
-    if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write || !image || image.kind !== "raster" || image.parts) {
+    const raster = image?.kind === "raster" && !image.parts ? image : null;
+    if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write || (!maker && !raster)) {
       say("This browser didn’t let the image be copied. Download it instead.");
       return;
     }
     copyRunning.current = true;
     setCopying(true);
     // the clipboard is asked at once, with the picture still to come (Safari allows a copy only straight from the click)
-    const png = (async () => {
+    const png = maker ? maker() : (async () => {
+      const image = raster;
+      if (!image) throw new ExportError("The export isn’t ready yet.");
       if (image.format === "png") return (await imageFiles()).files[0];
       const { engine } = latest.current;
       if (!engine) throw new ExportError("The export isn’t ready yet.");
@@ -457,6 +489,14 @@ export function useEffectsExport({ design, choice, credits, open, picture, pictu
     }
     say(said === "copied" ? "Image copied." : said === "timeout" ? "Copying took too long, so nothing was copied. Download the image instead." : "This browser didn’t let the image be copied. Download it instead.");
   }, [imageFiles, renderJob]);
+
+  const copyPicture = useCallback(() => {
+    const { image, design, say } = latest.current;
+    // Export open: as its Copy image, with its choices
+    if (image?.kind === "raster" && !image.parts) return void copy();
+    if (splitParts(design.frame)) return say("A split can’t be copied as one image. Use Export.");
+    void copy(pngOnce);
+  }, [copy, pngOnce]);
 
   // The foot's line, and what stops the main action.
   let blocked: string | null = null;
@@ -486,6 +526,7 @@ export function useEffectsExport({ design, choice, credits, open, picture, pictu
     cancel,
     saveAgain: () => void saveAgain(),
     copy: () => void copy(),
+    copyPicture,
     postToX: () => void start("share"),
   };
 }

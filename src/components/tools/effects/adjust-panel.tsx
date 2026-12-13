@@ -2,10 +2,12 @@
 
 import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useRef, useState } from "react";
 import { Eye, EyeOff, GripVertical, Layers, Paintbrush, RotateCcw, Trash2 } from "lucide-react";
-import { BLENDS, type Layer, MASK_GRID, MASK_KINDS, MASK_LEVELS, MAX_LAYERS, EMPTY_PAINT, DEFAULT_MASK } from "@/features/tools/effects/design";
-import { presetName } from "@/features/tools/effects/presets";
+import { BLENDS, type Layer, MASK_GRID, MASK_KINDS, MASK_LEVELS, MAX_LAYERS, EMPTY_PAINT, DEFAULT_MASK, startingLook } from "@/features/tools/effects/design";
+import { applyChange } from "@/features/tools/effects/editor-state";
+import { type LayerValues, presetName } from "@/features/tools/effects/presets";
 import { type SettingControl, settingsForm } from "@/features/tools/effects/settings-form";
 import { type EffectEntry, type Tone, effectById } from "@/features/tools/effects/table";
+import { useApple } from "../keys";
 import { Group, chooseRadio } from "../picker";
 import styles from "../tools.module.css";
 import { Choice, Fold, Slider, Toggle, WordField } from "./controls";
@@ -19,7 +21,20 @@ import fx from "./effects.module.css";
 // The Adjust tab: your layers (up to four, top first; an effect or preset picked in the sidebar comes in on top, a
 // preset's as its effect, with the work's settings and the preset's name under it), then the picked layer's effect
 // settings, made from the effect's own description (settings-form.ts), its tone, how it blends and where it shows.
-// One Reset puts the effect's settings and tone back to its defaults.
+// One Reset puts the effect's settings and tone back to its defaults, or a preset's layer back to the preset's.
+
+/** What a press on the picture does while a layer's mask is painted: paint, erase, or move the picture. */
+export type PaintMode = "paint" | "erase" | "move";
+export type Painting = { brush: number; mode: PaintMode };
+/** The brush a visit starts with: a radius of 8% of the frame's long side, painting. */
+export const PAINTING_START: Painting = { brush: 0.08, mode: "paint" };
+/** The largest brush, as in his build. */
+const BRUSH_MAX = 0.4;
+const PAINT_MODES: { id: PaintMode; label: string }[] = [
+  { id: "paint", label: "Paint" },
+  { id: "erase", label: "Erase" },
+  { id: "move", label: "Move" },
+];
 
 export const blendName = (blend: Layer["blend"]) => BLENDS.find((b) => b.id === blend)?.label ?? "Normal";
 /** A layer's blend, opacity and mask, said only when they aren't the plain ones. */
@@ -32,31 +47,40 @@ export function layerSummary(layer: Layer) {
   return parts.filter(Boolean).join(" · ");
 }
 
-/** One setting of an effect, as its description makes it: a slider, a switch of up to three choices, a menu, or a word. */
-function Setting({ control, layer, api, effectName }: { control: SettingControl; layer: Layer; api: EditorApi; effectName: string }) {
+/**
+ * One setting of an effect, as its description makes it: a slider, a switch of up to three choices, a menu, or a word.
+ * Two taps on a slider put back its value in `base` (the preset's, else the effect's); a menu's rows are tried on the
+ * stage while the mouse is on them.
+ */
+function Setting({ control, layer, base, api, effectName }: { control: SettingControl; layer: Layer; base: LayerValues; api: EditorApi; effectName: string }) {
   const { setting, tip } = control;
   const value = layer.values[setting.key];
   const name = `${effectName} ${setting.label.toLowerCase()}`;
   const set = (v: number | string, live?: boolean) => api.change({ kind: "value", layer: layer.id, key: setting.key, value: v }, live);
   if (control.control === "slider") {
     const { min, max, step } = control.setting;
-    return <Slider label={setting.label} name={name} tip={tip} value={Number(value ?? setting.value)} min={min} max={max} step={step} onLive={(v) => set(v, true)} onCommit={api.commit} />;
+    const reset = Number(base[setting.key] ?? setting.value);
+    return <Slider label={setting.label} name={name} tip={tip} value={Number(value ?? setting.value)} min={min} max={max} step={step} reset={reset} onLive={(v) => set(v, true)} onCommit={api.commit} />;
   }
   if (control.control === "word") {
     return <WordField label={setting.label} name={name} tip={tip} value={String(value ?? "")} maxLength={control.setting.maxLength} onLive={(v) => set(v, true)} onCommit={api.commit} />;
   }
-  return <Choice label={setting.label} name={name} tip={tip} value={String(value ?? setting.value)} options={control.options} menu={control.control === "menu"} onChange={(v) => set(v)} />;
+  const preview = (v: string) => api.tryOn(control.options.find((o) => o.value === v)?.label ?? v, applyChange(api.design, { kind: "value", layer: layer.id, key: setting.key, value: v }));
+  return <Choice label={setting.label} name={name} tip={tip} value={String(value ?? setting.value)} options={control.options} menu={control.control === "menu"} onChange={(v) => set(v)} onPreview={preview} onPreviewEnd={api.leaveTrial} />;
 }
 
 /** The picked layer's effect: its kind first, five settings, then Advanced. Reset covers these and the tone. */
 function EffectSettings({ layer, effect, api }: { layer: Layer; effect: EffectEntry; api: EditorApi }) {
   const form = settingsForm(effect, layer.values);
-  const item = (control: SettingControl) => <Setting key={control.setting.key} control={control} layer={layer} api={api} effectName={effect.name} />;
+  const base = startingLook(layer).values;
+  const item = (control: SettingControl) => <Setting key={control.setting.key} control={control} layer={layer} base={base} api={api} effectName={effect.name} />;
+  // a preset's layer goes back to the preset's settings, keeping its colours
+  const to = presetName(layer.preset);
   return (
     <Group
       title={effect.name}
       action={
-        <button type="button" className={styles.headAction} aria-label={`Reset ${effect.name} to its defaults`} onClick={() => api.change({ kind: "reset", layer: layer.id })}>
+        <button type="button" className={styles.headAction} aria-label={to ? `Reset ${effect.name} to ${to}` : `Reset ${effect.name} to its defaults`} onClick={() => api.change({ kind: "reset", layer: layer.id })}>
           <RotateCcw size={13} aria-hidden="true" />Reset
         </button>
       }
@@ -76,9 +100,10 @@ function EffectSettings({ layer, effect, api }: { layer: Layer; effect: EffectEn
 /** The tone pass around the effect: Contrast, Light and Invert before it; Grain, Glow, Chroma and Vignette after. */
 function ToneSettings({ layer, effect, api }: { layer: Layer; effect: EffectEntry; api: EditorApi }) {
   const tone = layer.tone;
+  const base = startingLook(layer).tone;
   const set = (patch: Partial<Tone>, live?: boolean) => api.change({ kind: "tone", layer: layer.id, tone: patch }, live);
   const slider = (key: "contrast" | "light" | "grain" | "glow" | "chroma" | "vignette", label: string, min: number, max: number) => (
-    <Slider key={key} label={label} name={`${effect.name} ${label.toLowerCase()}`} value={tone[key]} min={min} max={max} step={0.01} onLive={(v) => set({ [key]: v }, true)} onCommit={api.commit} />
+    <Slider key={key} label={label} name={`${effect.name} ${label.toLowerCase()}`} value={tone[key]} min={min} max={max} step={0.01} reset={base[key]} onLive={(v) => set({ [key]: v }, true)} onCommit={api.commit} />
   );
   return (
     <Group title="Tone">
@@ -95,50 +120,79 @@ function ToneSettings({ layer, effect, api }: { layer: Layer; effect: EffectEntr
 }
 
 /** Where the layer shows: everywhere, a fade, a spot, painted, or by the picture's tones; any of them inverted. */
-function MaskSettings({ layer, api, painting, setPainting }: { layer: Layer; api: EditorApi; painting: { brush: number; erase: boolean }; setPainting: (p: { brush: number; erase: boolean }) => void }) {
+function MaskSettings({ layer, api, painting, setPainting }: { layer: Layer; api: EditorApi; painting: Painting; setPainting: (p: Painting) => void }) {
   const { mask } = layer;
+  const apple = useApple();
   const setMask = (patch: Partial<Layer["mask"]>, live?: boolean) => api.change({ kind: "mask", layer: layer.id, mask: patch }, live);
   const at = MASK_KINDS.findIndex((k) => k.id === mask.kind);
+  const modeAt = PAINT_MODES.findIndex((m) => m.id === painting.mode);
+  const D = DEFAULT_MASK;
+  // a phone has no Alt or Escape to speak of
+  const paintNote =
+    painting.mode === "move"
+      ? "Drag to move the picture."
+      : api.phone
+        ? `${painting.mode === "erase" ? "Erase" : "Paint"} on the picture.`
+        : painting.mode === "erase"
+          ? "Erase on the picture. Esc to move the picture."
+          : `Paint on the picture. Hold ${apple ? "⌥" : "Alt"} to erase, Esc to move the picture.`;
   return (
     <Group title="Mask">
       <div className={styles.segmented} role="radiogroup" aria-label="Mask" data-count={MASK_KINDS.length} onKeyDown={chooseRadio}>
         {MASK_KINDS.map((kind, i) => (
-          <button key={kind.id} type="button" role="radio" aria-checked={mask.kind === kind.id} tabIndex={i === at ? 0 : -1} onClick={() => setMask({ kind: kind.id })}>{kind.label}</button>
+          <button
+            key={kind.id}
+            type="button"
+            role="radio"
+            aria-checked={mask.kind === kind.id}
+            tabIndex={i === at ? 0 : -1}
+            onClick={() => {
+              setMask({ kind: kind.id });
+              // choosing Paint is choosing to paint
+              if (kind.id === "paint" && painting.mode === "move") setPainting({ ...painting, mode: "paint" });
+            }}
+          >
+            {kind.label}
+          </button>
         ))}
       </div>
       {mask.kind === "fade" ? (
         <>
-          <Slider label="Angle" value={mask.fade.angle} min={0} max={360} step={1} unit="°" onLive={(v) => setMask({ fade: { ...mask.fade, angle: v } }, true)} onCommit={api.commit} />
-          <Slider label="Position" value={mask.fade.at} min={0} max={1} step={0.01} onLive={(v) => setMask({ fade: { ...mask.fade, at: v } }, true)} onCommit={api.commit} />
-          <Slider label="Softness" value={mask.fade.soft} min={0} max={1} step={0.01} onLive={(v) => setMask({ fade: { ...mask.fade, soft: v } }, true)} onCommit={api.commit} />
+          <Slider label="Angle" value={mask.fade.angle} min={0} max={360} step={1} unit="°" reset={D.fade.angle} onLive={(v) => setMask({ fade: { ...mask.fade, angle: v } }, true)} onCommit={api.commit} />
+          <Slider label="Position" value={mask.fade.at} min={0} max={1} step={0.01} reset={D.fade.at} onLive={(v) => setMask({ fade: { ...mask.fade, at: v } }, true)} onCommit={api.commit} />
+          <Slider label="Softness" value={mask.fade.soft} min={0} max={1} step={0.01} reset={D.fade.soft} onLive={(v) => setMask({ fade: { ...mask.fade, soft: v } }, true)} onCommit={api.commit} />
         </>
       ) : null}
       {mask.kind === "spot" ? (
         <>
-          <Slider label="Size" value={mask.spot.r} min={0.02} max={1} step={0.01} onLive={(v) => setMask({ spot: { ...mask.spot, r: v } }, true)} onCommit={api.commit} />
-          <Slider label="Softness" value={mask.spot.soft} min={0} max={1} step={0.01} onLive={(v) => setMask({ spot: { ...mask.spot, soft: v } }, true)} onCommit={api.commit} />
+          <Slider label="Size" value={mask.spot.r} min={0.02} max={1} step={0.01} reset={D.spot.r} onLive={(v) => setMask({ spot: { ...mask.spot, r: v } }, true)} onCommit={api.commit} />
+          <Slider label="Softness" value={mask.spot.soft} min={0} max={1} step={0.01} reset={D.spot.soft} onLive={(v) => setMask({ spot: { ...mask.spot, soft: v } }, true)} onCommit={api.commit} />
           <p className={styles.note}>Drag on the picture to place it, or use the arrow keys on it.</p>
         </>
       ) : null}
       {mask.kind === "paint" ? (
         <>
-          <div className={styles.segmented} role="radiogroup" aria-label="Brush" data-count={2} onKeyDown={chooseRadio}>
-            <button type="button" role="radio" aria-checked={!painting.erase} tabIndex={painting.erase ? -1 : 0} onClick={() => setPainting({ ...painting, erase: false })}><Paintbrush size={13} aria-hidden="true" />Paint</button>
-            <button type="button" role="radio" aria-checked={painting.erase} tabIndex={painting.erase ? 0 : -1} onClick={() => setPainting({ ...painting, erase: true })}>Erase</button>
+          <div className={styles.segmented} role="radiogroup" aria-label="On the picture" data-count={PAINT_MODES.length} onKeyDown={chooseRadio}>
+            {PAINT_MODES.map((mode, i) => (
+              <button key={mode.id} type="button" role="radio" aria-checked={painting.mode === mode.id} tabIndex={i === modeAt ? 0 : -1} onClick={() => setPainting({ ...painting, mode: mode.id })}>
+                {mode.id === "paint" ? <Paintbrush size={13} aria-hidden="true" /> : null}
+                {mode.label}
+              </button>
+            ))}
           </div>
-          <Slider label="Brush" value={painting.brush} min={0.02} max={0.3} step={0.01} onLive={(v) => setPainting({ ...painting, brush: v })} onCommit={() => undefined} />
+          <Slider label="Brush" value={painting.brush} min={0.02} max={BRUSH_MAX} step={0.01} reset={PAINTING_START.brush} onLive={(v) => setPainting({ ...painting, brush: v })} onCommit={() => undefined} />
           <div className={styles.actionRow}>
             <button type="button" className={styles.textButton} onClick={() => setMask({ paint: (MASK_LEVELS - 1).toString(16).repeat(MASK_GRID * MASK_GRID) })}>Fill</button>
             <button type="button" className={styles.textButton} onClick={() => setMask({ paint: EMPTY_PAINT })}>Clear</button>
           </div>
-          <p className={styles.note}>Paint on the picture.</p>
+          <p className={styles.note}>{paintNote}</p>
         </>
       ) : null}
       {mask.kind === "tone" ? (
         <>
           <Choice label="Tones" value={mask.tone.band} options={[{ value: "shadows", label: "Shadows" }, { value: "mids", label: "Mids" }, { value: "highlights", label: "Highlights" }]} onChange={(band) => setMask({ tone: { ...mask.tone, band: band as Layer["mask"]["tone"]["band"] } })} />
-          <Slider label="Width" value={mask.tone.w} min={0.05} max={1} step={0.01} onLive={(v) => setMask({ tone: { ...mask.tone, w: v } }, true)} onCommit={api.commit} />
-          <Slider label="Softness" value={mask.tone.soft} min={0} max={1} step={0.01} onLive={(v) => setMask({ tone: { ...mask.tone, soft: v } }, true)} onCommit={api.commit} />
+          <Slider label="Width" value={mask.tone.w} min={0.05} max={1} step={0.01} reset={D.tone.w} onLive={(v) => setMask({ tone: { ...mask.tone, w: v } }, true)} onCommit={api.commit} />
+          <Slider label="Softness" value={mask.tone.soft} min={0} max={1} step={0.01} reset={D.tone.soft} onLive={(v) => setMask({ tone: { ...mask.tone, soft: v } }, true)} onCommit={api.commit} />
         </>
       ) : null}
       {/* Invert only means something with a mask; a layer inverted without one (it hides) can still turn it off. */}
@@ -156,8 +210,8 @@ type Props = {
   api: EditorApi;
   /** The layer just added from the sidebar, ringed for a few seconds; else null. */
   fresh: string | null;
-  painting: { brush: number; erase: boolean };
-  setPainting: (p: { brush: number; erase: boolean }) => void;
+  painting: Painting;
+  setPainting: (p: Painting) => void;
 };
 
 /** The Adjust tab: the layers, then the picked layer's effect, tone, blend and mask. */
@@ -265,7 +319,7 @@ export function AdjustPanel({ api, fresh, painting, setPainting }: Props) {
           <ToneSettings layer={picked} effect={effect} api={api} />
           <Group title="Layer">
             <Choice label="Blend" value={picked.blend} options={BLENDS.map((b) => ({ value: b.id, label: b.label }))} onChange={(blend) => api.change({ kind: "blend", layer: picked.id, blend: blend as Layer["blend"] })} />
-            <Slider label="Opacity" value={Math.round(picked.opacity * 100)} min={0} max={100} step={1} unit="%" onLive={(v) => api.change({ kind: "opacity", layer: picked.id, opacity: v / 100 }, true)} onCommit={api.commit} />
+            <Slider label="Opacity" value={Math.round(picked.opacity * 100)} min={0} max={100} step={1} unit="%" reset={100} onLive={(v) => api.change({ kind: "opacity", layer: picked.id, opacity: v / 100 }, true)} onCommit={api.commit} />
           </Group>
           <MaskSettings layer={picked} api={api} painting={painting} setPainting={setPainting} />
         </>

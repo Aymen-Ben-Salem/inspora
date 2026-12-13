@@ -83,7 +83,13 @@ async function bundledWebp(canvas: OffscreenCanvas): Promise<Uint8Array> {
     throw new RenderError("Part of the exporter didn’t download. Check the connection and try again.");
   }
   const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
-  return new Uint8Array(await encode(pixels, { quality: QUALITY.webp! * 100 }));
+  try {
+    return new Uint8Array(await encode(pixels, { quality: QUALITY.webp! * 100 }));
+  } catch (error) {
+    // its code (WebAssembly) didn't load, or the picture was too large for it
+    console.error(error);
+    throw new RenderError("This browser couldn’t make the WebP. Try again, or choose PNG or JPG.");
+  }
 }
 
 /** The picture as a file's bytes, credits and all. */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ARCHIVE_PALETTES, archivePalette, isRichPalette } from "../color/archive-palettes";
 import { addColour, removeColour } from "../color/palette";
+import { PALETTE_POOL, poolPalette } from "../color/palette-pool";
 import { decodeDesign, encodeDesign } from "./code/link";
 import { EFFECT_IDS, effectById } from "./effects";
 import {
@@ -221,15 +222,16 @@ describe("designs", () => {
 });
 
 describe("Remix", () => {
-  const rich = ARCHIVE_PALETTES.filter((p) => isRichPalette(p.colours));
+  const rich = PALETTE_POOL.filter((p) => isRichPalette(p.colours));
 
-  it("draws a colourful public palette, a look and an effect mix, and credits the palette", () => {
+  it("draws a colourful public palette from the whole pool, a look and an effect mix, and credits the palette", () => {
     const design = { ...preset("cherry-soda"), frame: "1:1" as const, mirror: [true, false] as const, locks: preset("cherry-soda").locks.map(() => true) };
     let random = 0;
     const sequence = () => ((random = (random * 9301 + 49297) % 233280), random / 233280);
+    const drawn = new Set<string>();
     for (let i = 0; i < 300; i++) {
-      const remixed = remixDesign(design, ARCHIVE_PALETTES, sequence);
-      const palette = archivePalette(remixed.origin.palette)!;
+      const remixed = remixDesign(design, PALETTE_POOL, sequence);
+      const palette = poolPalette(remixed.origin.palette)!;
       expect(rich).toContain(palette);
       expect([...remixed.colours].sort()).toEqual([...palette.colours].sort());
       expect(remixed.locks.every((on) => !on)).toBe(true);
@@ -246,7 +248,9 @@ describe("Remix", () => {
       expect(remixed.origin.preset).toBeNull();
       // a remix is a design a link can carry exactly
       expect(fromLink(decodeDesign(encodeDesign(remixed))!)).toEqual(remixed);
+      drawn.add(remixed.origin.palette!);
     }
+    expect([...drawn].some((post) => !archivePalette(post))).toBe(true); // past Backgrounds' own 23
   });
 
   it("only uses effects that exist, and keeps a stopped design moving", () => {

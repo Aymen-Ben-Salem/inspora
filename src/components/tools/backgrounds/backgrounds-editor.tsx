@@ -47,6 +47,7 @@ import {
   X,
 } from "lucide-react";
 import { ARCHIVE_PALETTES, type ArchivePalette } from "@/features/tools/color/archive-palettes";
+import { publicPalettes } from "@/features/tools/color/palette-pool";
 import { ImagePaletteError, paletteFromImage } from "@/features/tools/color/image-palette";
 import { MAX_COLOURS, MIN_COLOURS, type Swatches as SwatchSet, addColour, hexList, locksFor, removeColour, reverseColours, sameColourSet, setColour, toggleLock } from "@/features/tools/color/palette";
 import { codeFromHash, decodeDesign, encodeDesign } from "@/features/tools/backgrounds/code/link";
@@ -81,6 +82,7 @@ import { chooseRadio, moveRadio, OWN_DISABLED_STATE, Group, Option, OptionGroup,
 import { useToolsAccount } from "../tools-account";
 import { useTouchSlider } from "../touch-slider";
 import { ColourPicker } from "../colour-picker";
+import { useDismiss } from "../dismiss";
 import { ExportKinds } from "../export-frame";
 import { useApple, useEditorKeys, useTipsOff } from "../keys";
 import { Panel, Rail, SearchField, Sidebar, useSections, useSidebarState } from "../panel";
@@ -368,6 +370,8 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   // The colours as hex codes, to type or paste a palette: shown or not, and the words typed while it has the focus.
   const [hexOpen, setHexOpen] = useState(false);
   const [hexTyped, setHexTyped] = useState<string | null>(null);
+  const hexBox = useRef<HTMLLabelElement>(null);
+  const hexButton = useRef<HTMLButtonElement>(null);
   const [openEffect, setOpenEffect] = useState<string | null>(null);
   const [followPointer, setFollowPointer] = useFollowPointer();
   // After a shape is picked, its own colours are offered while yours differ (a preset or palette ends the offer).
@@ -387,6 +391,14 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
     dispatch({ type: "edit", patch, live });
   }, [endTrial]);
   const commit = useCallback(() => dispatch({ type: "commit" }), []);
+  // Escape or a press outside closes the hex codes; what was typed has landed already, as when the field is left.
+  useDismiss(hexOpen, [hexBox, hexButton], (how) => {
+    const focused = hexBox.current?.contains(document.activeElement);
+    setHexOpen(false);
+    setHexTyped(null);
+    commit();
+    if (how === "escape" && focused) hexButton.current?.focus();
+  });
   const step = useCallback((type: "undo" | "redo") => {
     endTrial();
     dispatch({ type });
@@ -624,6 +636,8 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
   const presetGroupsAll = useMemo(() => presetGroupsFor(works), [works]);
   const presetCount = presetGroupsAll.reduce((n, g) => n + g.items.length, 0);
   const palettes = useMemo(() => ARCHIVE_PALETTES.filter((p) => works[p.post]), [works]);
+  // Remix draws on every palette from works in the shared pool, past the 23 the panel lists
+  const remixPalettes = useMemo(() => publicPalettes(works), [works]);
   const credits = useMemo(() => designCredits(design, design.origin, works), [design, works]);
   const look = lookById(design.look);
   const startedFrom = presetById(design.origin.preset);
@@ -1161,6 +1175,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
               onLive={(hex) => pick(setColour(swatchSet, activeColour, hex))}
               onCancel={() => cancelColour(activeColour)}
               onDone={() => closeColour(activeColour)}
+              onPressOutside={() => openColour(null)}
             >
               <button
                 type="button"
@@ -1187,7 +1202,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
             <button type="button" className={styles.textButton} onClick={(e) => { turnIcon(e, 180); shuffle(); }}><Shuffle size={14} aria-hidden="true" />Shuffle <kbd>R</kbd></button>
             <button type="button" className={styles.textButton} onClick={() => editSwatches(reverseColours(swatchSet))}><ArrowLeftRight size={14} aria-hidden="true" />Reverse</button>
             <button type="button" className={styles.textButton} onClick={() => imageInput.current?.click()}><ImageUp size={14} aria-hidden="true" />From image</button>
-            <button type="button" className={styles.textButton} aria-expanded={hexOpen} aria-controls="hex-list" onClick={() => setHexOpen(!hexOpen)}><Hash size={14} aria-hidden="true" />Hex codes</button>
+            <button ref={hexButton} type="button" className={styles.textButton} aria-expanded={hexOpen} aria-controls="hex-list" onClick={() => setHexOpen(!hexOpen)}><Hash size={14} aria-hidden="true" />Hex codes</button>
             <input
               ref={imageInput}
               type="file"
@@ -1202,7 +1217,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
           </div>
           {hexOpen ? (
             // Typed or pasted codes apply as they become a list of 2 to 6, and land as one step when the field is left.
-            <label className={styles.hexList}>
+            <label ref={hexBox} className={styles.hexList}>
               <span className={styles.srOnly}>The colours as hex codes</span>
               <textarea
                 id="hex-list"
@@ -1401,7 +1416,7 @@ export function BackgroundsEditor({ works, share }: { works: Works; share?: Open
             data-tip-side="bottom-end"
             onClick={(e) => {
               turnIcon(e, 144);
-              edit(remixDesign(design, palettes));
+              edit(remixDesign(design, remixPalettes));
               setActiveColour(null);
               setOfferFor(null);
             }}

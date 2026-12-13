@@ -92,12 +92,10 @@
 .role[aria-expanded="true"] { color: var(--ink); }
 .role[aria-expanded="true"] i { outline: 2px solid var(--ink); outline-offset: 2px; }
 .role i[data-none] { background: repeating-linear-gradient(45deg, #fff 0 4px, #ececec 4px 8px); }
-/* A palette's colours (Pixel, Mosaic…): each swatch with a small × to take it out, and + to add one. */
+/* A palette's colours (Pixel, Mosaic…) and an optional colour: each swatch with a small × to take it out. */
 .palSwatch { position: relative; display: flex; }
 .swatchRemove { position: absolute; top: -6px; right: -2px; display: grid; place-items: center; width: 16px; height: 16px; padding: 0; color: var(--ink); background: #fff; border: 1px solid var(--hairline); border-radius: 50%; cursor: pointer; opacity: 0; transition: opacity 120ms; }
 .palSwatch:hover .swatchRemove, .swatchRemove:focus-visible { opacity: 1; }
-.swatchAdd { display: grid; place-items: center; align-self: flex-start; width: 28px; height: 28px; padding: 0; color: var(--muted); background: none; border: 1px dashed var(--hairline); border-radius: 6px; cursor: pointer; }
-.swatchAdd:hover { color: var(--ink); border-color: var(--ink); }
 @media (hover: none) { .swatchRemove { opacity: 1; } }
 .fromImage { display: flex; flex-direction: column; gap: 6px; }
 .tabBody { display: flex; flex-direction: column; gap: 18px; }

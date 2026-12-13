@@ -1,4 +1,4 @@
-import { archivePalette } from "../color/archive-palettes";
+import { poolPalette } from "../color/palette-pool";
 import { creditLine } from "../credits/credit";
 import type { DesignFormat } from "../designs/format";
 import { MAX_CODE_LENGTH, decodeDesign, encodeDesign } from "./code/link";
@@ -21,7 +21,7 @@ export function designName(design: { look: LookId; origin: Origin }): string {
 
 /** The works a design can credit (its preset's, its shape's, its palette's), so only those are read from the catalog. */
 export function creditablePosts(design: { look: LookId; origin: Origin }): string[] {
-  const posts = [workPreset(design.origin.preset)?.post, lookById(design.look).shapeAfter?.post, archivePalette(design.origin.palette)?.post];
+  const posts = [workPreset(design.origin.preset)?.post, lookById(design.look).shapeAfter?.post, poolPalette(design.origin.palette)?.post];
   return [...new Set(posts.filter((post): post is string => Boolean(post)))];
 }
 

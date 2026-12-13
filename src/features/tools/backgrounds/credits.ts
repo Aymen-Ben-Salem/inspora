@@ -1,4 +1,4 @@
-import { archivePalette } from "../color/archive-palettes";
+import { poolPalette } from "../color/palette-pool";
 import { coloursAllFrom, sameColourSet } from "../color/palette";
 import { lookById } from "./looks";
 import { presetById, sameAsPreset, workPreset } from "./presets";
@@ -19,7 +19,7 @@ import type { BackgroundDesign } from "./renderer/design";
 export type CreditKind = "After" | "Started from" | "Shape after" | "Colours from" | "Colours started from";
 
 /**
- * Where a design came from: the preset it started from and the archive palette its colours came from (by post
+ * Where a design came from: the preset it started from and the palette from works its colours came from (by post
  * slug). The editor keeps it beside the design and settles it after every change.
  */
 export type Origin = { preset: string | null; palette: string | null };
@@ -37,7 +37,7 @@ export type Credit = WorkCredit<CreditKind>;
 export function settleOrigin(design: Pick<BackgroundDesign, "look" | "colours">, origin: Origin): Origin {
   const preset = presetById(origin.preset);
   const keepPreset = Boolean(preset && (design.look === preset.design.look || sameColourSet(design.colours, preset.design.colours)));
-  const palette = archivePalette(origin.palette);
+  const palette = poolPalette(origin.palette);
   const keepPalette = Boolean(palette && coloursAllFrom(design.colours, palette.colours));
   const presetKept = keepPreset ? origin.preset : null;
   const paletteKept = keepPalette ? origin.palette : null;
@@ -65,7 +65,7 @@ export function designCredits(design: BackgroundDesign, origin: Origin, works: W
     else credits.push({ kind: "Shape after", post: form.post, title: form.title, creator: { name: form.creator.name, username: form.creator.handle }, href: null });
   }
 
-  const palette = archivePalette(settled.palette);
+  const palette = poolPalette(settled.palette);
   if (palette) credit(sameColourSet(design.colours, palette.colours) ? "Colours from" : "Colours started from", palette.post);
   return credits;
 }

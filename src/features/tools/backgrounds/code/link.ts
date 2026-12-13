@@ -5,7 +5,7 @@ import { customSize, isFrame, type Frame } from "../frames";
 import { isLookId } from "../looks";
 import type { LookId } from "../looks/types";
 import { presetById } from "../presets";
-import { archivePalette } from "../../color/archive-palettes";
+import { poolPalette } from "../../color/palette-pool";
 import { CUSTOM_FRAME_CODE, EFFECT_CODES, FRAME_CODES, LOOK_CODES, PALETTE_CODES, PRESET_CODES } from "./tables";
 
 // The long link: a design as a short binary code in the address's hash (/tools/backgrounds#<code>), so a link
@@ -232,7 +232,7 @@ function decodeVersion1(bytes: readonly number[]): LinkDesign {
   // earns is dropped as it would be in the editor.
   const presetId = presetByte ? PRESET_CODES[presetByte - 1] : undefined;
   const paletteId = paletteByte ? PALETTE_CODES[paletteByte - 1] : undefined;
-  const claimed: Origin = { preset: presetById(presetId) ? presetId! : null, palette: archivePalette(paletteId) ? paletteId! : null };
+  const claimed: Origin = { preset: presetById(presetId) ? presetId! : null, palette: poolPalette(paletteId) ? paletteId! : null };
   return {
     look,
     colours,

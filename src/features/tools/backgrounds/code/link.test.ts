@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ARCHIVE_PALETTES } from "../../color/archive-palettes";
+import { MORE_PALETTES } from "../../color/more-palettes";
+import { PALETTE_POOL } from "../../color/palette-pool";
 import { EFFECT_IDS, EFFECTS, effectById } from "../effects";
 import type { EffectSetting } from "../effects/types";
 import { PLACEMENTS, RATIO_FRAMES, type Frame } from "../frames";
@@ -104,7 +106,7 @@ describe("link tables", () => {
     expect([...LOOK_CODES].sort()).toEqual([...LOOK_IDS].sort());
     expect([...EFFECT_CODES].sort()).toEqual([...EFFECT_IDS].sort());
     expect([...PRESET_CODES].sort()).toEqual(PRESETS.map((p) => p.id).sort());
-    expect([...PALETTE_CODES].sort()).toEqual(ARCHIVE_PALETTES.map((p) => p.post).sort());
+    expect([...PALETTE_CODES].sort()).toEqual(PALETTE_POOL.map((p) => p.post).sort());
     expect([...FRAME_CODES].sort()).toEqual([...RATIO_FRAMES, ...PLACEMENTS].sort());
     expect(PRESET_CODES.length).toBeLessThan(255);
     expect(PALETTE_CODES.length).toBeLessThan(255);
@@ -138,6 +140,12 @@ describe("long-link code", () => {
     const palette = ARCHIVE_PALETTES[3];
     const design: LinkDesign = { ...linkFromPreset("night-drive"), colours: [...palette.colours].reverse(), origin: { preset: "night-drive", palette: palette.post } };
     expect(decodeDesign(encodeDesign(design))?.origin).toEqual({ preset: "night-drive", palette: palette.post });
+  });
+
+  it("keeps the credit of a palette from the pool past Backgrounds' first 23", () => {
+    const palette = MORE_PALETTES.find((p) => p.colours.length >= 4)!;
+    const design: LinkDesign = { ...linkFromPreset("night-drive"), colours: [...palette.colours], origin: { preset: null, palette: palette.post } };
+    expect(decodeDesign(encodeDesign(design))?.origin.palette).toBe(palette.post);
   });
 
   it("drops a credit the design doesn't earn, so a link can't claim one", () => {

@@ -51,6 +51,8 @@ export type EffectColours = {
   original?: { key: "colour"; custom: ChoiceOption };
   /** The effect takes a palette: from the picture, or one chosen. */
   palette?: true;
+  /** The most colours its palette holds, when fewer than PALETTE_MAX (Screen print prints six inks). */
+  paletteMax?: number;
   /** Fixed palettes the effect offers (Dither's retro ones, Thermal's maps, Fuse beads' bead sets). */
   fixed?: ChoiceSetting;
 };
@@ -200,7 +202,7 @@ export const EFFECTS: readonly EffectEntry[] = [
       { type: "number", key: "levels", label: "Inks", min: 2, max: 6, step: 1, value: 4 },
       { type: "number", key: "shift", label: "Register", min: 0, max: 1, step: 0.01, value: 0.3 },
     ],
-    colours: { roles: [{ key: "paper", label: "Paper", value: "#f2ede3" }], palette: true },
+    colours: { roles: [{ key: "paper", label: "Paper", value: "#f2ede3" }], palette: true, paletteMax: 6 },
     ownColours: false,
     tone: { contrast: 1.08, light: 0, grain: 0.3, glow: 0, chroma: 0, vignette: 0, invert: false },
     invert: true,

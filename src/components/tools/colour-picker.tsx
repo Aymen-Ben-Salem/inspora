@@ -5,6 +5,7 @@ import { Pipette } from "lucide-react";
 import { type Hsv, hexToHsv, hsvToHex } from "@/features/tools/color/hsv";
 import { toHex } from "@/features/tools/color/palette";
 import { useBrowserValue } from "./browser-value";
+import { useDismiss } from "./dismiss";
 import { useTouchSlider } from "./touch-slider";
 import styles from "./tools.module.css";
 
@@ -18,10 +19,11 @@ const clamp = (v: number) => Math.max(0, Math.min(1, v));
  * them as one step until the picker closes. Escape calls `onCancel`, which puts the colour back and closes it,
  * wherever the focus is: a click on the panel can leave it on the page itself, and Safari doesn't focus a swatch
  * it clicks. A text field or a popup elsewhere keeps its own Escape, and so does the eyedropper. Enter in the hex
- * field lands the code and calls `onDone`, which closes it. It opens with the focus on the square.
+ * field lands the code and calls `onDone`, which closes it, and so does a press outside it (`onPressOutside`, when
+ * closing that way must leave the focus where the press put it). It opens with the focus on the square.
  * `children` sit at the end of the hex row (the editor's lock and remove).
  */
-export function ColourPicker({ colour, onLive, onCancel, onDone, children }: { colour: string; onLive: (hex: string) => void; onCancel: () => void; onDone?: () => void; children?: ReactNode }) {
+export function ColourPicker({ colour, onLive, onCancel, onDone, onPressOutside, children }: { colour: string; onLive: (hex: string) => void; onCancel: () => void; onDone?: () => void; onPressOutside?: () => void; children?: ReactNode }) {
   const [hsv, setHsv] = useState<Hsv>(() => hexToHsv(colour));
   const [text, setText] = useState(colour);
   const [shown, setShown] = useState(colour);
@@ -48,6 +50,9 @@ export function ColourPicker({ colour, onLive, onCancel, onDone, children }: { c
     cancelled.current = true;
     onCancel();
   });
+  useDismiss(true, [root], () => {
+    if (!dropping.current) (onPressOutside ?? onDone)?.();
+  }, { escape: false });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => onEscape(event);
     window.addEventListener("keydown", listener);

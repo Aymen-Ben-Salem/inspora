@@ -1,5 +1,5 @@
-import { hexToOklab, chromaOf } from "../color/oklab";
-import { toHex } from "../color/palette";
+import { hexToOklab, chromaOf, oklabToHex } from "../color/oklab";
+import { nextColour, toHex } from "../color/palette";
 import { shuffleColours } from "../color/shuffle";
 import { isShown, usesPictureColours } from "./design";
 import type { LayerValues } from "./presets";
@@ -122,7 +122,7 @@ export function withPalette(effect: EffectEntry, values: LayerValues, colours: r
     // from the paper outward: the order a gradient map runs (Duotone's), and the inks' order on the others
     const along = [...(others.length >= 2 || paletteIsMap(effect) ? others : pal)].sort((a, b) => away(a) - away(b));
     if (paletteIsMap(effect)) out.ink = along.pop()!; // the map's far end
-    out.pal = along.slice(0, PALETTE_MAX).join(",");
+    out.pal = along.slice(0, paletteMax(effect)).join(",");
   }
   return out;
 }
@@ -165,8 +165,42 @@ export function fromHexList(effect: EffectEntry, values: LayerValues, colours: r
   if (colours.length < roles.length) return null;
   const out: ColourValues = Object.fromEntries(roles.map((r, i) => [r.key, colours[i]]));
   const rest = colours.slice(roles.length);
-  if (effect.colours.palette && palColours(values).length && rest.length >= 2) out.pal = rest.slice(0, PALETTE_MAX).join(",");
+  if (effect.colours.palette && palColours(values).length && rest.length >= 2) out.pal = rest.slice(0, paletteMax(effect)).join(",");
   return out;
+}
+
+/** The most colours an effect's palette holds. */
+export const paletteMax = (effect: EffectEntry) => effect.colours.paletteMax ?? PALETTE_MAX;
+
+/** The colour halfway between two, in OKLab. */
+const halfway = (a: string, b: string) => {
+  const [x, y] = [hexToOklab(a), hexToOklab(b)];
+  return oklabToHex([(x[0] + y[0]) / 2, (x[1] + y[1]) / 2, (x[2] + y[2]) / 2]);
+};
+
+/** An optional colour that shows but is off (Stipple's Highlights): + turns it on. */
+const offRole = (effect: EffectEntry, values: LayerValues) => shownRoles(effect, values).find((r) => r.optional && !values[r.key]);
+
+/** Whether + after the swatches has a colour to add: an optional one that is off, or one more in the palette. */
+export function canAddColour(effect: EffectEntry, values: LayerValues): boolean {
+  if (effect.ownColours || usesPictureColours(effect, values)) return false;
+  return Boolean(offRole(effect, values)) || Boolean(effect.colours.palette && palColours(values).length < paletteMax(effect));
+}
+
+/**
+ * The colour + adds, and the swatch to open on it ("pal:<n>" for the palette's): the optional colour that is off, or
+ * one more after the palette's last. A palette taken from the picture becomes a fixed one first, `picture` (its
+ * colours) and then the new one; null until they are known, and when there is nothing to add.
+ */
+export function addColour(effect: EffectEntry, values: LayerValues, picture: readonly string[] = []): { values: ColourValues; open: string } | null {
+  if (!canAddColour(effect, values)) return null;
+  const role = offRole(effect, values);
+  if (role) return { values: { [role.key]: nextColour(layerColours(effect, values).at(-1) ?? "#808080") }, open: role.key };
+  let pal = palColours(values);
+  if (!pal.length && !paletteIsMap(effect)) pal = distinct(picture).slice(0, paletteMax(effect) - 1);
+  if (!pal.length && !paletteIsMap(effect)) return null;
+  const added = pal.length ? nextColour(pal.at(-1)!) : halfway(String(values.paper), String(values.ink)); // Duotone's first: mid-map
+  return { values: { pal: [...pal, added].join(",") }, open: `pal:${pal.length}` };
 }
 
 /** The colours the other way round: the swatches among themselves (ink to paper), and the palette on its own. */

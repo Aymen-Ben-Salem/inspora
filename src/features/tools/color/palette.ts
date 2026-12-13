@@ -46,9 +46,13 @@ export const locksFor = (next: readonly string[], { colours, locks }: Swatches):
  */
 export function addColour({ colours, locks }: Swatches): Swatches {
   if (colours.length >= MAX_COLOURS) return { colours, locks };
-  const [L, a, b] = hexToOklab(colours.at(-1) ?? "#808080");
-  const next = oklabToHex([Math.max(0.12, Math.min(0.97, L + (L > 0.7 ? -0.2 : 0.14))), a * 0.8, b * 0.8]);
-  return { colours: [...colours, next], locks: [...locks, false] };
+  return { colours: [...colours, nextColour(colours.at(-1) ?? "#808080")], locks: [...locks, false] };
+}
+
+/** The colour + adds after `last`: a step lighter (darker after a light one) and a little less colourful. */
+export function nextColour(last: string): string {
+  const [L, a, b] = hexToOklab(last);
+  return oklabToHex([Math.max(0.12, Math.min(0.97, L + (L > 0.7 ? -0.2 : 0.14))), a * 0.8, b * 0.8]);
 }
 
 /** Without the colour at `index` (and its lock). Nothing changes at two. */

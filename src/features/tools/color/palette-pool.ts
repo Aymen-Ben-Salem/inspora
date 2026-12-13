@@ -4,8 +4,8 @@ import { MORE_PALETTES } from "./more-palettes";
 // The palette pool: palettes taken from works on Inspora, shared by the tools. Moving Backgrounds' 23 come first and
 // never change, because its links name a palette by its place in that list; the rest were added after them, from the
 // posters of the works behind Image Effects' presets and of the other works Marko took palettes from. Moving
-// Backgrounds still offers only its 23. A palette shows only while its work is public (the catalog says, on the
-// server), and picking one credits the work ("Colours from").
+// Backgrounds' panel lists its 23; its Remix and its links take any of them. A palette shows only while its work is
+// public (the catalog says, on the server), and picking one credits the work ("Colours from").
 
 export type { ArchivePalette } from "./archive-palettes";
 

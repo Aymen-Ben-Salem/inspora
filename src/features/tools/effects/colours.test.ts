@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { coloursAllFrom } from "../color/palette";
 import { seeded } from "./takes";
-import { contrast, fromHexList, layerColours, readable, reversed, shuffled, switchSource, withPalette } from "./colours";
+import { addColour, canAddColour, contrast, fromHexList, layerColours, readable, reversed, shuffled, switchSource, withPalette } from "./colours";
 import { defaultValues } from "./design";
 import { EFFECTS, effectById } from "./table";
 
@@ -106,5 +106,58 @@ describe("Custom or Original", () => {
     expect(switchSource(effect, { ...onImage, ...back.values }, "image", back.kept).values).toEqual({ colour: "image", paper: "#abcdef" });
     // nothing to switch to
     expect(switchSource(effect, start, "custom", {}).values).toEqual({});
+  });
+});
+
+describe("+ after the swatches", () => {
+  const pal = (values: Record<string, unknown>) => String(values.pal).split(",");
+
+  it("adds a colour to a fixed palette and opens it, up to the effect's most", () => {
+    const start = at("pixel", { pal: "#111111,#555555,#999999" });
+    expect(canAddColour(fx("pixel"), start)).toBe(true);
+    const added = addColour(fx("pixel"), start)!;
+    expect(pal(added.values)).toHaveLength(4);
+    expect(pal(added.values).slice(0, 3)).toEqual(["#111111", "#555555", "#999999"]);
+    expect(added.open).toBe("pal:3");
+    const eight = at("pixel", { pal: Array.from({ length: 8 }, (_, i) => `#${String(i).repeat(6)}`).join(",") });
+    expect(canAddColour(fx("pixel"), eight)).toBe(false);
+    expect(addColour(fx("pixel"), eight)).toBeNull();
+  });
+
+  it("stops at six on Screen print, which prints six inks", () => {
+    const six = at("screenprint", { pal: "#111111,#222222,#333333,#444444,#555555,#666666" });
+    expect(canAddColour(fx("screenprint"), six)).toBe(false);
+    expect(canAddColour(fx("screenprint"), at("screenprint", { pal: "#111111,#222222" }))).toBe(true);
+  });
+
+  it("fixes a palette from the picture: the picture's colours, then one more", () => {
+    const start = at("pixel", { pal: "" });
+    expect(canAddColour(fx("pixel"), start)).toBe(true);
+    const added = addColour(fx("pixel"), start, PALETTE)!;
+    expect(pal(added.values)).toHaveLength(6);
+    expect(pal(added.values).slice(0, 5)).toEqual(PALETTE);
+    expect(added.open).toBe("pal:5");
+    expect(addColour(fx("pixel"), start)).toBeNull(); // the picture's colours not read yet
+  });
+
+  it("puts a first colour between Duotone's ink and paper", () => {
+    const added = addColour(fx("duotone"), at("duotone", { pal: "" }))!;
+    expect(pal(added.values)).toHaveLength(1);
+    expect(added.open).toBe("pal:0");
+  });
+
+  it("turns on an optional colour that is off", () => {
+    const start = at("stipple", { ink2: "" });
+    expect(canAddColour(fx("stipple"), start)).toBe(true);
+    const added = addColour(fx("stipple"), start)!;
+    expect(added.values.ink2).toMatch(/^#[0-9a-f]{6}$/);
+    expect(added.open).toBe("ink2");
+    expect(canAddColour(fx("stipple"), { ...start, ink2: "#ffffff" })).toBe(false);
+  });
+
+  it("has nothing to add to an effect with a fixed set of colours, or in the picture's colours", () => {
+    expect(canAddColour(fx("halftone"), at("halftone"))).toBe(false);
+    expect(addColour(fx("halftone"), at("halftone"))).toBeNull();
+    expect(canAddColour(fx("stipple"), at("stipple", { colour: "image", ink2: "" }))).toBe(false);
   });
 });

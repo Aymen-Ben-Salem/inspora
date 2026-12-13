@@ -1,16 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowLeftRight, Hash, ImageUp, Plus, RotateCcw, Shuffle, X } from "lucide-react";
 import { hexList } from "@/features/tools/color/palette";
 import { publicPalettes } from "@/features/tools/color/palette-pool";
 import { builtOptions } from "@/features/tools/effects/built";
-import { type ColourSource, fromHexList, layerColours, palColours, paletteIsMap, reversed, shuffled, swatchRoles, switchSource, withPalette } from "@/features/tools/effects/colours";
+import { type ColourSource, addColour, canAddColour, fromHexList, layerColours, palColours, paletteIsMap, reversed, shuffled, swatchRoles, switchSource, withPalette } from "@/features/tools/effects/colours";
 import { type Layer, isShown, usesPictureColours } from "@/features/tools/effects/design";
-import { PALETTE_MAX } from "@/features/tools/effects/engine/colour";
 import { type Change, applyChange } from "@/features/tools/effects/editor-state";
 import { type EffectEntry, effectById } from "@/features/tools/effects/table";
 import { ColourPicker } from "../colour-picker";
+import { useDismiss } from "../dismiss";
 import { Group, Option, OptionGroup, OWN_DISABLED_STATE, Switcher } from "../picker";
 import styles from "../tools.module.css";
 import { Choice, RoleSwatch } from "./controls";
@@ -19,8 +19,9 @@ import fx from "./effects.module.css";
 
 // The Colours panel: the picked layer's colours. Custom or Original, each with a paper of its own; the fixed palettes an
 // effect has (Dither's retro ones, Thermal's maps); for an effect that draws along a palette, the picture's colours or
-// a palette of its own; the swatches, Shuffle, Reverse, five colours from your picture and the hex codes; then the
-// palettes from works on Inspora, each credited to its work ("Colours from") while the layer keeps its colours.
+// a palette of its own; the swatches with + after them, Shuffle, Reverse, five colours from your picture and the hex
+// codes; then the palettes from works on Inspora, each credited to its work ("Colours from") while the layer keeps its
+// colours. The hex codes and a colour picker close on Escape and on a press outside them.
 
 /** A palette on a layer, given to its roles as colours.ts does, and where it came from (a work's post, or none). */
 export function coloursChange(effect: EffectEntry, layer: Layer, colours: readonly string[], palette?: string | null): Change {
@@ -43,6 +44,16 @@ export function ColoursPanel({ api, onFromImage }: Props) {
   const [hexOpen, setHexOpen] = useState(false);
   const [hexTyped, setHexTyped] = useState<string | null>(null);
   const [fromImage, setFromImage] = useState<string[] | null>(null);
+  const hexBox = useRef<HTMLLabelElement>(null);
+  const hexButton = useRef<HTMLButtonElement>(null);
+  // Escape or a press outside closes the hex codes; what was typed has landed already, as when the field is left.
+  useDismiss(hexOpen, [hexBox, hexButton], (how) => {
+    const focused = hexBox.current?.contains(document.activeElement);
+    setHexOpen(false);
+    setHexTyped(null);
+    api.commit();
+    if (how === "escape" && focused) hexButton.current?.focus();
+  });
   const effect = layer ? effectById(layer.effect) : undefined;
   if (!layer || !effect) return <p className={styles.note}>Add an effect to choose its colours.</p>;
 
@@ -81,6 +92,16 @@ export function ColoursPanel({ api, onFromImage }: Props) {
     if (colours) api.change(coloursChange(effect, layer, colours, null));
   };
   const setPal = (list: readonly string[], live?: boolean) => set({ pal: list.join(",") }, live);
+  // + after the swatches: an optional colour that is off, or one more in the palette, opened in the picker. A palette
+  // from the picture becomes a fixed one first: the colours kept from before, or the picture's.
+  const add = async () => {
+    let picture: readonly string[] = [];
+    if (effect.colours.palette && !pal.length && !paletteIsMap(effect)) picture = keptPalettes.get(`${layer.id}:${layer.effect}`)?.split(",") ?? (await onFromImage()) ?? [];
+    const added = addColour(effect, values, picture);
+    if (!added) return;
+    set(added.values);
+    setOpen(added.open);
+  };
   const fromPicture = async () => {
     const colours = await onFromImage();
     if (!colours) return;
@@ -137,11 +158,23 @@ export function ColoursPanel({ api, onFromImage }: Props) {
             </button>
           }
         >
-          {roles.length || (ownPalette && pal.length) ? (
+          {roles.length || (ownPalette && pal.length) || canAddColour(effect, values) ? (
             <div className={fx.roles}>
-              {roles.map((role) => (
-                <RoleSwatch key={role.key} label={role.label} colour={String(values[role.key] ?? "")} open={open === role.key} onClick={() => setOpen(open === role.key ? null : role.key)} />
-              ))}
+              {roles.map((role) =>
+                role.optional ? (
+                  // an optional colour shows while it is on; + turns it on, × off
+                  values[role.key] ? (
+                    <span key={role.key} className={fx.palSwatch}>
+                      <RoleSwatch label={role.label} colour={String(values[role.key])} open={open === role.key} onClick={() => setOpen(open === role.key ? null : role.key)} />
+                      <button type="button" className={fx.swatchRemove} aria-label={`Remove ${role.label.toLowerCase()}`} onClick={() => { setOpen(null); set({ [role.key]: "" }); }}>
+                        <X size={10} aria-hidden="true" />
+                      </button>
+                    </span>
+                  ) : null
+                ) : (
+                  <RoleSwatch key={role.key} label={role.label} colour={String(values[role.key] ?? "")} open={open === role.key} onClick={() => setOpen(open === role.key ? null : role.key)} />
+                ),
+              )}
               {ownPalette
                 ? pal.map((hex, i) => (
                     <span key={`pal-${i}`} className={fx.palSwatch}>
@@ -154,9 +187,10 @@ export function ColoursPanel({ api, onFromImage }: Props) {
                     </span>
                   ))
                 : null}
-              {ownPalette && pal.length > 0 && pal.length < PALETTE_MAX ? (
-                <button type="button" className={fx.swatchAdd} aria-label="Add a colour" onClick={() => setPal([...pal, "#ffffff"])}>
-                  <Plus size={14} aria-hidden="true" />
+              {canAddColour(effect, values) ? (
+                <button type="button" className={fx.role} aria-label="Add a colour" onClick={() => void add()}>
+                  <i className={`${styles.swatch} ${styles.addSwatch}`}><Plus size={16} aria-hidden="true" /></i>
+                  <span>Add</span>
                 </button>
               ) : null}
             </div>
@@ -172,7 +206,7 @@ export function ColoursPanel({ api, onFromImage }: Props) {
               onDone={() => { api.commit(); setOpen(null); }}
             >
               {openRole?.optional ? (
-                <button type="button" className={styles.textButton} onClick={() => { set({ [openRole.key]: "" }); setOpen(null); }}>None</button>
+                <button type="button" className={styles.textButton} onClick={() => { set({ [openRole.key]: "" }); setOpen(null); }}>Remove</button>
               ) : null}
             </ColourPicker>
           ) : null}
@@ -181,7 +215,7 @@ export function ColoursPanel({ api, onFromImage }: Props) {
             <button type="button" className={styles.textButton} onClick={() => api.change(shuffleChange(effect, layer))}><Shuffle size={14} aria-hidden="true" />Shuffle <kbd>R</kbd></button>
             {!original ? <button type="button" className={styles.textButton} onClick={() => api.change({ kind: "colours", layer: layer.id, values: reversed(effect, values) })} {...OWN_DISABLED_STATE} disabled={current.length < 2}><ArrowLeftRight size={14} aria-hidden="true" />Reverse</button> : null}
             <button type="button" className={styles.textButton} onClick={() => void fromPicture()}><ImageUp size={14} aria-hidden="true" />From your picture</button>
-            {!original ? <button type="button" className={styles.textButton} aria-expanded={hexOpen} aria-controls="hex-list" onClick={() => setHexOpen(!hexOpen)} {...OWN_DISABLED_STATE} disabled={!current.length}><Hash size={14} aria-hidden="true" />Hex codes</button> : null}
+            {!original ? <button ref={hexButton} type="button" className={styles.textButton} aria-expanded={hexOpen} aria-controls="hex-list" onClick={() => setHexOpen(!hexOpen)} {...OWN_DISABLED_STATE} disabled={!current.length}><Hash size={14} aria-hidden="true" />Hex codes</button> : null}
           </div>
           {fromImage && !original ? (
             <div className={fx.fromImage}>
@@ -190,7 +224,7 @@ export function ColoursPanel({ api, onFromImage }: Props) {
             </div>
           ) : null}
           {hexOpen && !original && current.length ? (
-            <label className={styles.hexList}>
+            <label ref={hexBox} className={styles.hexList}>
               <span className={styles.srOnly}>The colours as hex codes</span>
               <textarea
                 id="hex-list"

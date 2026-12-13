@@ -649,3 +649,19 @@ div.footFade[data-more-below] { --fade-bottom: 16px; }
 }
 .usePhoto:active { transform: scale(0.97); }
 .usePhoto:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* A layer over the stage, as large as it, that the picture's corner controls sit in: they keep to the picture's own
+   corner (its box is the stage less these margins, as the stage box works it out from --ratio), and follow the box
+   as a new frame animates it. The layer itself takes no presses. */
+.onPicture { position: absolute; inset: 0; z-index: 4; container-type: size; pointer-events: none; }
+.onPicture > * { pointer-events: auto; }
+.onPicture > [role="group"] {
+  right: calc((100cqw - min(100cqw, 100cqh * var(--ratio))) / 2 + 12px);
+  bottom: calc((100cqh - min(100cqh, 100cqw / var(--ratio))) / 2 + 12px);
+  transition: right 460ms cubic-bezier(0.32, 0.72, 0, 1), bottom 460ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.onPicture > .usePhoto {
+  left: calc((100cqw - min(100cqw, 100cqh * var(--ratio))) / 2 + 8px);
+  bottom: calc((100cqh - min(100cqh, 100cqw / var(--ratio))) / 2 + 8px);
+}
+@media (prefers-reduced-motion: reduce) { .onPicture > [role="group"] { transition: none; } }

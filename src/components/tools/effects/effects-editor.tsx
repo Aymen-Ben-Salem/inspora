@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -1123,37 +1124,41 @@ export function EffectsEditor({ works, media, share }: Props) {
           {viewer !== null ? (
             // Use this preset puts it in, In use takes it out, and the stage shows the design; with no room it stays
             <PresetViewer items={presets} at={viewer} onAt={setViewer} onUse={(id) => pickSource({ preset: id }) !== "full" && closeViewer()} onClose={closeViewer} api={api} backRef={backButton} />
-          ) : phone || (afterWork && afterIndex >= 0) || !centred ? (
-            <div className={styles.stageControls} role="group" aria-label="Picture">
-              {afterWork && afterIndex >= 0 ? (
-                <button ref={originalButton} type="button" className={styles.originalThumb} aria-label={`View the original, ${afterWork.title} by ${afterWork.creator.name}`} data-tip={`View original: ${afterWork.title}`} data-tip-side="top-end" onClick={() => openViewer(afterIndex)}>
-                  {afterThumb ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={afterThumb} alt="" />
-                  ) : (
-                    <ImageIcon size={15} strokeWidth={1.75} aria-hidden="true" />
-                  )}
-                </button>
-              ) : null}
-              {!centred ? (
-                <button type="button" aria-label="Centre the picture" data-tip="Centre · 0" data-tip-side="top-end" onClick={centre}><LocateFixed size={15} strokeWidth={1.75} aria-hidden="true" /></button>
-              ) : null}
-              {phone ? (
-                <>
-                  <button type="button" data-tip="Hold to compare" data-tip-side="top-end" {...compareProps}><Columns2 size={15} strokeWidth={1.75} aria-hidden="true" /></button>
-                  <FullscreenButton screen={screen} />
-                </>
-              ) : null}
-            </div>
           ) : null}
+          {/* the picture's corner controls sit on the picture's own corner, not the stage's, whatever its frame */}
+          <div className={fx.onPicture} style={{ "--ratio": stageRatio } as CSSProperties}>
+            {viewer !== null ? null : phone || (afterWork && afterIndex >= 0) || !centred ? (
+              <div className={styles.stageControls} role="group" aria-label="Picture">
+                {afterWork && afterIndex >= 0 ? (
+                  <button ref={originalButton} type="button" className={styles.originalThumb} aria-label={`View the original, ${afterWork.title} by ${afterWork.creator.name}`} data-tip={`View original: ${afterWork.title}`} data-tip-side="top-end" onClick={() => openViewer(afterIndex)}>
+                    {afterThumb ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={afterThumb} alt="" />
+                    ) : (
+                      <ImageIcon size={15} strokeWidth={1.75} aria-hidden="true" />
+                    )}
+                  </button>
+                ) : null}
+                {!centred ? (
+                  <button type="button" aria-label="Centre the picture" data-tip="Centre · 0" data-tip-side="top-end" onClick={centre}><LocateFixed size={15} strokeWidth={1.75} aria-hidden="true" /></button>
+                ) : null}
+                {phone ? (
+                  <>
+                    <button type="button" data-tip="Hold to compare" data-tip-side="top-end" {...compareProps}><Columns2 size={15} strokeWidth={1.75} aria-hidden="true" /></button>
+                    <FullscreenButton screen={screen} />
+                  </>
+                ) : null}
+              </div>
+            ) : null}
+            {usePhotoShown ? (
+              <button type="button" className={fx.usePhoto} onClick={() => imageInput.current?.click()}>
+                <ImagePlus size={16} strokeWidth={1.75} aria-hidden="true" />
+                Use your photo
+              </button>
+            ) : null}
+          </div>
           {viewer === null && !fullscreen ? (
             <StageCredit note={creditNote} />
-          ) : null}
-          {usePhotoShown ? (
-            <button type="button" className={fx.usePhoto} onClick={() => imageInput.current?.click()}>
-              <ImagePlus size={16} strokeWidth={1.75} aria-hidden="true" />
-              Use your photo
-            </button>
           ) : null}
           <p className={styles.srOnly} aria-live="polite">{creditLine}</p>
         </StageFrame>

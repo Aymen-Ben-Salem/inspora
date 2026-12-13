@@ -26,6 +26,9 @@ const results = join(root, "src/features/tools/effects/engine/results/safari");
 for (const name of readdirSync(results)) if (name.endsWith(".png")) copyFileSync(join(results, name), join(siteDir, `ref-${name}`));
 // DM Mono for the text blocks, where the engine asks the media storage for it (the server serves by file name)
 copyFileSync(join(root, "public/tools/effects/fonts/dm-mono-400.woff2"), join(siteDir, "dmmono-400.woff2"));
+// and the effects' own type (Typewriter, Receipt, Stamp, ASCII, Digital rain, Palette, VHS, Tracker), which asks for
+// the files by their own names (engine/helpers/fonts.ts): without them those effects never drew here
+for (const weight of [400, 500]) copyFileSync(join(root, `public/tools/effects/fonts/dm-mono-${weight}.woff2`), join(siteDir, `dm-mono-${weight}.woff2`));
 // the WebP encoder the export bundles for Safari, which can't make WebP itself: it fetches its wasm beside the worker
 const webp = join(esbuildDir, "..", "@jsquash", "webp", "codec", "enc");
 for (const name of ["webp_enc.wasm", "webp_enc_simd.wasm"]) copyFileSync(join(webp, name), join(siteDir, name));

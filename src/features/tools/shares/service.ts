@@ -54,11 +54,14 @@ export async function createShare(deps: ShareDeps, account: ShareAccount, form: 
   const { settings, design } = read;
 
   const now = deps.data.now?.() ?? new Date();
-  if (!(await deps.data.read((db) => shareAllowance(db, account.userId, account.limits.shareLinks, now)))) return { ok: false, reason: "limited" };
-
-  const jpeg = await sharePreviewJpeg(new Uint8Array(await image.arrayBuffer()));
+  // The person is waiting with the link half-copied: the three things that don't depend on each other go at once.
+  const [allowed, jpeg, works] = await Promise.all([
+    deps.data.read((db) => shareAllowance(db, account.userId, account.limits.shareLinks, now)),
+    image.arrayBuffer().then((bytes) => sharePreviewJpeg(new Uint8Array(bytes))),
+    deps.works([...design.credited]),
+  ]);
+  if (!allowed) return { ok: false, reason: "limited" };
   if (!jpeg) return invalid;
-  const works = await deps.works([...design.credited]);
   const title = fitTitle(design.title(works));
   if (!title) return invalid;
   const id = shareId({ tool, code: settings.code, title, image: jpeg });

@@ -1,8 +1,8 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Copy, Download, Link2, type LucideIcon } from "lucide-react";
-import type { ExportKind, FileFormat } from "@/features/tools/export/kinds";
+import { Copy, Download, Link2, type LucideIcon, Share, X } from "lucide-react";
+import { type ExportKind, FORMAT_NAME, type FileFormat } from "@/features/tools/export/kinds";
 import { chooseRadio, OWN_DISABLED_STATE, Switcher } from "./picker";
 import styles from "./tools.module.css";
 
@@ -39,8 +39,6 @@ export function Segmented<T extends string>({ label, value, options, onChange, b
     </div>
   );
 }
-
-const FORMAT_NAME: Record<FileFormat, string> = { png: "PNG", jpg: "JPG", webp: "WebP", svg: "SVG", txt: "TXT", mp4: "MP4", webm: "WebM", gif: "GIF" };
 
 /** A file format as the panel names it: PNG, WebP, MP4. */
 export const formatName = (format: FileFormat) => FORMAT_NAME[format];
@@ -81,6 +79,31 @@ export function ExportFoot({ summary, problem = false, saved = null, main, disab
       {more}
     </div>
   );
+}
+
+/** The foot while an export runs: what it's making and how far along (a share, or null where it can't say), and Cancel. */
+export function ExportProgressFoot({ label, progress, onCancel, more }: { label: string; progress: number | null; onCancel: () => void; more?: ReactNode }) {
+  const percent = progress === null ? null : Math.round(progress * 100);
+  return (
+    <div className={styles.panelFoot}>
+      <p className={styles.exportSummary} role="status">{percent === null ? `${label}…` : `${label} · ${percent}%`}</p>
+      {percent !== null ? (
+        <div className={styles.exportProgress} role="progressbar" aria-label="Export progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+          <i style={{ width: `${percent}%` }} />
+        </div>
+      ) : null}
+      <button type="button" className={styles.secondary} onClick={onCancel}>
+        <X size={15} strokeWidth={1.75} aria-hidden="true" />
+        Cancel
+      </button>
+      {more}
+    </div>
+  );
+}
+
+/** The foot once a long export is ready on an iPhone: the share sheet opens only from a tap, so Save asks for one. */
+export function ExportTapFoot({ format, onSave, more }: { format: FileFormat; onSave: () => void; more?: ReactNode }) {
+  return <ExportFoot summary="Ready. Save opens the share sheet, where Save to Photos keeps it." main={{ label: `Save ${formatName(format)}`, icon: Share }} onMain={onSave} more={more} />;
 }
 
 /**

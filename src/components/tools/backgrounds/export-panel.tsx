@@ -1,6 +1,5 @@
 "use client";
 
-import { Share, X } from "lucide-react";
 import type { Design } from "@/features/tools/backgrounds/editor-state";
 import type { ExportChoice } from "@/features/tools/backgrounds/export/choice";
 import { loopSeconds } from "@/features/tools/backgrounds/export/clip";
@@ -9,7 +8,7 @@ import { inAppBrowser, isAppleTouch } from "@/features/tools/export/deliver";
 import { frameRatio, isPlacement } from "@/features/tools/backgrounds/frames";
 import { durationText, imageSizes, videoResolutions } from "@/features/tools/backgrounds/export/sizes";
 import { useBrowserValue } from "../browser-value";
-import { ExportFoot, ExportMoreRow, Segmented, formatName, mainAction } from "../export-frame";
+import { ExportFoot, ExportMoreRow, ExportProgressFoot, ExportTapFoot, Segmented, mainAction } from "../export-frame";
 import { chooseRadio, OWN_DISABLED_STATE, Group } from "../picker";
 import styles from "../tools.module.css";
 import type { CodeExporter } from "./use-code-export";
@@ -217,26 +216,11 @@ export function ExportActions({ choice, exporter, code, onCopyLink, copyingLink 
   const moreRow = more ? <ExportMore choice={choice} exporter={exporter} code={code} onCopyLink={onCopyLink} copyingLink={copyingLink} /> : null;
 
   if (job.state === "working") {
-    const percent = job.progress === null ? null : Math.round(job.progress * 100);
-    return (
-      <div className={styles.panelFoot}>
-        <p className={styles.exportSummary} role="status">{percent === null ? `${job.label}…` : `${job.label} · ${percent}%`}</p>
-        {percent !== null ? (
-          <div className={styles.exportProgress} role="progressbar" aria-label="Export progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-            <i style={{ width: `${percent}%` }} />
-          </div>
-        ) : null}
-        <button type="button" className={styles.secondary} onClick={exporter.cancel}>
-          <X size={15} strokeWidth={1.75} aria-hidden="true" />
-          Cancel
-        </button>
-        {moreRow}
-      </div>
-    );
+    return <ExportProgressFoot label={job.label} progress={job.progress} onCancel={exporter.cancel} more={moreRow} />;
   }
 
   if (job.state === "done" && job.outcome === "needs-tap") {
-    return <ExportFoot summary="Ready. Save opens the share sheet, where Save to Photos keeps it." main={{ label: `Save ${formatName(format)}`, icon: Share }} onMain={exporter.saveAgain} more={moreRow} />;
+    return <ExportTapFoot format={format} onSave={exporter.saveAgain} more={moreRow} />;
   }
 
   const summary = !exportable

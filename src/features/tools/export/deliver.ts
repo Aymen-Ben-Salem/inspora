@@ -60,11 +60,18 @@ export function download(file: File) {
 }
 
 /**
- * Hands the files over: "shared" (the share sheet finished), "downloaded", "needs-tap" (the share sheet needs a
+ * How files were handed over: "shared" (the share sheet finished), "downloaded", "needs-tap" (the share sheet needs a
  * fresh tap) or "dismissed" (the share sheet was closed without saving).
  */
-export async function deliver(files: File[]): Promise<"shared" | "downloaded" | "needs-tap" | "dismissed"> {
-  if (sharesFiles(files)) {
+export type Delivered = "shared" | "downloaded" | "needs-tap" | "dismissed";
+
+/**
+ * Hands the files over: to the share sheet on an iPhone or iPad, else as downloads. `share` (a phone's Post to X)
+ * takes them to the share sheet wherever the browser has one.
+ */
+export async function deliver(files: File[], { share = false }: { share?: boolean } = {}): Promise<Delivered> {
+  const sheet = share ? typeof navigator.canShare === "function" && navigator.canShare({ files }) : sharesFiles(files);
+  if (sheet) {
     try {
       await navigator.share({ files });
       return "shared";

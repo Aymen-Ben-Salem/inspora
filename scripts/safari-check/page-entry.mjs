@@ -5,7 +5,8 @@
  * what works in Safari, and whether it draws the same. It also loses the GPU context on purpose, and times each
  * effect at 1536 px: the Mac's speed, not a phone's, so never read phone speed from it. Before that it draws text
  * blocks: a font loaded in the worker, other scripts, a font that won't load, and the placements. Last, or when the engine
- * doesn't take the picture, it walks the engine's way in for a picture step by step in a worker of its own.
+ * doesn't take the picture, it walks the engine's way in for a picture step by step in a worker of its own. It also
+ * makes each export file in the worker (ticket 15): formats, sizes, before and after, Split, an SVG and clip frames.
  */
 import { layerAt, jobFor, median, watchThread } from "../../src/features/tools/effects/dev/sheet.ts";
 import { createEngine, showFrame } from "../../src/features/tools/effects/engine/client.ts";
@@ -300,6 +301,87 @@ async function main() {
     if (r.status === "done") showFrame(canvas, r.bitmap); else r.still?.close();
   }
   lines.push(`- Letter spacing on a canvas: ${typeof OffscreenCanvasRenderingContext2D !== "undefined" && "letterSpacing" in OffscreenCanvasRenderingContext2D.prototype ? "supported" : "not supported (letters keep their own spacing)"}; Intl.Segmenter: ${typeof Intl.Segmenter === "function" ? "yes" : "no"}.`);
+  report();
+
+  // exports (ticket 15): files made in the engine's worker and read back here. Safari can give null from a canvas's
+  // blob and null bitmaps between threads, so each says what came back in words.
+  lines.push("", "Exports: each file made in the engine's worker, read back here:", "");
+  const halftone = SAFARI_CASES[0].layers;
+  const decoded = async (bytes, type) => {
+    try {
+      const bitmap = await createImageBitmap(new Blob([bytes], { type }));
+      const size = `${bitmap.width}×${bitmap.height}`;
+      bitmap.close();
+      return size;
+    } catch (error) {
+      return `unreadable (${describe(error)})`;
+    }
+  };
+  const TYPES = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" };
+  for (const [width, height] of [[1536, 1024], [3840, 2560]]) {
+    for (const format of ["png", "jpg", "webp"]) {
+      step(`exporting ${format} at ${width}`);
+      const t0 = performance.now();
+      try {
+        const r = await within(`exporting ${format}`, 180, engine.exportFiles({ kind: "image", quality: "full", render: jobOf({ layers: halftone, width, height }), image: { format, compare: false, parts: null, credits: { software: "Inspora Image Effects, Safari check", author: null, source: null } } }));
+        const ms = Math.round(performance.now() - t0);
+        if (r.status !== "done") lines.push(`- ${format.toUpperCase()} ${width}×${height}: ${r.status.toUpperCase()}${r.message ? `: ${r.message}` : ""}`);
+        else {
+          const bytes = r.made.files[0].bytes;
+          // a WebP from Safari's own encoder starts RIFF....WEBP too; the bundled encoder writes VP8 without VP8X unless metadata is added
+          lines.push(`- ${format.toUpperCase()} ${width}×${height}: ${bytes.length} bytes in ${ms} ms, reads back as ${await decoded(bytes, TYPES[format])}.`);
+        }
+      } catch (error) {
+        lines.push(`- ${format.toUpperCase()} ${width}×${height}: ${describe(error)}`);
+      }
+      report();
+    }
+  }
+  step("exporting before and after, and a Split for X");
+  try {
+    const compare = await within("before and after", 120, engine.exportFiles({ kind: "image", quality: "full", render: jobOf({ layers: halftone, width: 1536, height: 1024 }), image: { format: "png", compare: true, parts: null, credits: null } }));
+    lines.push(`- Before and after: ${compare.status === "done" ? `reads back as ${await decoded(compare.made.files[0].bytes, "image/png")}` : `${compare.status.toUpperCase()} ${compare.message ?? ""}`}.`);
+    const split = await within("split", 120, engine.exportFiles({ kind: "image", quality: "full", render: jobOf({ layers: halftone, width: 1224, height: 800 }), image: { format: "png", compare: false, parts: { width: 400, height: 800, lefts: [0, 412, 824] }, credits: null } }));
+    lines.push(`- Split for X: ${split.status === "done" ? `${split.made.files.length} parts, ${(await Promise.all(split.made.files.map((f) => decoded(f.bytes, "image/png")))).join(", ")}` : `${split.status.toUpperCase()} ${split.message ?? ""}`}.`);
+  } catch (error) {
+    lines.push(`- Before and after or Split: ${describe(error)}`);
+  }
+  step("exporting an SVG");
+  try {
+    const [layer] = jobOf({ layers: halftone, width: 1536, height: 1024 }).layers;
+    const r = await within("svg", 120, engine.exportFiles({ kind: "vector", quality: "full", width: 1536, height: 1024, framing: { zoom: 1, x: 0, y: 0 }, layer, format: "svg", about: { title: "Safari check" } }));
+    let shown = "not made";
+    if (r.status === "done") {
+      const url = URL.createObjectURL(new Blob([r.made.text], { type: "image/svg+xml" }));
+      const img = new Image();
+      img.src = url;
+      shown = await img.decode().then(() => `${r.made.text.length} characters, opens as ${img.naturalWidth}×${img.naturalHeight}`, (error) => `${r.made.text.length} characters, but won't open (${describe(error)})`);
+      URL.revokeObjectURL(url);
+    }
+    lines.push(`- SVG of Halftone: ${r.status === "done" ? shown : `${r.status.toUpperCase()} ${r.message ?? ""}`}.`);
+  } catch (error) {
+    lines.push(`- SVG: ${describe(error)}`);
+  }
+  step("drawing zoom clip frames");
+  try {
+    const r = await within("clip", 120, engine.exportFiles({ kind: "clip", quality: "full", render: jobOf({ layers: halftone, width: 2160, height: 1440 }) }));
+    if (r.status !== "done") lines.push(`- Zoom clip: ${r.status.toUpperCase()} ${r.message ?? ""}`);
+    else {
+      const said = [];
+      const t0 = performance.now();
+      for (let i = 0; i < 30; i++) {
+        const w = 1 - i / 60;
+        const frame = await within("a clip frame", 30, engine.clipFrame({ x: (1 - w) / 2, y: (1 - w) / 2, w, h: w }, 1080, 720));
+        if (!frame.bitmap) said.push(frame.message);
+        else if (i === 29) showFrame(canvas, frame.bitmap);
+        else frame.bitmap.close();
+      }
+      engine.closeClip();
+      lines.push(`- Zoom clip: 30 frames of 1080×720 in ${Math.round(performance.now() - t0)} ms; ${said.length ? `${said.length} came back empty: "${said[0]}"` : "all came back"}. VideoEncoder here: ${typeof VideoEncoder === "function" ? "yes" : "no"}.`);
+    }
+  } catch (error) {
+    lines.push(`- Zoom clip: ${describe(error)}`);
+  }
   report();
 
   step("losing the GPU context");

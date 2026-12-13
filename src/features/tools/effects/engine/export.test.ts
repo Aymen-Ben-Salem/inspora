@@ -92,7 +92,7 @@ describe("image exports", () => {
   });
 
   it("cuts a Split for X's parts from one strip, leaving out the gaps between them", async () => {
-    const part = { width: 60, height: 120 }, gap = 3, lefts = [0, 63, 126], strip: JobSpec = { width: 186, height: 120, layers: [{ effect: "lines" }] };
+    const part = { width: 60, height: 120 }, gap = 3, lefts = [0, part.width + gap, 2 * (part.width + gap)], strip: JobSpec = { width: 186, height: 120, layers: [{ effect: "lines" }] };
     const whole = await rendered(strip);
     const out = await exportImage(strip, { format: "png", compare: false, parts: { ...part, lefts }, credits: CREDITS });
     expect(out.files.map((f) => f.decoded)).toEqual([[60, 120], [60, 120], [60, 120]]);

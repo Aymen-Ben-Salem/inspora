@@ -2,9 +2,8 @@ import { effectById } from "../table";
 import type { TextBlock } from "../design";
 import { readTexts } from "../text/words";
 import { svgOf } from "../export/svg";
-import { fontById } from "../text/fonts";
 import type { Effect, EffectInput, Size } from "./effect";
-import { exportFiles, type LabelFont } from "./export";
+import { exportFiles } from "./export";
 import { type Placement, SHADERS as COMPOSE_SHADERS } from "./gpu/compose";
 import { failureMessage, RenderError } from "./errors";
 import { Gpu, type Surface } from "./gpu/gpu";
@@ -20,7 +19,7 @@ import { loadEffect } from "./registry";
 import { type Control, createScheduler, draftSize } from "./schedule";
 import { settleLayer } from "./values";
 import { placeText, SHADERS as TEXT_SHADERS, textBoxes, textPlate } from "./text";
-import { createTextFonts, familyOf } from "./text-fonts";
+import { createTextFonts } from "./text-fonts";
 
 /** The connection's kind where the browser says (Chrome, in a worker too): "4g", "3g", "2g" or "slow-2g". */
 const connectionType = () => (navigator as Navigator & { connection?: { effectiveType?: string } }).connection?.effectiveType;
@@ -234,8 +233,6 @@ export function createRuntime(
     stack: Surface;
     size: Size;
     source: Source;
-    over: readonly TextBlock[];
-    overKey: string;
     texts: readonly TextBlock[];
     missingFonts: string[];
     skipped: string[];
@@ -272,12 +269,12 @@ export function createRuntime(
       await control.checkpoint(p);
       live();
     };
-    const { final, stack, over, overKey } = await drawStack(
+    const { final, stack } = await drawStack(
       { gpu, cache, text: TEXT, plate, dropPlates, checkpoint, onEffect: (id, ms) => effects.push({ id, ms }) },
       { source, size, full, layers, texts, textKey: JSON.stringify(missingFonts), timed: job.timed },
     );
     live(); // an effect's own waits (its type's font) end without a checkpoint after them
-    return { final, stack, size, source, over, overKey, texts, missingFonts, skipped, effects };
+    return { final, stack, size, source, texts, missingFonts, skipped, effects };
   }
 
   async function run(job: RenderJob, control: Control): Promise<Drawn> {
@@ -293,37 +290,16 @@ export function createRuntime(
     }
   }
 
-  /** The before-and-after's labels' type: the editor's sans, loaded for them (the device's while it can't be). */
-  async function labelFont(): Promise<LabelFont> {
-    const inter = fontById("inter");
-    if (!inter) return { family: "sans-serif", weight: 500 };
-    // only the font, weight and text of a block are read for its file
-    await fonts.ready([{ font: inter.id, weight: 500, text: "Before After" } as TextBlock], EXPORT_FONT_WAIT);
-    return { family: familyOf(inter), weight: 500 };
-  }
-
-  /** An image export: the design in full, and for a before-and-after the picture as it is with the Over text, made into files. */
+  /** An image export: the design in full, made into files. */
   async function runImage(request: Extract<ExportRequest, { kind: "image" }>, control: Control): Promise<ExportMade> {
     const started = performance.now();
-    let after: ImageBitmap | null = null, before: ImageBitmap | null = null;
+    let after: ImageBitmap | null = null;
     try {
       // the GPU's part: its surfaces (the export's layers in the cache, its plates) given back once the bitmaps are out
       try {
-        const designed = await drawDesign(request.render, control, true);
-        const { final, stack, size } = designed;
+        const { final, stack, size } = await drawDesign(request.render, control, true);
         try {
           after = show(final, size);
-          if (request.image.compare) {
-            const ground = sample(gpu, designed.source, size.width, size.height), { over, overKey } = designed;
-            let shown = ground;
-            try {
-              if (over.length) shown = placeText(gpu, ground, { over: plate("over", overKey, () => textPlate(gpu, over, size)) });
-              before = show(shown, size);
-            } finally {
-              gpu.release(ground);
-              if (shown !== ground) gpu.release(shown);
-            }
-          }
         } finally {
           if (final !== stack) gpu.release(final);
         }
@@ -331,11 +307,10 @@ export function createRuntime(
         releaseAll();
       }
       await control.checkpoint();
-      const files = await exportFiles(after, before, request.image, await labelFont(), () => control.checkpoint());
+      const files = await exportFiles(after, request.image, () => control.checkpoint());
       return { kind: "image", files, ms: performance.now() - started };
     } finally {
       after?.close();
-      before?.close();
     }
   }
 

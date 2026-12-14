@@ -15,8 +15,6 @@ export type RasterFormat = "png" | "jpg" | "webp";
 export type ExportChoice = {
   kind: ExportKind;
   format: ImageFileFormat;
-  /** The effect alone, or your picture and the effect as halves of one frame. */
-  show: "effect" | "compare";
   size: ImageSize;
   /** Split for X: parts at X's size, or as large as this device makes them. */
   split: SplitSize;
@@ -26,7 +24,7 @@ export type ExportChoice = {
   code: "html" | "react";
 };
 
-export const EXPORT_DEFAULT: ExportChoice = { kind: "image", format: "png", show: "effect", size: "2k", split: "x", move: "in", seconds: CLIP_SECONDS.start, clip: "1080", code: "html" };
+export const EXPORT_DEFAULT: ExportChoice = { kind: "image", format: "png", size: "2k", split: "x", move: "in", seconds: CLIP_SECONDS.start, clip: "1080", code: "html" };
 
 const NAME = FORMAT_NAME;
 
@@ -41,7 +39,6 @@ export type ImagePlan =
       render: { width: number; height: number };
       /** Each file's pixels. */
       file: { width: number; height: number };
-      compare: boolean;
       parts: { width: number; height: number; lefts: number[] } | null;
     }
   | { kind: "vector"; format: "svg" | "txt"; size: ImageSize; reduced: boolean; render: { width: number; height: number } }
@@ -65,10 +62,10 @@ export function imagePlan(design: Pick<Design, "frame" | "layers" | "texts">, ch
   }
   const strip = splitOf(design.frame, choice.split, limits);
   if (strip) {
-    return { kind: "raster", format, size: choice.size, reduced: strip.reduced, render: { width: strip.width, height: strip.height }, file: strip.part, compare: false, parts: { ...strip.part, lefts: strip.lefts } };
+    return { kind: "raster", format, size: choice.size, reduced: strip.reduced, render: { width: strip.width, height: strip.height }, file: strip.part, parts: { ...strip.part, lefts: strip.lefts } };
   }
   const size = { width: sized.width, height: sized.height };
-  return { kind: "raster", format, size: choice.size, reduced: sized.reduced, render: size, file: size, compare: choice.show === "compare", parts: null };
+  return { kind: "raster", format, size: choice.size, reduced: sized.reduced, render: size, file: size, parts: null };
 }
 
 export type ClipPlan = {

@@ -6,7 +6,7 @@
  * effect at 1536 px: the Mac's speed, not a phone's, so never read phone speed from it. Before that it draws text
  * blocks: a font loaded in the worker, other scripts, a font that won't load, and the placements. Last, or when the engine
  * doesn't take the picture, it walks the engine's way in for a picture step by step in a worker of its own. It also
- * makes each export file in the worker (ticket 15): formats, sizes, before and after, Split, an SVG and clip frames.
+ * makes each export file in the worker (ticket 15): formats, sizes, Split, an SVG and clip frames.
  */
 import { layerAt, jobFor, median, watchThread } from "../../src/features/tools/effects/dev/sheet.ts";
 import { createEngine, showFrame } from "../../src/features/tools/effects/engine/client.ts";
@@ -323,7 +323,7 @@ async function main() {
       step(`exporting ${format} at ${width}`);
       const t0 = performance.now();
       try {
-        const r = await within(`exporting ${format}`, 180, engine.exportFiles({ kind: "image", quality: "full", render: jobOf({ layers: halftone, width, height }), image: { format, compare: false, parts: null, credits: { software: "Inspora Image Effects, Safari check", author: null, source: null } } }));
+        const r = await within(`exporting ${format}`, 180, engine.exportFiles({ kind: "image", quality: "full", render: jobOf({ layers: halftone, width, height }), image: { format, parts: null, credits: { software: "Inspora Image Effects, Safari check", author: null, source: null } } }));
         const ms = Math.round(performance.now() - t0);
         if (r.status !== "done") lines.push(`- ${format.toUpperCase()} ${width}×${height}: ${r.status.toUpperCase()}${r.message ? `: ${r.message}` : ""}`);
         else {
@@ -337,14 +337,12 @@ async function main() {
       report();
     }
   }
-  step("exporting before and after, and a Split for X");
+  step("exporting a Split for X");
   try {
-    const compare = await within("before and after", 120, engine.exportFiles({ kind: "image", quality: "full", render: jobOf({ layers: halftone, width: 1536, height: 1024 }), image: { format: "png", compare: true, parts: null, credits: null } }));
-    lines.push(`- Before and after: ${compare.status === "done" ? `reads back as ${await decoded(compare.made.files[0].bytes, "image/png")}` : `${compare.status.toUpperCase()} ${compare.message ?? ""}`}.`);
-    const split = await within("split", 120, engine.exportFiles({ kind: "image", quality: "full", render: jobOf({ layers: halftone, width: 1224, height: 800 }), image: { format: "png", compare: false, parts: { width: 400, height: 800, lefts: [0, 412, 824] }, credits: null } }));
+    const split = await within("split", 120, engine.exportFiles({ kind: "image", quality: "full", render: jobOf({ layers: halftone, width: 1224, height: 800 }), image: { format: "png", parts: { width: 400, height: 800, lefts: [0, 412, 824] }, credits: null } }));
     lines.push(`- Split for X: ${split.status === "done" ? `${split.made.files.length} parts, ${(await Promise.all(split.made.files.map((f) => decoded(f.bytes, "image/png")))).join(", ")}` : `${split.status.toUpperCase()} ${split.message ?? ""}`}.`);
   } catch (error) {
-    lines.push(`- Before and after or Split: ${describe(error)}`);
+    lines.push(`- Split for X: ${describe(error)}`);
   }
   step("exporting an SVG");
   try {

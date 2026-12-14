@@ -23,14 +23,9 @@ describe("the image export's plan", () => {
     expect(imageSummary(plan, null)).toBe("3000 × 3000 (the largest here) · PNG");
   });
 
-  it("puts before and after in one frame of the same size", () => {
-    const plan = imagePlan(design({ frame: "16:9" }), choice({ show: "compare", size: "1080" }), picture, 1, computer);
-    expect(plan).toMatchObject({ compare: true, file: { width: 1080, height: 608 } });
-  });
-
   it("cuts a Split for X into parts of 1:2 from one strip", () => {
-    const plan = imagePlan(design({ frame: "x3" }), choice({ show: "compare" }), picture, 1, computer);
-    expect(plan).toMatchObject({ kind: "raster", compare: false, file: { width: 1200, height: 2400 }, parts: { lefts: [0, 1221, 2442] }, render: { width: 3642, height: 2400 } });
+    const plan = imagePlan(design({ frame: "x3" }), choice(), picture, 1, computer);
+    expect(plan).toMatchObject({ kind: "raster", file: { width: 1200, height: 2400 }, parts: { lefts: [0, 1221, 2442] }, render: { width: 3642, height: 2400 } });
     expect(imageSummary(plan, 9e6)).toBe("3 images · 1200 × 2400 each · PNG · about 9.0 MB");
   });
 

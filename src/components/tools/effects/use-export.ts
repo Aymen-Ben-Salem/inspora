@@ -217,14 +217,14 @@ export function useEffectsExport({ design, choice, credits, open, picture, pictu
       }
       const made = outcome(
         await engine.exportFiles(
-          { kind: "image", quality: "full", render: renderJob(image.render.width, image.render.height), image: { format: image.format, compare: image.compare, parts: image.parts, credits: effectsFileCredits(credits) } },
+          { kind: "image", quality: "full", render: renderJob(image.render.width, image.render.height), image: { format: image.format, parts: image.parts, credits: effectsFileCredits(credits) } },
           onProgress,
         ),
       );
       if (made.kind !== "image" || !made.files.length) throw new ExportError("The export came back empty. Try again.");
       const count = made.files.length;
       const files = made.files.map((f, i) => {
-        const tag = count > 1 ? `${i + 1} of ${count}` : image.compare ? "before after" : undefined;
+        const tag = count > 1 ? `${i + 1} of ${count}` : undefined;
         return new File([f.bytes as Uint8Array<ArrayBuffer>], effectsFileName({ design, credits, ext: image.format, width: f.width, height: f.height, tag }), { type: TYPE[image.format] });
       });
       return { key: imageKey, files, bytes: files.reduce((n, f) => n + f.size, 0) };
@@ -441,11 +441,11 @@ export function useEffectsExport({ design, choice, credits, open, picture, pictu
     try {
       const ready = await once.ready;
       const limits = exportLimits({ device: deviceClass(deviceHints()), maxSide: ready.limits.maxSide, safari: safari() });
-      const plan = imagePlan(design, { ...choice, kind: "image", format: "png", show: "effect" }, pictureSize, stageRatio, limits);
+      const plan = imagePlan(design, { ...choice, kind: "image", format: "png" }, pictureSize, stageRatio, limits);
       if (plan.kind !== "raster" || plan.parts) throw new ExportError("This image can’t be copied.");
       const given = await once.setPicture("url" in picture ? { url: picture.url } : { blob: picture.blob });
       if (!given.ok) throw new ExportError(given.message);
-      const made = outcome(await once.exportFiles({ kind: "image", quality: "full", render: renderJob(plan.render.width, plan.render.height), image: { format: "png", compare: false, parts: null, credits: null } }));
+      const made = outcome(await once.exportFiles({ kind: "image", quality: "full", render: renderJob(plan.render.width, plan.render.height), image: { format: "png", parts: null, credits: null } }));
       if (made.kind !== "image" || !made.files.length) throw new ExportError("The export came back empty.");
       return new Blob([made.files[0].bytes as Uint8Array<ArrayBuffer>], { type: "image/png" });
     } finally {
@@ -472,7 +472,7 @@ export function useEffectsExport({ design, choice, credits, open, picture, pictu
       if (image.format === "png") return (await imageFiles()).files[0];
       const { engine } = latest.current;
       if (!engine) throw new ExportError("The export isn’t ready yet.");
-      const made = outcome(await engine.exportFiles({ kind: "image", quality: "full", render: renderJob(image.render.width, image.render.height), image: { format: "png", compare: image.compare, parts: null, credits: null } }));
+      const made = outcome(await engine.exportFiles({ kind: "image", quality: "full", render: renderJob(image.render.width, image.render.height), image: { format: "png", parts: null, credits: null } }));
       if (made.kind !== "image") throw new ExportError("The export came back empty.");
       return new Blob([made.files[0].bytes as Uint8Array<ArrayBuffer>], { type: "image/png" });
     })();

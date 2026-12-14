@@ -93,9 +93,6 @@ export type Stacked = {
   final: Surface;
   /** The layers' stack, which stays the cache's. */
   stack: Surface;
-  /** The Over blocks, and the key their plate is kept under (an image export's before-and-after sets them again). */
-  over: readonly TextBlock[];
-  overKey: string;
 };
 
 /** Draws a design's stack: its layers through the cache, its text where each block's placement says. */
@@ -155,5 +152,5 @@ export async function drawStack(tools: StackTools, request: StackRequest): Promi
       gpu.release(ground);
     }
   }
-  return { final, stack, over, overKey };
+  return { final, stack };
 }

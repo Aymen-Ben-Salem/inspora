@@ -59,14 +59,12 @@ export function ExportOptions({ design, picture, stageRatio, choice, onChange, e
         <>
           <Group title="File">
             <Segmented label="Format" value={format} options={formats.map((f) => [f, formatName(f)] as const)} onChange={(f) => set({ format: f })} />
-            {!vector && !split ? <Segmented label="Show" value={choice.show} options={[["effect", "Effect"], ["compare", "Before and after"]]} onChange={(show) => set({ show })} /> : null}
             {check?.ok ? (
               <p className={styles.note}>
                 {format === "svg" ? `${effectById(check.layer.effect)?.name} as shapes: sharp at any size, and it opens in any vector editor.` : "The ASCII as plain text, one line a row."}
                 {check.note ? ` ${check.note}` : ""}
               </p>
             ) : null}
-            {!vector && choice.show === "compare" && !split ? <p className={styles.note}>Your picture on the left half, the effect on the right.</p> : null}
             {split && !vector ? <p className={styles.note}>One image for each part, cut so the design runs on across X’s gaps: attach them left to right.</p> : null}
           </Group>
           {format !== "txt" && limits ? (

@@ -7,7 +7,7 @@ import { difference, type Rgba } from "./testing/compare";
 import type { JobSpec, LayerSpec } from "./testing/jobs";
 
 // Exports through the real worker, in headless Chromium on SwiftShader (Image Effects ticket 15): each image format
-// decoded back and set beside the render it came from, with its credits; the before-and-after's halves; the parts of
+// decoded back and set beside the render it came from, with its credits; the parts of
 // a Split for X; a vector of each effect that has one, drawn by the browser beside the raster; ASCII's text; the zoom
 // clip's frames; and a Cancel.
 
@@ -66,7 +66,7 @@ describe("image exports", () => {
   it("makes PNG exactly as the render, JPG and WebP close to it, text and painted mask included, each with its credits", async () => {
     const render = await rendered(STACK);
     for (const [format, most] of [["png", 0], ["jpg", 4], ["webp", 4]] as const) {
-      const out = await exportImage(STACK, { format, compare: false, parts: null, credits: CREDITS });
+      const out = await exportImage(STACK, { format, parts: null, credits: CREDITS });
       expect(out.status, format).toBe("done");
       const [file] = out.files;
       expect(file.decoded, format).toEqual([W, H]);
@@ -77,31 +77,17 @@ describe("image exports", () => {
     }
   });
 
-  it("puts the picture on the left half and the effect on the right, a white line between and labels at the top", async () => {
-    const spec: JobSpec = { width: W, height: H, layers: [{ effect: "halftone", values: { detail: 30 } }] };
-    const effect = await rendered(spec), plain = await rendered({ ...spec, layers: [] });
-    const out = await exportImage(spec, { format: "png", compare: true, parts: null, credits: null });
-    const both = pixelsOf(out.files[0]), mid = W / 2, below = 40; // the labels sit above `below`
-    expect(difference(crop(both, 0, below, mid - 8, H - below), crop(plain, 0, below, mid - 8, H - below)).mean).toBe(0);
-    expect(difference(crop(both, mid + 8, below, mid - 8, H - below), crop(effect, mid + 8, below, mid - 8, H - below)).mean).toBe(0);
-    const line = crop(both, mid - 1, 0, 2, H).data;
-    expect(Math.min(...line.filter((_, i) => i % 4 !== 3))).toBeGreaterThan(240);
-    // the labels: something drawn at the top of each half that neither picture has there
-    expect(difference(crop(both, mid - 60, 2, 50, 20), crop(plain, mid - 60, 2, 50, 20)).mean).toBeGreaterThan(5);
-    expect(difference(crop(both, mid + 10, 2, 50, 20), crop(effect, mid + 10, 2, 50, 20)).mean).toBeGreaterThan(5);
-  });
-
   it("cuts a Split for X's parts from one strip, leaving out the gaps between them", async () => {
     const part = { width: 60, height: 120 }, gap = 3, lefts = [0, part.width + gap, 2 * (part.width + gap)], strip: JobSpec = { width: 186, height: 120, layers: [{ effect: "lines" }] };
     const whole = await rendered(strip);
-    const out = await exportImage(strip, { format: "png", compare: false, parts: { ...part, lefts }, credits: CREDITS });
+    const out = await exportImage(strip, { format: "png", parts: { ...part, lefts }, credits: CREDITS });
     expect(out.files.map((f) => f.decoded)).toEqual([[60, 120], [60, 120], [60, 120]]);
     out.files.forEach((file, i) => expect(difference(pixelsOf(file), crop(whole, lefts[i], 0, 60, 120)).mean, `part ${i + 1}`).toBe(0));
   });
 
   it("stops when cancelled", async () => {
     const slow: JobSpec = { width: 1600, height: 1200, layers: [{ effect: "paint", values: { brush: 0.9 } }, { effect: "focus", values: { amount: 0.9 } }] };
-    expect((await exportImage(slow, { format: "png", compare: false, parts: null, credits: null }, { cancel: true })).status).toBe("cancelled");
+    expect((await exportImage(slow, { format: "png", parts: null, credits: null }, { cancel: true })).status).toBe("cancelled");
   });
 });
 

@@ -208,6 +208,44 @@ async function probePicture(blob) {
   return said.filter((line, i) => !(line.endsWith("…") && said[i + 1]?.startsWith(line.slice(0, -1))));
 }
 
+/**
+ * A font from another origin, loaded in a worker both ways: by its address (FontFace with url()), and from bytes the
+ * worker fetched. The user's iPhone never got a text font by address from the media storage (2026-12-14).
+ */
+function fontProbe() {
+  onmessage = async ({ data: address }) => {
+    const within = (ms, work) => Promise.race([work, new Promise((_, no) => setTimeout(() => no(new Error("no answer after " + ms / 1000 + " s")), ms))]);
+    const tried = async (name, work) => {
+      try { await within(15_000, work()); postMessage(name + ": loaded"); }
+      catch (error) { postMessage(name + ": failed (" + (error?.name ?? "") + " " + (error?.message ?? error) + ")"); }
+    };
+    await tried("by address", async () => self.fonts.add(await new FontFace("Probe Address", "url(" + JSON.stringify(address) + ")").load()));
+    await tried("from fetched bytes", async () => {
+      const answer = await fetch(address, { mode: "cors", credentials: "omit" });
+      if (!answer.ok) throw new Error(String(answer.status));
+      self.fonts.add(await new FontFace("Probe Bytes", await answer.arrayBuffer()).load());
+    });
+    postMessage("end");
+  };
+}
+
+async function probeFonts(address) {
+  const url = URL.createObjectURL(new Blob([`(${fontProbe})();`], { type: "text/javascript" })), worker = new Worker(url, { type: "module" });
+  const said = [];
+  try {
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => (said.push("no answer after 45 s"), resolve()), 45_000);
+      worker.onmessage = (event) => (event.data === "end" ? (clearTimeout(timer), resolve()) : said.push(event.data));
+      worker.onerror = (event) => (clearTimeout(timer), said.push(`the worker failed: ${event.message ?? "no message"}`), resolve());
+      worker.postMessage(address);
+    });
+  } finally {
+    worker.terminate();
+    URL.revokeObjectURL(url);
+  }
+  return said;
+}
+
 async function main() {
   link = await connect();
   const report = () => void link.post("/results", lines.join("\n"));
@@ -269,6 +307,12 @@ async function main() {
     lines.push(`| ${c.name} | ${d.mean.toFixed(2)} | ${(d.off * 100).toFixed(2)}% | ${verdict(d)} |`);
     report();
   }
+
+  // a font from another origin in a worker (the same server under its other name, which the browser counts as another origin)
+  step("loading a font from another origin in a worker");
+  const elsewhere = `${location.protocol}//${location.hostname === "localhost" ? "127.0.0.1" : "localhost"}:${location.port}/dmmono-400.woff2`;
+  lines.push("", `A font from another origin, loaded in a worker: ${(await probeFonts(elsewhere)).join("; ")}.`);
+  report();
 
   // text blocks: the font loads in the worker (DM Mono, served beside the page as the media storage would serve it),
   // the letters are drawn, and other scripts fall back to the device's own fonts

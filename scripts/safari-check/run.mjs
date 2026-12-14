@@ -50,7 +50,7 @@ const server = createServer(async (req, res) => {
   if (req.method === "GET") {
     const name = url.pathname === "/" ? "page.html" : basename(url.pathname), path = join(siteDir, name);
     if (!TYPES[extname(name)] || !existsSync(path)) { res.writeHead(404).end(); return; }
-    res.writeHead(200, { "content-type": TYPES[extname(name)], "cache-control": "no-store" }).end(readFileSync(path));
+    res.writeHead(200, { "content-type": TYPES[extname(name)], "cache-control": "no-store", "access-control-allow-origin": "*" }).end(readFileSync(path));
     return;
   }
   const chunks = [];

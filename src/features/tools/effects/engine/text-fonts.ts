@@ -5,6 +5,9 @@ import { FONT_FALLBACK as FALLBACK, fontById, fontFileFor, fontUrl, type TextFon
 // loads each file itself (FontFace and the worker's own font set, ticket 03), the first time a block needs it: only
 // the file for the block's weight, from the media storage's address and the table's key, never an address taken
 // from a design. Each family goes in under a name of its own, so a copy installed on the device never stands in.
+// The worker fetches the file's bytes itself and makes the face from them: Safari on an iPhone doesn't load a face
+// from an address on another origin inside a worker (the user's iPhone, 2026-12-14: no text font ever landed there),
+// while a fetch from the worker reaches the media storage, as the pictures' does.
 //
 // A render waits a while for the files it needs. A file that is late or fails leaves its blocks in the device's own
 // fonts, and the render says which families are missing; a late file that lands afterwards says so (onLanded), so
@@ -50,8 +53,10 @@ export function createTextFonts(base: string, options: { wait?: number; rest?: n
 
   function start(font: TextFont, key: string, weight: string): Load {
     const load: Load = { state: "loading", done: Promise.resolve(), failedAt: 0, missed: false };
-    const face = new FontFace(faceName(font.id), `url(${JSON.stringify(fontUrl(base, key))})`, { weight });
-    load.done = face.load().then(
+    const face = fetch(fontUrl(base, key), { mode: "cors", credentials: "omit" })
+      .then((answer) => (answer.ok ? answer.arrayBuffer() : Promise.reject(new Error(String(answer.status)))))
+      .then((bytes) => new FontFace(faceName(font.id), bytes, { weight }).load());
+    load.done = face.then(
       (loaded) => {
         fontSet()?.add(loaded);
         load.state = "ready";
@@ -67,7 +72,7 @@ export function createTextFonts(base: string, options: { wait?: number; rest?: n
 
   return {
     async ready(blocks, waitFor = wait) {
-      const can = Boolean(base) && typeof FontFace !== "undefined" && fontSet() !== null;
+      const can = Boolean(base) && typeof FontFace !== "undefined" && typeof fetch === "function" && fontSet() !== null;
       const needed = new Map<string, { font: TextFont; load: Load | null }>();
       for (const block of blocks) {
         const font = fontById(block.font);

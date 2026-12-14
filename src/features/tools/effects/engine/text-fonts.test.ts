@@ -4,29 +4,34 @@ import { createTextFonts, familyOf } from "./text-fonts";
 import { fontById } from "../text/fonts";
 import { LOOK_DEFAULTS } from "../text/look";
 
-// The worker's text fonts, against stand-ins for the browser's FontFace and the worker's font set.
+// The worker's text fonts, against stand-ins for the browser's fetch, FontFace and the worker's font set.
 
 type Settle = "load" | "fail" | "never";
 
 function stubFonts(settle: Settle) {
   const requested: string[] = [];
-  const added: { family: string; source: string }[] = [];
+  const added: { family: string; source: unknown }[] = [];
   const pending: (() => void)[] = [];
   class FakeFace {
     constructor(
       readonly family: string,
-      readonly source: string,
+      readonly source: unknown,
       readonly descriptors: { weight: string },
     ) {}
     load() {
-      requested.push(this.source);
-      if (settle === "load") return Promise.resolve(this);
-      if (settle === "fail") return Promise.reject(new Error("404"));
-      return new Promise<this>((resolve) => pending.push(() => resolve(this)));
+      return Promise.resolve(this);
     }
   }
+  // the file's bytes come by fetch (Safari loads no face by address from another origin in a worker)
+  const file = { ok: true, status: 200, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) };
+  vi.stubGlobal("fetch", (url: string) => {
+    requested.push(url);
+    if (settle === "load") return Promise.resolve(file);
+    if (settle === "fail") return Promise.resolve({ ok: false, status: 404 });
+    return new Promise((resolve) => pending.push(() => resolve(file)));
+  });
   vi.stubGlobal("FontFace", FakeFace);
-  vi.stubGlobal("fonts", { add: (face: { family: string; source: string }) => added.push(face) });
+  vi.stubGlobal("fonts", { add: (face: { family: string; source: unknown }) => added.push(face) });
   return { requested, added, land: () => pending.splice(0).forEach((resolve) => resolve()) };
 }
 
@@ -68,10 +73,12 @@ describe("the worker's text fonts", () => {
     const fonts = createTextFonts(BASE);
     expect(await fonts.ready([block("poppins", 600), block("poppins", 700), block("inter", 300)])).toEqual([]);
     expect(requested).toEqual([
-      'url("https://media.example/tools/effects/text-fonts/v1/poppins/poppins-700.woff2")',
-      'url("https://media.example/tools/effects/text-fonts/v1/inter/inter.woff2")',
+      "https://media.example/tools/effects/text-fonts/v1/poppins/poppins-700.woff2",
+      "https://media.example/tools/effects/text-fonts/v1/inter/inter.woff2",
     ]);
     expect(added.map((f) => f.family)).toEqual(["Inspora Text poppins", "Inspora Text inter"]);
+    // each face is made from the fetched bytes, never from an address
+    expect(added.every((f) => f.source instanceof ArrayBuffer)).toBe(true);
     await fonts.ready([block("poppins", 700)]);
     expect(requested).toHaveLength(2);
   });

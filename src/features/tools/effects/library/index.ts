@@ -537,7 +537,7 @@ export const LIBRARY: readonly LibraryImage[] = [
 export { EFFECT_PICTURES, effectPicture } from "./effect-pictures";
 
 /** The picture a new design opens on. */
-export const OPENING_IMAGE = "space-blue-moon";
+export const OPENING_IMAGE = "saguaro";
 
 const BY_ID = new Map(LIBRARY.map((image) => [image.id, image]));
 export const libraryImage = (id: string): LibraryImage | undefined => BY_ID.get(id);

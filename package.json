@@ -38,6 +38,7 @@
     "tools:takedown": "tsx scripts/takedown-tool-share.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.23.0",
     "@aws-sdk/client-s3": "3.1188.0",
     "@aws-sdk/s3-request-presigner": "3.1188.0",
     "@clerk/nextjs": "7.12.4",

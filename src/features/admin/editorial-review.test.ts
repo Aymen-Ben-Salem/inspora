@@ -41,7 +41,7 @@ it("reserves before a call and keeps Preview and production allocations separate
   expect(() => assertEditorialBudget(4_000_001, 0, EDITORIAL_PREVIEW_CAP_MICROS)).toThrow(/spending limit/);
   expect(() => assertEditorialBudget(3_000_000, 1_000_000, EDITORIAL_PREVIEW_CAP_MICROS)).not.toThrow();
   expect(() => assertEditorialBudget(3_000_001, 1_000_000, EDITORIAL_PREVIEW_CAP_MICROS)).toThrow();
-  expect(editorialCost({ input_tokens: 1001, output_tokens: 100 })).toBe(3503);
+  expect(editorialCost({ input_tokens: 1001, output_tokens: 100 }, { input: 2.5, output: 10 })).toBe(3503);
 });
 
 it("applies selected alt text and accepts only the managed upload that replaced a private submission file", async () => {

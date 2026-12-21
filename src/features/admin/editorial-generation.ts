@@ -49,7 +49,7 @@ export type EditorialGenerationInput = {
   images: { dataUrl: string; sha256: string; frameSeconds: number | null; mediaIndex?: number | null }[];
 };
 
-function validatedInput(input: EditorialGenerationInput) {
+export function validatedInput(input: EditorialGenerationInput) {
   if (!Object.hasOwn(editorialFields, input.kind) || input.title.length > 200 ||
       input.context.length > 2000 || input.sourceVersion.length > 200 ||
       JSON.stringify(input.current).length > 12000 || JSON.stringify(input.taxonomy).length > 24000 ||
@@ -72,9 +72,9 @@ function validatedInput(input: EditorialGenerationInput) {
   return input;
 }
 
-export function editorialCacheKey(input: EditorialGenerationInput, model: string = EDITORIAL_MODEL) {
+export function editorialCacheKey(input: EditorialGenerationInput, model: string = EDITORIAL_MODEL, reasoningEffort: string = EDITORIAL_REASONING_EFFORT) {
   validatedInput(input);
-  const payload = { ...input, images: input.images.map(({ sha256, frameSeconds, mediaIndex }) => ({ sha256, frameSeconds, mediaIndex: mediaIndex ?? null })), model, reasoningEffort: EDITORIAL_REASONING_EFFORT, prompt: EDITORIAL_PROMPT_VERSION };
+  const payload = { ...input, images: input.images.map(({ sha256, frameSeconds, mediaIndex }) => ({ sha256, frameSeconds, mediaIndex: mediaIndex ?? null })), model, reasoningEffort, prompt: EDITORIAL_PROMPT_VERSION };
   const canonical = JSON.stringify(payload, (_key, value) =>
     value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))

@@ -8,7 +8,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ unstable_cache: (fn: unknown) => fn, cacheLife: vi.fn(), cacheTag: vi.fn() }));
 vi.mock("./editorial-ledger", async () => ({ withEditorialLedger: (await import("@/db/write-client")).withWriteTransaction }));
 const provider = vi.hoisted(() => vi.fn());
-vi.mock("./editorial-generation", async importOriginal => ({ ...await importOriginal<object>(), requestEditorialProposal: provider }));
+vi.mock("./editorial-claude", async importOriginal => ({ ...await importOriginal<object>(), requestClaudeProposal: provider }));
 import { generateEditorial } from "./editorial-service";
 import { editorialBudgets, editorialGenerations } from "@/db/schema";
 import { withWriteTransaction } from "@/db/write-client";
@@ -17,7 +17,7 @@ import { loadPreviewEnvironment } from "../../../scripts/lib/preview-environment
 it.skipIf(process.env.EDITORIAL_DATABASE_TEST !== "1")("serializes concurrent calls, reuses ready proposals, accounts rejected outputs and stops at the cap", async () => {
   loadPreviewEnvironment(); // Explicit approved Preview fingerprint before any write.
   for (const [key, value] of Object.entries(parse(readFileSync(".env.preview.local")))) vi.stubEnv(key, value);
-  vi.stubEnv("EDITORIAL_GENERATION_ENABLED", "true"); vi.stubEnv("OPENAI_API_KEY", "mock-only");
+  vi.stubEnv("EDITORIAL_GENERATION_ENABLED", "true"); vi.stubEnv("EDITORIAL_PROVIDER", "claude"); vi.stubEnv("ANTHROPIC_API_KEY", "mock-only");
   // Run in a month no real ledger uses. A shifted clock would treat real pending rows as expired, so require none.
   const pending = await withWriteTransaction(tx => tx.select({ id: editorialGenerations.id }).from(editorialGenerations).where(eq(editorialGenerations.state, "pending")));
   if (pending.length) throw new Error("Integration test requires no pending Preview generations.");
@@ -37,11 +37,11 @@ it.skipIf(process.env.EDITORIAL_DATABASE_TEST !== "1")("serializes concurrent ca
     expect((await generateEditorial(input, actor)).cached).toBe(true);
     expect(provider).toHaveBeenCalledTimes(1);
     const [budget] = await withWriteTransaction(tx => tx.select().from(editorialBudgets).where(eq(editorialBudgets.period, period)));
-    expect(budget).toMatchObject({ spentMicros: 750, reservedMicros: 0 });
+    expect(budget).toMatchObject({ spentMicros: 1400, reservedMicros: 0 });
     provider.mockImplementation(async (_input, options) => { options.onUsage({ input_tokens: 100, output_tokens: 50 }); throw new Error("Invalid model output"); });
     await expect(generateEditorial({ ...input, regeneration: randomUUID() }, actor)).rejects.toThrow("Invalid model output");
     const [failedBudget] = await withWriteTransaction(tx => tx.select().from(editorialBudgets).where(eq(editorialBudgets.period, period)));
-    expect(failedBudget).toMatchObject({ spentMicros: 1500, reservedMicros: 0 });
+    expect(failedBudget).toMatchObject({ spentMicros: 2800, reservedMicros: 0 });
     await withWriteTransaction(tx => tx.update(editorialBudgets).set({ spentMicros: 5_000_000 }).where(eq(editorialBudgets.period, period)));
     await expect(generateEditorial({ ...input, regeneration: randomUUID() }, actor)).rejects.toThrow(/spending limit/);
     expect(provider).toHaveBeenCalledTimes(2);

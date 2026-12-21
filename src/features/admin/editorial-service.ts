@@ -9,7 +9,8 @@ import { editorialBudgets as budgets, editorialGenerations as generations, posts
 import { getDesignCategories } from "@/data/categories-repository";
 import { editorialFields, type EditorialKind, type EditorialTaxonomy } from "./editorial-contract";
 import { editorialSnapshot } from "./editorial-snapshot";
-import { editorialCacheKey, requestEditorialProposal } from "./editorial-generation";
+import { editorialCacheKey } from "./editorial-generation";
+import { editorialProvider } from "./editorial-provider";
 import { withEditorialLedger } from "./editorial-ledger";
 import { assertEditorialBudget, editorialCost, EDITORIAL_PREVIEW_CAP_MICROS, EDITORIAL_PRODUCTION_CAP_MICROS, EDITORIAL_RESERVATION_MICROS as reserve, EDITORIAL_PREVIOUS_TEST_MICROS, EDITORIAL_TEST_LIMIT_MICROS } from "./editorial-budget";
 
@@ -42,9 +43,8 @@ const taxonomyFor = unstable_cache(async (kind: EditorialKind): Promise<Editoria
 }, ["editorial-taxonomy-v2"], { revalidate: 300 });
 
 export async function generateEditorial(raw: unknown, actorId: string) {
-  if (process.env.EDITORIAL_GENERATION_ENABLED !== "true" || !process.env.OPENAI_API_KEY) {
-    throw new Error("Editorial generation is not configured yet.");
-  }
+  if (process.env.EDITORIAL_GENERATION_ENABLED !== "true") throw new Error("Editorial generation is not configured yet.");
+  const provider = editorialProvider();
   const request = bodySchema.parse(raw);
   const snapshot = editorialSnapshot(request.kind, { ...request.snapshot.current, ...request.snapshot,
     media: request.snapshot.media.map(m => ({ ...m, ...(request.kind === "website" ? { role: m.type } : {}) })) });
@@ -69,7 +69,7 @@ export async function generateEditorial(raw: unknown, actorId: string) {
   if (!["development", "preview", "production"].includes(environment)) throw new Error("Editorial environment is not configured.");
   const period = testing ? "development-tests-20261113" : `${new Date().toISOString().slice(0, 7)}:${environment}`;
   const limit = testing ? EDITORIAL_TEST_LIMIT_MICROS : environment === "preview" ? EDITORIAL_PREVIEW_CAP_MICROS : EDITORIAL_PRODUCTION_CAP_MICROS;
-  const cacheKey = createHash("sha256").update([actorId, environment, editorialCacheKey(input), request.regeneration ?? ""].join(":" )).digest("hex");
+  const cacheKey = createHash("sha256").update([actorId, environment, editorialCacheKey(input, provider.model, provider.effort), request.regeneration ?? ""].join(":" )).digest("hex");
   const job = await withEditorialLedger(async tx => {
     // Short global lock protects overlapping months and concurrent cache misses.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(194816, 1)`);
@@ -93,9 +93,9 @@ export async function generateEditorial(raw: unknown, actorId: string) {
   if (job.state === "ready") return { id: job.id, proposal: job.proposal, cached: true, costUsd: (job.costMicros ?? 0) / 1e6 };
   let actualUsage: { input_tokens: number; output_tokens: number } | undefined;
   try {
-    const result = await requestEditorialProposal(input, { apiKey: process.env.OPENAI_API_KEY!, onUsage: usage => { actualUsage = usage; } });
+    const result = await provider.request(input, { apiKey: provider.apiKey, onUsage: usage => { actualUsage = usage; } });
     await settle("ready", result.proposal);
-    return { id: job.id, proposal: result.proposal, cached: false, costUsd: editorialCost(result.usage) / 1e6 };
+    return { id: job.id, proposal: result.proposal, cached: false, costUsd: editorialCost(result.usage, provider.rates) / 1e6 };
   } catch (error) {
     await settle("failed");
     throw error;
@@ -106,7 +106,7 @@ export async function generateEditorial(raw: unknown, actorId: string) {
       const [current] = await tx.select().from(generations).where(eq(generations.id, job.id)).for("update");
       if (current.state !== "pending") return;
       // Failed/ambiguous calls retain their full reservation unless usage is known.
-      const cost = actualUsage ? editorialCost(actualUsage) : reserve;
+      const cost = actualUsage ? editorialCost(actualUsage, provider.rates) : reserve;
       await tx.update(budgets).set({ spentMicros: sql`${budgets.spentMicros} + ${cost}`, reservedMicros: sql`${budgets.reservedMicros} - ${reserve}` }).where(eq(budgets.period, period));
       await tx.update(generations).set({ state, proposal: proposal ?? null, usage: actualUsage ?? null, costMicros: cost }).where(eq(generations.id, job.id));
     });
